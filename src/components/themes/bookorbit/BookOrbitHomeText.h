@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 
+struct RecentBook;
+
 // Text the BookOrbit Home's pages share, cut from translated strings or formatted into
 // caller buffers.
 namespace BookOrbitHomeText {
@@ -18,6 +20,16 @@ void copyInitial(const char* initials, int index, char* out, size_t outSize);
 void copyToken(const char* list, int index, char* out, size_t outSize);
 
 void formatHours(uint32_t hours, char* out, size_t outSize);
+void formatCount(uint32_t value, char* out, size_t outSize);
+// A percentage rounded to the unit, "42%".
+void formatPercent(float percent, char* out, size_t outSize);
+
+// The book's title, or its path when it has none.
+const char* bookTitle(const RecentBook& book);
+
+// The last seven days' weekday initials, oldest first, ending on today's weekday
+// (0 Monday to 6 Sunday).
+void copyLastSevenInitials(int todayOfWeek, char* out, size_t outSize);
 
 // The title of Discover, Recently Added or Want to Read, the kinds the server does not name.
 StrId shelfKindName(BookOrbitHomeShelfKind kind);

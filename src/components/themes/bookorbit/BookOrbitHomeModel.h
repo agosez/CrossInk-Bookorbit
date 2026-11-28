@@ -60,6 +60,10 @@ class BookOrbitHomeModel {
   // The server book behind an OpenCatalogBook stop.
   const BookOrbitHomeBook* catalogBook(int arg) const;
 
+  bool hasCurrentBook() const { return data.books != nullptr && !data.books->empty(); }
+  // Today's weekday, 0 Monday to 6 Sunday; Sunday when the clock does not know.
+  int dayOfWeek() const { return hasToday ? readingStatsDayOfWeekIndex(today.date) : 6; }
+
   BookOrbitHomeSource data;
   bool showStats = false;
   bool hasAccount = false;

@@ -61,8 +61,9 @@ class BookOrbitHomeStops {
   void movePage(int delta);
 
  private:
-  // The most stops the fullest page set can hold: Home 6, Library 12, Stats 3.
-  static constexpr int MAX_STOPS = 21;
+  // No widget has more stops than grid cells, so a page holds at most 24: 864 bytes for
+  // three pages, on the heap with the rest of the BookOrbit Home while it is open.
+  static constexpr int MAX_STOPS = 3 * 24;
 
   std::array<Stop, MAX_STOPS> stops{};
   std::array<uint8_t, static_cast<size_t>(Page::Count) + 1> pageFirstStop{};

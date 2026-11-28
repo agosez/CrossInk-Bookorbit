@@ -8,13 +8,14 @@
 #include <cstdio>
 #include <cstring>
 
-#include "BookOrbitHomeWidgets.h"
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "components/TouchRegistry.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "components/icons/bookOrbitHomeIcons.h"
+#include "components/themes/bookorbit/widgets/BookOrbitHomeWidget.h"
+#include "components/themes/bookorbit/widgets/BookOrbitHomeWidgetRegistry.h"
 #include "fontIds.h"
 
 namespace {
@@ -23,45 +24,6 @@ using BookOrbitHomeLayout::kRingWidth;
 using BookOrbitHomePages::Widget;
 
 constexpr int kTopBarHeight = 22;
-
-struct WidgetFunctions {
-  BookOrbitHomeDrawFn draw;
-  BookOrbitHomeStopsFn addStops;  // null for a widget nothing opens
-};
-
-namespace Reading = BookOrbitHomeReadingWidgets;
-namespace Library = BookOrbitHomeLibraryWidgets;
-namespace Stats = BookOrbitHomeStatsWidgets;
-
-// Indexed by Widget.
-constexpr WidgetFunctions kWidgets[] = {
-    {nullptr, nullptr},                                       // None
-    {&Reading::drawCurrentBook, &Reading::currentBookStops},  // CurrentBook
-    {&Reading::drawAlsoReading, &Reading::alsoReadingStops},  // AlsoReading
-    {&Reading::drawStreak, nullptr},                          // Streak
-    {&Reading::drawWeek, nullptr},                            // Week
-    {&Reading::drawGoal, nullptr},                            // Goal
-    {&Stats::drawForecast, &Stats::forecastStops},            // Forecast
-    {&Stats::drawYear, &Stats::yearStops},                    // Year
-    {&Stats::drawTimeOfDay, nullptr},                         // TimeOfDay
-    {&Stats::drawWeekdays, nullptr},                          // Weekdays
-    {&Stats::drawRecords, nullptr},                           // Records
-    {&Stats::drawActivity, nullptr},                          // Activity
-    {&Stats::drawHighlight, &Stats::highlightStops},          // Highlight
-    {&Stats::drawBadge, nullptr},                             // Badge
-    {&Library::drawShelf1, &Library::shelf1Stops},            // Shelf1
-    {&Library::drawShelf2, &Library::shelf2Stops},            // Shelf2
-    {&Library::drawCatalog, &Library::catalogStops},          // Catalog
-    {&Library::drawAuthors, &Library::authorsStops},          // Authors
-    {&Library::drawSeries, &Library::seriesStops},            // Series
-    {&Library::drawCard, &Library::cardStops},                // Card
-    {&Reading::drawBookOrbit, &Reading::bookOrbitStops},      // BookOrbit
-};
-static_assert(sizeof(kWidgets) / sizeof(kWidgets[0]) == static_cast<size_t>(Widget::Count), "a row per widget");
-
-const WidgetFunctions& functionsOf(const Widget widget) {
-  return kWidgets[widget < Widget::Count ? static_cast<size_t>(widget) : 0];
-}
 
 const char* greeting(const ReadingStatsDateTime& now) {
   if (now.hour >= 5 && now.hour < 12) return tr(STR_HOME_GOOD_MORNING);
@@ -139,8 +101,8 @@ BookOrbitHomeTile BookOrbitHomeUi::tileAt(const Page page, const int slot) const
 void BookOrbitHomeUi::addPageStops(const BookOrbitHomePageContext& context, const Page page) {
   const auto& shown = pages[static_cast<size_t>(page)];
   for (int slot = 0; slot < BookOrbitHomePages::slotCount(shown.layout); slot++) {
-    const auto addStops = functionsOf(shown.widgets[slot]).addStops;
-    if (addStops != nullptr) addStops(context, tileAt(page, slot), stops);
+    const BookOrbitHomeWidget* widget = BookOrbitHomeWidgets::find(shown.widgets[slot]);
+    if (widget != nullptr) widget->addStops(context, tileAt(page, slot), stops);
   }
 }
 
@@ -279,8 +241,8 @@ void BookOrbitHomeUi::paintPage(const Page page) {
   const BookOrbitHomePageContext context = pageContext();
   const auto& shown = pages[static_cast<size_t>(page)];
   for (int slot = 0; slot < BookOrbitHomePages::slotCount(shown.layout); slot++) {
-    const auto draw = functionsOf(shown.widgets[slot]).draw;
-    if (draw != nullptr) draw(context, tileAt(page, slot));
+    const BookOrbitHomeWidget* widget = BookOrbitHomeWidgets::find(shown.widgets[slot]);
+    if (widget != nullptr) widget->draw(context, tileAt(page, slot));
   }
   drawNavigation(page);
 }

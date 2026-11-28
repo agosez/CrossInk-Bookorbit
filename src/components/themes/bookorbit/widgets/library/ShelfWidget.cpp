@@ -1,0 +1,181 @@
+// One of the two server shelves the BookOrbit settings choose: Discover, Recently added,
+// Want to read, a collection or a SmartScope.
+#include <GfxRenderer.h>
+#include <I18n.h>
+
+#include <algorithm>
+#include <cstdio>
+
+#include "components/UiAppHelpers.h"
+#include "components/icons/bookOrbitHomeIcons.h"
+#include "components/themes/bookorbit/BookOrbitHomeModel.h"
+#include "components/themes/bookorbit/BookOrbitHomeText.h"
+#include "components/themes/bookorbit/widgets/BookOrbitHomeWidget.h"
+#include "components/themes/bookorbit/widgets/BookOrbitHomeWidgetRegistry.h"
+#include "fontIds.h"
+
+namespace {
+using Action = BookOrbitHomeStops::Action;
+using Size = BookOrbitHomeSize;
+using BookOrbitHomeLayout::kPad;
+using BookOrbitHomeLayout::kRingOutset;
+using BookOrbitHomeLayout::kShelfCaptionHeight;
+using BookOrbitHomeLayout::kTileRadius;
+using BookOrbitHomeLayout::shelfCoverRect;
+
+// The books side by side in a band, as many as the Also reading rows.
+constexpr int kRowBooks = BookOrbitHomeLayout::kMaxBooks - 1;
+
+const freeink::Icon& shelfIcon(const BookOrbitHomeShelfKind kind) {
+  switch (kind) {
+    case BookOrbitHomeShelfKind::DISCOVER:
+      break;
+    case BookOrbitHomeShelfKind::RECENTLY_ADDED:
+      return icon_home_clock_24;
+    case BookOrbitHomeShelfKind::WANT_TO_READ:
+      return icon_home_bookmark_24;
+    case BookOrbitHomeShelfKind::COLLECTION:
+      return icon_home_collection_24;
+    case BookOrbitHomeShelfKind::SMART_SCOPE:
+      return icon_home_scope_24;
+  }
+  return icon_home_shuffle_24;
+}
+
+// A cover of the shelf, with the check of a book already on the card.
+void drawShelfCover(const BookOrbitHomePageContext& context, const BookOrbitHomeBook& book, const Rect& slot,
+                    const bool onCard) {
+  GfxRenderer& renderer = context.renderer;
+  char path[64];
+  BookOrbitHomeStore::coverPath(book, slot.width, slot.height, path, sizeof(path));
+  context.tiles.drawCoverFile(path, slot, false);
+  constexpr int kMarkSize = 25;
+  if (!onCard || slot.width < 2 * kMarkSize) return;
+  const int markX = slot.x + slot.width - kMarkSize - 3;
+  const int markY = slot.y + 3;
+  renderer.fillRoundedRect(markX, markY, kMarkSize, kMarkSize, kMarkSize / 2, Color::White);
+  renderer.drawRoundedRect(markX, markY, kMarkSize, kMarkSize, 1, kMarkSize / 2, true);
+  drawLucideIcon(renderer, icon_home_check_24, markX, markY);
+}
+
+// How many of the shelf's books a tile this size shows. A one-row tile has them in book
+// rows, their titles beside small covers, which leaves room for fewer of them.
+int shelfBookCount(const BookOrbitHomeShelf& shelf, const Size size) {
+  switch (size) {
+    case Size::S1x1:
+    case Size::S2x1:
+      return std::min<int>(shelf.count, 1);
+    case Size::S2x2:
+      return std::min<int>(shelf.count, 2);
+    case Size::S4x1:
+      return std::min<int>(shelf.count, kRowBooks);
+    case Size::S4x2:
+      break;
+  }
+  return shelf.count;
+}
+
+bool shelfInRows(const Size size) { return size == Size::S2x1 || size == Size::S4x1; }
+
+Rect shelfBookRect(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at, const int index) {
+  if (shelfInRows(at.size())) {
+    return BookOrbitHomeLayout::bookColumnRect(context.grid, at.rect, index, at.size() == Size::S4x1 ? kRowBooks : 1);
+  }
+  return shelfCoverRect(at.rect, index, at.size() == Size::S2x2 ? 2 : BookOrbitHomeShelf::BOOK_COUNT);
+}
+
+// The first cover, and how many more books the shelf holds.
+void drawShelfCell(const BookOrbitHomePageContext& context, const Rect& tile, const int index) {
+  const BookOrbitHomeTiles& tiles = context.tiles;
+  const BookOrbitHomeShelf& shelf = context.model.snapshot->shelves[index];
+  tiles.drawTileFrame(tile);
+  tiles.drawFitted(SMALL_FONT_ID, tile.x + kPad, tile.y + 6, BookOrbitHomeText::shelfTitle(shelf.source),
+                   tile.width - 2 * kPad, true);
+  if (shelf.count == 0) return;
+  const int coverHeight = BookOrbitHomeLayout::bookRowHeight(context.grid) - BookOrbitHomeLayout::kBookRowCoverInset;
+  const Rect slot{tile.x + kPad, tile.y + tile.height - 10 - coverHeight, coverHeight * 2 / 3, coverHeight};
+  drawShelfCover(context, shelf.books[0], slot, false);
+  if (shelf.count < 2) return;
+  char more[8];
+  snprintf(more, sizeof(more), "+%d", shelf.count - 1);
+  context.renderer.drawText(UI_12_FONT_ID, slot.x + slot.width + 10, slot.y + (slot.height - 30) / 2, more, true,
+                            EpdFontFamily::BOLD);
+}
+
+class ShelfWidget final : public BookOrbitHomeWidget {
+ public:
+  void draw(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) const override;
+  void addStops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at,
+                BookOrbitHomeStops& stops) const override;
+
+  // Which of the snapshot's shelves: 0 is the top one.
+  explicit constexpr ShelfWidget(const int shelf) : index(shelf) {}
+
+ private:
+  int index;
+};
+
+void ShelfWidget::draw(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) const {
+  const Rect& tile = at.rect;
+  GfxRenderer& renderer = context.renderer;
+  const BookOrbitHomeTiles& tiles = context.tiles;
+  const BookOrbitHomeSnapshot* snapshot = context.model.snapshot.get();
+  if (!snapshot) return tiles.drawTileFrame(tile);
+  const Size size = at.size();
+  if (size == Size::S1x1) return drawShelfCell(context, tile, index);
+  const BookOrbitHomeShelf& shelf = snapshot->shelves[index];
+  const uint8_t onCardMask = context.model.shelfOnCard[index];
+  tiles.drawTileHeader(tile, BookOrbitHomeText::shelfTitle(shelf.source), &shelfIcon(shelf.source.kind));
+
+  const int count = shelfBookCount(shelf, size);
+  for (int i = 0; i < count; i++) {
+    const BookOrbitHomeBook& book = shelf.books[i];
+    const Rect rect = shelfBookRect(context, at, i);
+    if (shelfInRows(size)) {
+      const Rect slot = BookOrbitHomeLayout::rowCoverRect(rect);
+      drawShelfCover(context, book, slot, false);
+      const int x = slot.x + slot.width + 8;
+      const int lineHeight = renderer.getLineHeight(SMALL_FONT_ID);
+      int y = rect.y + 3;
+      for (const auto& line : renderer.wrappedText(SMALL_FONT_ID, book.title, rect.x + rect.width - 4 - x,
+                                                   (rect.height - 3) / lineHeight)) {
+        renderer.drawText(SMALL_FONT_ID, x, y, line.c_str());
+        y += lineHeight;
+      }
+      continue;
+    }
+    const Rect slot{rect.x, rect.y, rect.width, rect.height - kShelfCaptionHeight};
+    drawShelfCover(context, book, slot, (onCardMask & (1u << i)) != 0);
+    tiles.drawFitted(SMALL_FONT_ID, slot.x, slot.y + slot.height + 1, book.title, slot.width);
+  }
+}
+
+void ShelfWidget::addStops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at,
+                           BookOrbitHomeStops& stops) const {
+  const BookOrbitHomeSnapshot* snapshot = context.model.snapshot.get();
+  if (!snapshot) return;
+  const Size size = at.size();
+  const int count = shelfBookCount(snapshot->shelves[index], size);
+  if (size == Size::S1x1) {
+    if (count > 0)
+      stops.add(at.rect, kTileRadius, kRingOutset, Action::OpenCatalogBook, BookOrbitHomeModel::shelfArg(index, 0));
+    return;
+  }
+  const bool inRows = shelfInRows(size);
+  for (int i = 0; i < count; i++) {
+    stops.add(shelfBookRect(context, at, i), inRows ? 6 : 2, inRows ? 0 : kRingOutset, Action::OpenCatalogBook,
+              BookOrbitHomeModel::shelfArg(index, i));
+  }
+}
+
+}  // namespace
+
+const BookOrbitHomeWidget& BookOrbitHomeWidgets::shelf1() {
+  static constexpr ShelfWidget kWidget(0);
+  return kWidget;
+}
+
+const BookOrbitHomeWidget& BookOrbitHomeWidgets::shelf2() {
+  static constexpr ShelfWidget kWidget(1);
+  return kWidget;
+}
