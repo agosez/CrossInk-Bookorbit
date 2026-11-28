@@ -71,7 +71,7 @@ void drawBookProgress(const BookOrbitHomePageContext& context, const int x, cons
 // Today's tile: the cover, the title over two lines, the author and chapter, then the
 // progress, a Resume pill and the time left.
 void drawBookFull(const BookOrbitHomePageContext& context, const Rect& tile, const Rect& slot, const RecentBook& book) {
-  GfxRenderer& renderer = context.renderer;
+  const GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeSource& data = context.model.data;
   tiles.drawCover(book, slot, true);
@@ -113,7 +113,7 @@ void drawBookFull(const BookOrbitHomePageContext& context, const Rect& tile, con
 // The cover over the title and author, beside the percentage, its bar and the time left.
 void drawBookSquare(const BookOrbitHomePageContext& context, const Rect& tile, const Rect& slot,
                     const RecentBook& book) {
-  GfxRenderer& renderer = context.renderer;
+  const GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeSource& data = context.model.data;
   tiles.drawCover(book, slot, true);
@@ -144,7 +144,7 @@ void drawBookSquare(const BookOrbitHomePageContext& context, const Rect& tile, c
 // when the tile is wide, and the progress along the bottom.
 void drawBookBand(const BookOrbitHomePageContext& context, const Rect& tile, const Rect& slot, const RecentBook& book,
                   const bool wide) {
-  GfxRenderer& renderer = context.renderer;
+  const GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeSource& data = context.model.data;
   tiles.drawCover(book, slot, true);

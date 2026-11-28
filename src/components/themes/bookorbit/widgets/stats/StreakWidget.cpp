@@ -42,7 +42,7 @@ void drawSevenDots(const BookOrbitHomePageContext& context, const int x, const i
 // The last weeks as rows of days, Monday first under their initials, a dot per day that
 // fills once read.
 void drawCalendar(const BookOrbitHomePageContext& context, const Rect& area, const int weeks) {
-  GfxRenderer& renderer = context.renderer;
+  const GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeReadingData& reading = context.model.reading;
   constexpr int kLabelHeight = 21;
   const int columnPitch = area.width / 7;
