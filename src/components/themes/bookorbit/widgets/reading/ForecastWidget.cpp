@@ -83,6 +83,8 @@ class ForecastWidget final : public BookOrbitHomeWidget {
   void draw(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) const override;
   void addStops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at,
                 BookOrbitHomeStops& stops) const override;
+  void addCovers(const BookOrbitHomeLayout::Grid& grid, const BookOrbitHomeTile& at,
+                 BookOrbitHomeStore::CoverPlan& covers) const override;
 };
 
 void ForecastWidget::draw(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) const {
@@ -122,6 +124,14 @@ void ForecastWidget::draw(const BookOrbitHomePageContext& context, const BookOrb
 void ForecastWidget::addStops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at,
                               BookOrbitHomeStops& stops) const {
   if (context.model.hasCurrentBook()) stops.add(at.rect, kTileRadius, kRingOutset, Action::OpenBook);
+}
+
+// Only the full tile has room for the current book's cover, the size of its own tile's.
+void ForecastWidget::addCovers(const BookOrbitHomeLayout::Grid&, const BookOrbitHomeTile& at,
+                               BookOrbitHomeStore::CoverPlan& covers) const {
+  if (at.size() != Size::S4x2) return;
+  const Rect cover = heroCoverRect(at.rect);
+  covers.add(BookOrbitHomeStore::CoverPlan::List::CurrentBook, 1, cover.width, cover.height);
 }
 
 }  // namespace

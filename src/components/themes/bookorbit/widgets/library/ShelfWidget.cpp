@@ -58,30 +58,41 @@ void drawShelfCover(const BookOrbitHomePageContext& context, const BookOrbitHome
   drawLucideIcon(renderer, icon_home_check_24, markX, markY);
 }
 
-// How many of the shelf's books a tile this size shows. A one-row tile has them in book
-// rows, their titles beside small covers, which leaves room for fewer of them.
-int shelfBookCount(const BookOrbitHomeShelf& shelf, const Size size) {
+// How many books a tile this size has room for. A one-row tile has them in book rows,
+// their titles beside small covers, which leaves room for fewer of them.
+int shelfBookSlots(const Size size) {
   switch (size) {
     case Size::S1x1:
     case Size::S2x1:
-      return std::min<int>(shelf.count, 1);
+      return 1;
     case Size::S2x2:
-      return std::min<int>(shelf.count, 2);
+      return 2;
     case Size::S4x1:
-      return std::min<int>(shelf.count, kRowBooks);
+      return kRowBooks;
     case Size::S4x2:
       break;
   }
-  return shelf.count;
+  return BookOrbitHomeShelf::BOOK_COUNT;
+}
+
+int shelfBookCount(const BookOrbitHomeShelf& shelf, const Size size) {
+  return std::min<int>(shelf.count, shelfBookSlots(size));
 }
 
 bool shelfInRows(const Size size) { return size == Size::S2x1 || size == Size::S4x1; }
 
-Rect shelfBookRect(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at, const int index) {
+Rect shelfBookRect(const BookOrbitHomeLayout::Grid& grid, const BookOrbitHomeTile& at, const int index) {
   if (shelfInRows(at.size())) {
-    return BookOrbitHomeLayout::bookColumnRect(context.grid, at.rect, index, at.size() == Size::S4x1 ? kRowBooks : 1);
+    return BookOrbitHomeLayout::bookColumnRect(grid, at.rect, index, at.size() == Size::S4x1 ? kRowBooks : 1);
   }
   return shelfCoverRect(at.rect, index, at.size() == Size::S2x2 ? 2 : BookOrbitHomeShelf::BOOK_COUNT);
+}
+
+// Where a book's cover sits in its rect: beside its title in a band, over its caption
+// otherwise.
+Rect shelfCoverSlot(const Rect& rect, const Size size) {
+  if (shelfInRows(size)) return BookOrbitHomeLayout::rowCoverRect(rect);
+  return Rect{rect.x, rect.y, rect.width, rect.height - kShelfCaptionHeight};
 }
 
 // The first cover, and how many more books the shelf holds.
@@ -92,8 +103,9 @@ void drawShelfCell(const BookOrbitHomePageContext& context, const Rect& tile, co
   tiles.drawFitted(SMALL_FONT_ID, tile.x + kPad, tile.y + 6, BookOrbitHomeText::shelfTitle(shelf.source),
                    tile.width - 2 * kPad, true);
   if (shelf.count == 0) return;
-  const int coverHeight = BookOrbitHomeLayout::bookRowHeight(context.grid) - BookOrbitHomeLayout::kBookRowCoverInset;
-  const Rect slot{tile.x + kPad, tile.y + tile.height - 10 - coverHeight, coverHeight * 2 / 3, coverHeight};
+  // A book row's cover, so that the cell shares its file with the bands.
+  const Rect rowCover = BookOrbitHomeLayout::rowCoverRect(BookOrbitHomeLayout::bookRowRect(context.grid, tile, 0));
+  const Rect slot{tile.x + kPad, tile.y + tile.height - 10 - rowCover.height, rowCover.width, rowCover.height};
   drawShelfCover(context, shelf.books[0], slot, false);
   if (shelf.count < 2) return;
   char more[8];
@@ -107,6 +119,8 @@ class ShelfWidget final : public BookOrbitHomeWidget {
   void draw(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) const override;
   void addStops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at,
                 BookOrbitHomeStops& stops) const override;
+  void addCovers(const BookOrbitHomeLayout::Grid& grid, const BookOrbitHomeTile& at,
+                 BookOrbitHomeStore::CoverPlan& covers) const override;
 
   // Which of the snapshot's shelves: 0 is the top one.
   explicit constexpr ShelfWidget(const int shelf) : index(shelf) {}
@@ -130,9 +144,9 @@ void ShelfWidget::draw(const BookOrbitHomePageContext& context, const BookOrbitH
   const int count = shelfBookCount(shelf, size);
   for (int i = 0; i < count; i++) {
     const BookOrbitHomeBook& book = shelf.books[i];
-    const Rect rect = shelfBookRect(context, at, i);
+    const Rect rect = shelfBookRect(context.grid, at, i);
+    const Rect slot = shelfCoverSlot(rect, size);
     if (shelfInRows(size)) {
-      const Rect slot = BookOrbitHomeLayout::rowCoverRect(rect);
       drawShelfCover(context, book, slot, false);
       const int x = slot.x + slot.width + 8;
       const int lineHeight = renderer.getLineHeight(SMALL_FONT_ID);
@@ -144,7 +158,6 @@ void ShelfWidget::draw(const BookOrbitHomePageContext& context, const BookOrbitH
       }
       continue;
     }
-    const Rect slot{rect.x, rect.y, rect.width, rect.height - kShelfCaptionHeight};
     drawShelfCover(context, book, slot, (onCardMask & (1u << i)) != 0);
     tiles.drawFitted(SMALL_FONT_ID, slot.x, slot.y + slot.height + 1, book.title, slot.width);
   }
@@ -163,9 +176,20 @@ void ShelfWidget::addStops(const BookOrbitHomePageContext& context, const BookOr
   }
   const bool inRows = shelfInRows(size);
   for (int i = 0; i < count; i++) {
-    stops.add(shelfBookRect(context, at, i), inRows ? 6 : 2, inRows ? 0 : kRingOutset, Action::OpenCatalogBook,
+    stops.add(shelfBookRect(context.grid, at, i), inRows ? 6 : 2, inRows ? 0 : kRingOutset, Action::OpenCatalogBook,
               BookOrbitHomeModel::shelfArg(index, i));
   }
+}
+
+// The cell draws a book row's cover, like the bands.
+void ShelfWidget::addCovers(const BookOrbitHomeLayout::Grid& grid, const BookOrbitHomeTile& at,
+                            BookOrbitHomeStore::CoverPlan& covers) const {
+  const Size size = at.size();
+  const Rect cover = size == Size::S1x1
+                         ? BookOrbitHomeLayout::rowCoverRect(BookOrbitHomeLayout::bookRowRect(grid, at.rect, 0))
+                         : shelfCoverSlot(shelfBookRect(grid, at, 0), size);
+  covers.add(index == 0 ? BookOrbitHomeStore::CoverPlan::List::Shelf1 : BookOrbitHomeStore::CoverPlan::List::Shelf2,
+             shelfBookSlots(size), cover.width, cover.height);
 }
 
 }  // namespace

@@ -19,6 +19,23 @@ HOME_BOOK = struct.Struct("<iIBB46s")
 HOME_SHELF_HEAD = struct.Struct("<B20s46sB")
 HOME_SHELF_SIZE = HOME_SHELF_HEAD.size + 4 * HOME_BOOK.size
 HOME_SHELF_KIND = {"discover": 0, "recently_added": 1, "want_to_read": 2, "collection": 3, "smart_scope": 4}
+# /.crosspoint/bookorbit_home_pages.bin: per page its flags, layout and a widget per slot
+# (BookOrbitHomePagesStore.h).
+HOME_PAGES_MAGIC = 0x50484242
+HOME_PAGE_SLOTS = 16
+HOME_LAYOUT_MOSAIC = 5
+HOME_WIDGET_SHELF1 = 14
+HOME_WIDGET_SHELF2 = 15
+
+
+def write_home_pages(fs: SimFs, pages: dict[int, tuple[int, list[int]]]) -> None:
+    """Saves custom Home pages: each page given, by index, replaces its default."""
+    payload = b""
+    for index in range(3):
+        flags, (layout, widgets) = (1, pages[index]) if index in pages else (0, (0, []))
+        payload += bytes([flags, layout]) + bytes(widgets + [0] * (HOME_PAGE_SLOTS - len(widgets)))
+    header = struct.pack("<IHH", HOME_PAGES_MAGIC, 1, len(payload))
+    (fs.crosspoint / "bookorbit_home_pages.bin").write_bytes(header + payload)
 
 
 def home_snapshot_header(fs: SimFs) -> tuple[int, int] | None:
@@ -54,7 +71,8 @@ def home_snapshot_shelves(fs: SimFs) -> list[dict]:
 
 def scenario_home_theme_refresh() -> None:
     """The BookOrbit Home's tile refreshes its snapshot, from a boot with no open book,
-    and decodes every cover it fetched."""
+    and decodes every cover it fetched. The JPEGs stay, so a page changed afterwards draws
+    its covers at their new size without a sync."""
     manifest, _ = load_seed()
     with sd_card(manifest) as fs:
         fs.write_settings(uiTheme=UI_THEME_BOOKORBIT)
@@ -62,8 +80,22 @@ def scenario_home_theme_refresh() -> None:
         run_simulator(fs, input_script=HOME_TILE_SYNC, choice="none", timeout_s=14)
         assert home_snapshot_header(fs) is not None, "the tile wrote no Home snapshot"
         covers = fs.crosspoint / "bookorbit_home"
-        assert list(covers.glob("*.bmp")), "the refresh decoded no cover"
-        assert not list(covers.glob("*.jpg")), "a cover stayed pending with Wi-Fi off"
+        decoded = {path.name for path in covers.glob("*.bmp")}
+        assert decoded, "the refresh decoded no cover"
+        kept = [path.stem for path in covers.glob("*.jpg")]
+        assert kept, "the refresh kept no fetched cover"
+        undecoded = [stem for stem in kept if not any(name.startswith(stem + "_") for name in decoded)]
+        assert not undecoded, f"covers stayed undecoded with Wi-Fi off: {undecoded}"
+
+        # The Library page in two-by-two tiles: its shelves at a size no page drew yet.
+        write_home_pages(fs, {1: (HOME_LAYOUT_MOSAIC, [HOME_WIDGET_SHELF1, HOME_WIDGET_SHELF2])})
+        output = run_simulator(fs, input_script="6000:QUIT", choice="none", timeout_s=20)
+        assert "Silent restart" not in output, "Home restarted into the network for its covers"
+        added = {path.name for path in covers.glob("*.bmp")} - decoded
+        assert added, "Home decoded no cover at the shelves' new size"
+        assert all(any(name.startswith(stem + "_") for stem in kept) for name in added), sorted(added)
+        sizes = {name.rsplit("_", 1)[1] for name in added}
+        assert len(sizes) == 1, f"the two-by-two shelves drew their covers at {sorted(sizes)}"
 
 
 def scenario_home_download_returns_home() -> None:

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "BookOrbitHomeStore.h"
 #include "components/themes/BaseTheme.h"
 #include "components/themes/bookorbit/BookOrbitHomeLayout.h"
 #include "components/themes/bookorbit/BookOrbitHomeStops.h"
@@ -36,9 +37,9 @@ struct BookOrbitHomeTile {
 };
 
 // A widget of the BookOrbit Home. It draws itself in its tile at any of the five sizes, a
-// larger one showing more rather than the same bigger, and adds its stops in the order
-// the buttons walk them. Both read the same rects, so each widget keeps them in its own
-// file, under widgets/<category>/.
+// larger one showing more rather than the same bigger, adds its stops in the order the
+// buttons walk them, and lists the covers it draws. All three read the same rects, so
+// each widget keeps them in its own file, under widgets/<category>/.
 //
 // Widgets hold no state: each is one constant instance, found by its saved id through
 // BookOrbitHomeWidgets::find().
@@ -47,6 +48,10 @@ class BookOrbitHomeWidget {
   virtual void draw(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& tile) const = 0;
   // A widget nothing opens adds none.
   virtual void addStops(const BookOrbitHomePageContext&, const BookOrbitHomeTile&, BookOrbitHomeStops&) const {}
+  // The covers it draws at this size, whatever the data: the syncs that fetch them plan
+  // without a model. A widget without covers adds none.
+  virtual void addCovers(const BookOrbitHomeLayout::Grid&, const BookOrbitHomeTile&,
+                         BookOrbitHomeStore::CoverPlan&) const {}
 
  protected:
   constexpr BookOrbitHomeWidget() = default;

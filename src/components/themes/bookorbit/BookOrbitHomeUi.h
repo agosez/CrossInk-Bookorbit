@@ -55,9 +55,9 @@ class BookOrbitHomeUi final {
   // The server book behind an OpenCatalogBook stop.
   const BookOrbitHomeBook* catalogBook(const int arg) const { return model.catalogBook(arg); }
 
-  // The size a book's cover is drawn at. Rescaling a dithered 1-bit image aliases badly,
-  // so thumbnails are generated at this size.
-  Rect coverSlot(int bookIndex) const;
+  // The covers the shown pages draw, and at which sizes. Rescaling a dithered 1-bit image
+  // aliases badly, so thumbnails are generated at each of them.
+  BookOrbitHomeStore::CoverPlan coverPlan() const;
   // Empty when the book has no cover file to draw.
   static std::string coverPath(const RecentBook& book, int width, int height);
 

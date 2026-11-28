@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "BookOrbitHomeCovers.h"
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "components/TouchRegistry.h"
@@ -106,7 +107,13 @@ void BookOrbitHomeUi::addPageStops(const BookOrbitHomePageContext& context, cons
   }
 }
 
-Rect BookOrbitHomeUi::coverSlot(const int bookIndex) const { return BookOrbitHomeLayout::coverSlot(layout, bookIndex); }
+BookOrbitHomeStore::CoverPlan BookOrbitHomeUi::coverPlan() const {
+  BookOrbitHomeStore::CoverPlan plan;
+  for (int i = 0; i < BookOrbitHomePages::kPageCount; i++) {
+    if (pageShown(static_cast<Page>(i))) BookOrbitHomeCovers::addPage(layout, pages[static_cast<size_t>(i)], plan);
+  }
+  return plan;
+}
 
 std::string BookOrbitHomeUi::coverPath(const RecentBook& book, const int width, const int height) {
   return BookOrbitHomeTiles::coverPath(book, width, height);

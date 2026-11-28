@@ -41,7 +41,6 @@
 #include "SilentRestart.h"
 #include "activities/browser/bookorbit/BookOrbitCatalogLink.h"
 #include "components/UITheme.h"
-#include "components/themes/bookorbit/BookOrbitHomeLayout.h"
 #include "components/themes/dashboard/DashboardTheme.h"
 #include "components/themes/lyra/LyraCarouselTheme.h"
 #include "components/themes/minimal/MinimalTheme.h"
@@ -1271,34 +1270,54 @@ void HomeActivity::loadBookOrbitThumbnails() {
     GUI.fillPopupProgress(renderer, popupRect, value);
     renderer.displayBuffer();
   };
+  using CoverPlan = BookOrbitHomeStore::CoverPlan;
+  const CoverPlan plan = bookOrbitUi->coverPlan();
   const int count = std::min(static_cast<int>(recentBooks.size()), BookOrbitHomeUi::MAX_BOOKS);
-  for (int i = 0; i < count; i++) {
-    RecentBook& book = recentBooks[static_cast<size_t>(i)];
-    if (book.coverState == RecentBook::CoverState::Missing || !Storage.exists(book.path.c_str())) continue;
-    const Rect slot = bookOrbitUi->coverSlot(i);
-    const std::string path = BookOrbitHomeUi::coverPath(book, slot.width, slot.height);
-    if (path.empty() || Storage.exists(path.c_str())) continue;
-    showLoadingProgress(100 * i / count);
-    if (FsHelpers::hasEpubExtension(book.path)) {
-      Epub epub(book.path, "/.crosspoint");
-      if (!epub.load(true, true, Epub::XLocationLoadMode::Skip)) {
-        LOG_ERR("HOME", "Cannot load EPUB cache for thumbnail: %s", book.path.c_str());
-        continue;
+  // The recent books a planned size draws: the first at the current book's sizes, the
+  // others at the rows'. The shelves are the server's.
+  const auto plannedBooks = [count](const CoverPlan::Size& size, int& first) {
+    first = size.list == CoverPlan::List::CurrentBook ? 0 : 1;
+    if (size.list != CoverPlan::List::CurrentBook && size.list != CoverPlan::List::Rows) return 0;
+    return std::max(0, std::min(count, first + size.books) - first);
+  };
+  int total = 0;
+  for (int s = 0; s < plan.count; s++) {
+    int first = 0;
+    total += plannedBooks(plan.sizes[static_cast<size_t>(s)], first);
+  }
+  int done = 0;
+  for (int s = 0; s < plan.count; s++) {
+    const CoverPlan::Size& size = plan.sizes[static_cast<size_t>(s)];
+    int first = 0;
+    const int books = plannedBooks(size, first);
+    for (int i = first; i < first + books; i++, done++) {
+      RecentBook& book = recentBooks[static_cast<size_t>(i)];
+      if (book.coverState == RecentBook::CoverState::Missing || !Storage.exists(book.path.c_str())) continue;
+      const std::string path = BookOrbitHomeUi::coverPath(book, size.width, size.height);
+      if (path.empty() || Storage.exists(path.c_str())) continue;
+      showLoadingProgress(100 * done / total);
+      if (FsHelpers::hasEpubExtension(book.path)) {
+        Epub epub(book.path, "/.crosspoint");
+        if (!epub.load(true, true, Epub::XLocationLoadMode::Skip)) {
+          LOG_ERR("HOME", "Cannot load EPUB cache for thumbnail: %s", book.path.c_str());
+          continue;
+        }
+        if (!epub.generateAdaptiveThumbBmp(size.width, size.height, &renderer, SETTINGS.getReaderFontId()) &&
+            !epub.hasCoverImage()) {
+          markCoverMissing(book);
+        }
+      } else if (FsHelpers::hasXtcExtension(book.path)) {
+        Xtc xtc(book.path, "/.crosspoint");
+        if (xtc.load()) xtc.generateThumbBmp(static_cast<uint16_t>(size.width), static_cast<uint16_t>(size.height));
       }
-      if (!epub.generateAdaptiveThumbBmp(slot.width, slot.height, &renderer, SETTINGS.getReaderFontId()) &&
-          !epub.hasCoverImage()) {
-        markCoverMissing(book);
-      }
-    } else if (FsHelpers::hasXtcExtension(book.path)) {
-      Xtc xtc(book.path, "/.crosspoint");
-      if (xtc.load()) xtc.generateThumbBmp(static_cast<uint16_t>(slot.width), static_cast<uint16_t>(slot.height));
     }
   }
-  // Covers a sync fetched but had no heap to decode. Wi-Fi is off here, and nothing but a
-  // thumbnail generation competes for the heap.
-  if (BookOrbitHomeStore::hasPendingCovers()) {
+  // Server covers at a size not decoded yet: a sync had no heap for them, or a page draws
+  // them at a new size. Wi-Fi is off here, and nothing but a thumbnail generation
+  // competes for the heap.
+  if (BookOrbitHomeStore::hasPendingCovers(plan)) {
     showLoadingProgress(100);
-    BookOrbitHomeStore::decodePendingCovers(nullptr, BookOrbitHomeLayout::coverSizes(renderer));
+    BookOrbitHomeStore::decodePendingCovers(nullptr, plan);
   }
   recentsLoaded = true;
   recentsLoading = false;

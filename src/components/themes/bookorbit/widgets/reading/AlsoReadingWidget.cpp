@@ -51,19 +51,23 @@ Rect alsoReadingLinkRect(const BookOrbitHomePageContext& context, const Rect& ti
   return Rect{right - width, tile.y + 4, width, kBookRowHeaderHeight - 4};
 }
 
-// How many rows a tile this size shows: one per row of the grid it spans, side by side
-// on a band.
-int alsoReadingRowCount(const BookOrbitHomeModel& model, const Size size) {
+// How many rows a tile this size has room for: three stacked under the header of a
+// two-row tile or side by side on a band, one on a narrow single row.
+int alsoReadingRowSlots(const Size size) {
   switch (size) {
     case Size::S1x1:
     case Size::S2x1:
-      return std::min(model.rowCount, 1);
+      return 1;
     case Size::S2x2:
     case Size::S4x1:
     case Size::S4x2:
       break;
   }
-  return model.rowCount;
+  return BookOrbitHomeLayout::kMaxBooks - 1;
+}
+
+int alsoReadingRowCount(const BookOrbitHomeModel& model, const Size size) {
+  return std::min(model.rowCount, alsoReadingRowSlots(size));
 }
 
 Rect alsoReadingRowRect(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at, const int index) {
@@ -114,8 +118,9 @@ void drawAlsoReadingCell(const BookOrbitHomePageContext& context, const Rect& ti
   if (model.rowCount == 0) return tiles.drawCell(tile, nullptr, nullptr, nullptr, tr(STR_HOME_ALSO_READING));
   tiles.drawTileFrame(tile);
   const BookOrbitHomeModel::Row& book = model.rows[0];
-  const int coverHeight = BookOrbitHomeLayout::bookRowHeight(context.grid) - BookOrbitHomeLayout::kBookRowCoverInset;
-  const Rect slot{tile.x + kPad, tile.y + 10, coverHeight * 2 / 3, coverHeight};
+  // A row's cover, so that both draw the same file.
+  const Rect rowCover = rowCoverRect(bookRowRect(context.grid, tile, 0));
+  const Rect slot{tile.x + kPad, tile.y + 10, rowCover.width, rowCover.height};
   drawBookRowCover(context, book, slot);
   const int x = slot.x + slot.width + 8;
   if (book.progress >= 0.0f) {
@@ -132,6 +137,8 @@ class AlsoReadingWidget final : public BookOrbitHomeWidget {
   void draw(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) const override;
   void addStops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at,
                 BookOrbitHomeStops& stops) const override;
+  void addCovers(const BookOrbitHomeLayout::Grid& grid, const BookOrbitHomeTile& at,
+                 BookOrbitHomeStore::CoverPlan& covers) const override;
 };
 
 void AlsoReadingWidget::draw(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) const {
@@ -173,6 +180,13 @@ void AlsoReadingWidget::addStops(const BookOrbitHomePageContext& context, const 
   // The header's "All (N) >" leads to every book in progress, which the rows cannot hold.
   stops.add(alsoReadingLinkRect(context, at.rect), 6, 0, linkAction);
   for (int i = 0; i < alsoReadingRowCount(model, at.size()); i++) addRow(alsoReadingRowRect(context, at, i), 6, 0, i);
+}
+
+// Every size draws the rows' covers, the cell's included.
+void AlsoReadingWidget::addCovers(const BookOrbitHomeLayout::Grid& grid, const BookOrbitHomeTile& at,
+                                  BookOrbitHomeStore::CoverPlan& covers) const {
+  const Rect cover = rowCoverRect(bookRowRect(grid, at.rect, 0));
+  covers.add(BookOrbitHomeStore::CoverPlan::List::Rows, alsoReadingRowSlots(at.size()), cover.width, cover.height);
 }
 
 }  // namespace
