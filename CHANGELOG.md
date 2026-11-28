@@ -9,6 +9,10 @@ on; for everything inherited from upstream, see the
 
 Based on CrossInk v2.0.0.
 
+### Changed
+
+- The BookOrbit Home theme's pages now sit on a grid of 4 columns by 6 rows, the groundwork for choosing what each page shows. The Statistics page lines up with it: the year's heatmap gets a taller tile and the tiles under it are slightly shorter. Without reading stats, Home shows Also reading over two rows instead of three and what the card holds at the bottom; the covers of books being read elsewhere come back, at their new size, with the next sync.
+
 ### Fixed
 
 - A bookmark keeps its chapter title intact when the title is too long for the reader to store in full (past about 23 letters in Cyrillic or Greek, or 15 characters in Chinese or Japanese). The cut could fall in the middle of a character, which the bookmark list showed as a stray symbol and BookOrbit, which uses the chapter as the bookmark's title, stored as `�`. Bookmarks saved before this update show correctly on the reader too; those already synced keep their old title on BookOrbit ([#131](https://github.com/agosez/CrossInk-Bookorbit/issues/131)).

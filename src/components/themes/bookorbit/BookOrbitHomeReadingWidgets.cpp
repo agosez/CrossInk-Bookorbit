@@ -1,5 +1,5 @@
-// The Home page: the current book, the reading tiles, the BookOrbit tile and the other
-// books being read.
+// The Reading widgets: the current book, the other books being read, the reading habits
+// around them, and the BookOrbit tile.
 #include <GfxRenderer.h>
 #include <I18n.h>
 
@@ -9,8 +9,8 @@
 #include <ctime>
 
 #include "BookOrbitHomeModel.h"
-#include "BookOrbitHomePages.h"
 #include "BookOrbitHomeText.h"
+#include "BookOrbitHomeWidgets.h"
 #include "activities/reader/BookReadingStats.h"
 #include "activities/reader/GlobalReadingStats.h"
 #include "components/UiAppHelpers.h"
@@ -18,20 +18,18 @@
 #include "components/icons/streak.h"
 #include "fontIds.h"
 
-namespace BookOrbitHomeHomePage {
+namespace BookOrbitHomeReadingWidgets {
 namespace {
 using Action = BookOrbitHomeStops::Action;
-using BookOrbitHomeLayout::alsoReadingTile;
 using BookOrbitHomeLayout::bookRowRect;
-using BookOrbitHomeLayout::cell;
-using BookOrbitHomeLayout::coverSlot;
-using BookOrbitHomeLayout::currentBookTile;
+using BookOrbitHomeLayout::heroCoverRect;
 using BookOrbitHomeLayout::kBookPad;
 using BookOrbitHomeLayout::kBookRowHeaderHeight;
 using BookOrbitHomeLayout::kIconSize;
 using BookOrbitHomeLayout::kPad;
 using BookOrbitHomeLayout::kRingOutset;
 using BookOrbitHomeLayout::kTileRadius;
+using BookOrbitHomeLayout::rowCoverRect;
 using BookOrbitHomeText::copyInitial;
 
 constexpr int kBookRadius = 12;
@@ -41,12 +39,6 @@ void formatPercent(const float percent, char* out, const size_t outSize) {
 }
 
 const char* displayTitle(const RecentBook& book) { return book.title.empty() ? book.path.c_str() : book.title.c_str(); }
-
-const char* greeting(const ReadingStatsDateTime& now) {
-  if (now.hour >= 5 && now.hour < 12) return tr(STR_HOME_GOOD_MORNING);
-  if (now.hour >= 12 && now.hour < 18) return tr(STR_HOME_GOOD_AFTERNOON);
-  return tr(STR_HOME_GOOD_EVENING);
-}
 
 // The count of what the link opens: the server's books in progress once a sync has
 // counted them, the recent books on the card before that or without an account.
@@ -71,7 +63,10 @@ Rect alsoReadingLinkRect(const BookOrbitHomePageContext& context, const Rect& ti
   return Rect{right - width, tile.y + 4, width, kBookRowHeaderHeight - 4};
 }
 
-void drawCurrentBook(const BookOrbitHomePageContext& context, const Rect& tile) {
+}  // namespace
+
+void drawCurrentBook(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   const GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeModel& model = context.model;
@@ -86,7 +81,7 @@ void drawCurrentBook(const BookOrbitHomePageContext& context, const Rect& tile) 
   }
 
   const RecentBook& book = data.books->front();
-  const Rect slot = coverSlot(context.grid, model.showStats, 0);
+  const Rect slot = heroCoverRect(tile);
   tiles.drawCover(book, slot, true);
 
   const int x = slot.x + slot.width + 14;
@@ -137,7 +132,8 @@ void drawCurrentBook(const BookOrbitHomePageContext& context, const Rect& tile) 
   }
 }
 
-void drawStreak(const BookOrbitHomePageContext& context, const Rect& tile) {
+void drawStreak(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeReadingData& reading = context.model.reading;
   tiles.drawTileHeader(tile, tr(STR_HOME_STREAK));
@@ -155,7 +151,8 @@ void drawStreak(const BookOrbitHomePageContext& context, const Rect& tile) {
   }
 }
 
-void drawWeek(const BookOrbitHomePageContext& context, const Rect& tile) {
+void drawWeek(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeModel& model = context.model;
   tiles.drawTileHeader(tile, tr(STR_HOME_THIS_WEEK));
@@ -182,7 +179,8 @@ void drawWeek(const BookOrbitHomePageContext& context, const Rect& tile) {
                         model.reading.weekMinutes.data(), 7, 6, rotated);
 }
 
-void drawGoal(const BookOrbitHomePageContext& context, const Rect& tile) {
+void drawGoal(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeModel& model = context.model;
   const BookOrbitHomeSnapshot* snapshot = model.snapshot.get();
@@ -219,6 +217,7 @@ void drawGoal(const BookOrbitHomePageContext& context, const Rect& tile) {
   tiles.drawTileFooter(tile, tr(STR_HOME_ON_THIS_DEVICE));
 }
 
+namespace {
 void drawSyncAge(const BookOrbitHomePageContext& context, const Rect& tile) {
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeSnapshot* snapshot = context.model.snapshot.get();
@@ -245,7 +244,10 @@ void drawSyncAge(const BookOrbitHomePageContext& context, const Rect& tile) {
   tiles.drawFitted(UI_12_FONT_ID, tile.x + kPad, y - 2, text, tile.width - 2 * kPad, true);
 }
 
-void drawAccountTile(const BookOrbitHomePageContext& context, const Rect& tile) {
+}  // namespace
+
+void drawBookOrbit(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   const BookOrbitHomeTiles& tiles = context.tiles;
   if (!context.model.hasAccount) {
     tiles.drawTileHeader(tile, tr(STR_LIBRARY), &icon_home_books_24);
@@ -257,7 +259,8 @@ void drawAccountTile(const BookOrbitHomePageContext& context, const Rect& tile) 
   tiles.drawTileFooter(tile, tr(STR_HOME_SYNC_NOW));
 }
 
-void drawAlsoReading(const BookOrbitHomePageContext& context, const Rect& tile) {
+void drawAlsoReading(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeModel& model = context.model;
   tiles.drawTileHeader(tile, tr(STR_HOME_ALSO_READING));
@@ -269,7 +272,7 @@ void drawAlsoReading(const BookOrbitHomePageContext& context, const Rect& tile) 
   for (int i = 0; i < model.rowCount; i++) {
     const BookOrbitHomeModel::Row& book = model.rows[static_cast<size_t>(i)];
     const Rect row = bookRowRect(tile, i);
-    const Rect slot = coverSlot(context.grid, model.showStats, i + 1);
+    const Rect slot = rowCoverRect(row);
     const char* title = "";
     if (book.local != nullptr) {
       tiles.drawCover(*book.local, slot, false);
@@ -295,52 +298,30 @@ void drawAlsoReading(const BookOrbitHomePageContext& context, const Rect& tile) 
     }
   }
 }
-}  // namespace
-
-void addStops(const BookOrbitHomePageContext& context, BookOrbitHomeStops& stops) {
+void currentBookStops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at, BookOrbitHomeStops& stops) {
+  // The current book is what Confirm reopens straight away on the page that shows it first.
   const BookOrbitHomeModel& model = context.model;
-  const auto& grid = context.grid;
-  // The current book comes first: it is what Confirm reopens straight away.
   const bool hasBooks = model.data.books != nullptr && !model.data.books->empty();
-  stops.add(currentBookTile(grid), kBookRadius, kRingOutset, hasBooks ? Action::OpenBook : Action::OpenLibrary);
-  stops.add(model.showStats ? cell(grid, 1, 3) : cell(grid, 0, 2, 2), kTileRadius, kRingOutset,
-            model.hasAccount ? Action::Refresh : Action::OpenLibrary);
-  const Rect also = alsoReadingTile(grid, model.showStats);
+  stops.add(at.rect, kBookRadius, kRingOutset, hasBooks ? Action::OpenBook : Action::OpenLibrary);
+}
+
+void bookOrbitStops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at, BookOrbitHomeStops& stops) {
+  stops.add(at.rect, kTileRadius, kRingOutset, context.model.hasAccount ? Action::Refresh : Action::OpenLibrary);
+}
+
+void alsoReadingStops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at, BookOrbitHomeStops& stops) {
+  const BookOrbitHomeModel& model = context.model;
   // The header's "All (N) >" leads to every book in progress, which the rows cannot hold.
-  stops.add(alsoReadingLinkRect(context, also), 6, 0,
+  stops.add(alsoReadingLinkRect(context, at.rect), 6, 0,
             model.hasAccount ? Action::OpenContinueReading : Action::OpenLibrary);
   for (int i = 0; i < model.rowCount; i++) {
     const BookOrbitHomeModel::Row& row = model.rows[static_cast<size_t>(i)];
     if (row.local != nullptr) {
-      stops.add(bookRowRect(also, i), 6, 0, Action::OpenBook, i + 1);
+      stops.add(bookRowRect(at.rect, i), 6, 0, Action::OpenBook, i + 1);
     } else {
-      stops.add(bookRowRect(also, i), 6, 0, Action::OpenCatalogBook, row.remoteArg);
+      stops.add(bookRowRect(at.rect, i), 6, 0, Action::OpenCatalogBook, row.remoteArg);
     }
   }
 }
 
-void draw(const BookOrbitHomePageContext& context) {
-  const BookOrbitHomeModel& model = context.model;
-  const auto& grid = context.grid;
-  char title[64];
-  const char* heading = model.hasToday ? greeting(model.today) : tr(STR_HOME);
-  if (model.hasToday && model.snapshot && model.snapshot->displayName[0] != '\0') {
-    snprintf(title, sizeof(title), "%s, %s", heading, model.snapshot->displayName);
-  } else {
-    snprintf(title, sizeof(title), "%s", heading);
-  }
-  context.tiles.drawTitleRow(title, context.pageCount, context.currentPage);
-
-  drawCurrentBook(context, currentBookTile(grid));
-  if (model.showStats) {
-    drawStreak(context, cell(grid, 0, 2));
-    drawWeek(context, cell(grid, 1, 2));
-    drawGoal(context, cell(grid, 0, 3));
-    drawAccountTile(context, cell(grid, 1, 3));
-  } else {
-    drawAccountTile(context, cell(grid, 0, 2, 2));
-  }
-  drawAlsoReading(context, alsoReadingTile(grid, model.showStats));
-}
-
-}  // namespace BookOrbitHomeHomePage
+}  // namespace BookOrbitHomeReadingWidgets

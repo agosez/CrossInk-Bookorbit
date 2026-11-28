@@ -1,5 +1,5 @@
-// The Library page: the server's shelves, its catalog, authors and series, and what the
-// card holds. Only shown once a sync has saved a snapshot.
+// The Library widgets: the server's shelves, its catalog, authors and series, which need a
+// snapshot, and what the card holds, which does not.
 #include <GfxRenderer.h>
 #include <I18n.h>
 
@@ -7,16 +7,15 @@
 #include <cstdio>
 
 #include "BookOrbitHomeModel.h"
-#include "BookOrbitHomePages.h"
 #include "BookOrbitHomeText.h"
+#include "BookOrbitHomeWidgets.h"
 #include "components/UiAppHelpers.h"
 #include "components/icons/bookOrbitHomeIcons.h"
 #include "fontIds.h"
 
-namespace BookOrbitHomeLibraryPage {
+namespace BookOrbitHomeLibraryWidgets {
 namespace {
 using Action = BookOrbitHomeStops::Action;
-using BookOrbitHomeLayout::cell;
 using BookOrbitHomeLayout::kPad;
 using BookOrbitHomeLayout::kRingOutset;
 using BookOrbitHomeLayout::kShelfCaptionHeight;
@@ -32,9 +31,6 @@ void formatGigabytes(const uint64_t bytes, char* out, const size_t outSize) {
     snprintf(out, outSize, "%lu.%lu", tenths / 10, tenths % 10);
   }
 }
-
-// The top shelf spans grid rows 0-1, the bottom one rows 2-3.
-Rect shelfTile(const BookOrbitHomeLayout::Grid& grid, const int shelf) { return cell(grid, 0, shelf * 2, 2, 2); }
 
 const freeink::Icon& shelfIcon(const BookOrbitHomeShelfKind kind) {
   switch (kind) {
@@ -52,10 +48,13 @@ const freeink::Icon& shelfIcon(const BookOrbitHomeShelfKind kind) {
   return icon_home_shuffle_24;
 }
 
-void drawShelf(const BookOrbitHomePageContext& context, const Rect& tile, const BookOrbitHomeShelf& shelf,
-               const uint8_t onCardMask) {
+void drawShelf(const BookOrbitHomePageContext& context, const Rect& tile, const int index) {
   GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
+  const BookOrbitHomeSnapshot* snapshot = context.model.snapshot.get();
+  if (!snapshot) return tiles.drawTileFrame(tile);
+  const BookOrbitHomeShelf& shelf = snapshot->shelves[index];
+  const uint8_t onCardMask = context.model.shelfOnCard[index];
   tiles.drawTileHeader(tile, BookOrbitHomeText::shelfTitle(shelf.source), &shelfIcon(shelf.source.kind));
 
   for (int i = 0; i < shelf.count; i++) {
@@ -77,6 +76,15 @@ void drawShelf(const BookOrbitHomePageContext& context, const Rect& tile, const 
   }
 }
 
+void shelfStops(const BookOrbitHomePageContext& context, const Rect& tile, const int index, BookOrbitHomeStops& stops) {
+  const BookOrbitHomeSnapshot* snapshot = context.model.snapshot.get();
+  if (!snapshot) return;
+  for (int i = 0; i < snapshot->shelves[index].count; i++) {
+    stops.add(shelfCoverRect(context.renderer, tile, i), 2, kRingOutset, Action::OpenCatalogBook,
+              BookOrbitHomeModel::shelfArg(index, i));
+  }
+}
+
 void drawLink(const BookOrbitHomePageContext& context, const Rect& tile, const char* title, const freeink::Icon& icon,
               const int32_t value, const char* unit, const char* detail) {
   const BookOrbitHomeTiles& tiles = context.tiles;
@@ -89,9 +97,12 @@ void drawLink(const BookOrbitHomePageContext& context, const Rect& tile, const c
   tiles.drawTileFooter(tile, detail);
 }
 
+}  // namespace
+
 // The Library's books and the ones the catalog downloaded, over a bar of how full the
 // card is with its used and total space beside it.
-void drawCardTile(const BookOrbitHomePageContext& context, const Rect& tile) {
+void drawCard(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeModel& model = context.model;
@@ -103,7 +114,8 @@ void drawCardTile(const BookOrbitHomePageContext& context, const Rect& tile) {
   const char* values[] = {books, server};
   const char* labels[] = {tr(STR_HOME_BOOKS), tr(STR_BOOKORBIT)};
   const int valueY = tile.y + 30;
-  tiles.drawMetricColumns(tile, valueY, valueY, valueY + 44, values, labels, 2);
+  // Without an account nothing came from the catalog.
+  tiles.drawMetricColumns(tile, valueY, valueY, valueY + 44, values, labels, model.hasAccount ? 2 : 1);
   if (model.cardTotalBytes == 0) return;
 
   char used[8];
@@ -122,45 +134,53 @@ void drawCardTile(const BookOrbitHomePageContext& context, const Rect& tile) {
   renderer.drawText(SMALL_FONT_ID, tile.x + tile.width - kPad - textWidth,
                     barY + (kBarHeight - renderer.getLineHeight(SMALL_FONT_ID)) / 2, space);
 }
-}  // namespace
 
-void addStops(const BookOrbitHomePageContext& context, BookOrbitHomeStops& stops) {
-  const BookOrbitHomeSnapshot* snapshot = context.model.snapshot.get();
-  if (!snapshot) return;
-  const auto& grid = context.grid;
-  for (int shelf = 0; shelf < BookOrbitHomeSnapshot::SHELVES; shelf++) {
-    const Rect tile = shelfTile(grid, shelf);
-    for (int i = 0; i < snapshot->shelves[shelf].count; i++) {
-      stops.add(shelfCoverRect(context.renderer, tile, i), 2, kRingOutset, Action::OpenCatalogBook,
-                BookOrbitHomeModel::shelfArg(shelf, i));
-    }
-  }
-  stops.add(cell(grid, 0, 4), kTileRadius, kRingOutset, Action::OpenCatalog);
-  stops.add(cell(grid, 1, 4), kTileRadius, kRingOutset, Action::OpenAuthors);
-  stops.add(cell(grid, 0, 5), kTileRadius, kRingOutset, Action::OpenSeries);
-  stops.add(cell(grid, 1, 5), kTileRadius, kRingOutset, Action::OpenLibrary);
+void cardStops(const BookOrbitHomePageContext&, const BookOrbitHomeTile& at, BookOrbitHomeStops& stops) {
+  stops.add(at.rect, kTileRadius, kRingOutset, Action::OpenLibrary);
 }
 
-void draw(const BookOrbitHomePageContext& context) {
-  context.tiles.drawTitleRow(tr(STR_LIBRARY), context.pageCount, context.currentPage);
-  const BookOrbitHomeModel& model = context.model;
-  const BookOrbitHomeSnapshot* snapshot = model.snapshot.get();
-  if (!snapshot) return;
-  const auto& grid = context.grid;
-  for (int shelf = 0; shelf < BookOrbitHomeSnapshot::SHELVES; shelf++) {
-    drawShelf(context, shelfTile(grid, shelf), snapshot->shelves[shelf], model.shelfOnCard[shelf]);
-  }
+void drawShelf1(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  drawShelf(context, at.rect, 0);
+}
+void shelf1Stops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at, BookOrbitHomeStops& stops) {
+  shelfStops(context, at.rect, 0, stops);
+}
+void drawShelf2(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  drawShelf(context, at.rect, 1);
+}
+void shelf2Stops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at, BookOrbitHomeStops& stops) {
+  shelfStops(context, at.rect, 1, stops);
+}
 
+void drawCatalog(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const BookOrbitHomeSnapshot* snapshot = context.model.snapshot.get();
+  if (!snapshot) return context.tiles.drawTileFrame(at.rect);
   char collections[32];
   snprintf(collections, sizeof(collections), tr(STR_HOME_COLLECTIONS_FORMAT),
            static_cast<unsigned>(std::max<int32_t>(0, snapshot->collections)));
-  drawLink(context, cell(grid, 0, 4), tr(STR_HOME_CATALOG), icon_home_books_24, snapshot->totalBooks,
-           tr(STR_HOME_BOOKS), collections);
-  drawLink(context, cell(grid, 1, 4), tr(STR_HOME_AUTHORS), icon_home_authors_24, snapshot->authors, nullptr,
-           tr(STR_BROWSE));
-  drawLink(context, cell(grid, 0, 5), tr(STR_HOME_SERIES), icon_home_series_24, snapshot->series, nullptr,
-           tr(STR_BROWSE));
-  drawCardTile(context, cell(grid, 1, 5));
+  drawLink(context, at.rect, tr(STR_HOME_CATALOG), icon_home_books_24, snapshot->totalBooks, tr(STR_HOME_BOOKS),
+           collections);
+}
+void catalogStops(const BookOrbitHomePageContext&, const BookOrbitHomeTile& at, BookOrbitHomeStops& stops) {
+  stops.add(at.rect, kTileRadius, kRingOutset, Action::OpenCatalog);
 }
 
-}  // namespace BookOrbitHomeLibraryPage
+void drawAuthors(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const BookOrbitHomeSnapshot* snapshot = context.model.snapshot.get();
+  drawLink(context, at.rect, tr(STR_HOME_AUTHORS), icon_home_authors_24, snapshot ? snapshot->authors : -1, nullptr,
+           tr(STR_BROWSE));
+}
+void authorsStops(const BookOrbitHomePageContext&, const BookOrbitHomeTile& at, BookOrbitHomeStops& stops) {
+  stops.add(at.rect, kTileRadius, kRingOutset, Action::OpenAuthors);
+}
+
+void drawSeries(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const BookOrbitHomeSnapshot* snapshot = context.model.snapshot.get();
+  drawLink(context, at.rect, tr(STR_HOME_SERIES), icon_home_series_24, snapshot ? snapshot->series : -1, nullptr,
+           tr(STR_BROWSE));
+}
+void seriesStops(const BookOrbitHomePageContext&, const BookOrbitHomeTile& at, BookOrbitHomeStops& stops) {
+  stops.add(at.rect, kTileRadius, kRingOutset, Action::OpenSeries);
+}
+
+}  // namespace BookOrbitHomeLibraryWidgets

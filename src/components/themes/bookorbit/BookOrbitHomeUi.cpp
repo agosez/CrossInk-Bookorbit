@@ -5,9 +5,10 @@
 #include <I18n.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
-#include "BookOrbitHomePages.h"
+#include "BookOrbitHomeWidgets.h"
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "components/TouchRegistry.h"
@@ -19,8 +20,54 @@
 namespace {
 using BookOrbitHomeLayout::kMargin;
 using BookOrbitHomeLayout::kRingWidth;
+using BookOrbitHomePages::Widget;
 
 constexpr int kTopBarHeight = 22;
+
+struct WidgetFunctions {
+  BookOrbitHomeDrawFn draw;
+  BookOrbitHomeStopsFn addStops;  // null for a widget nothing opens
+};
+
+namespace Reading = BookOrbitHomeReadingWidgets;
+namespace Library = BookOrbitHomeLibraryWidgets;
+namespace Stats = BookOrbitHomeStatsWidgets;
+
+// Indexed by Widget.
+constexpr WidgetFunctions kWidgets[] = {
+    {nullptr, nullptr},                                       // None
+    {&Reading::drawCurrentBook, &Reading::currentBookStops},  // CurrentBook
+    {&Reading::drawAlsoReading, &Reading::alsoReadingStops},  // AlsoReading
+    {&Reading::drawStreak, nullptr},                          // Streak
+    {&Reading::drawWeek, nullptr},                            // Week
+    {&Reading::drawGoal, nullptr},                            // Goal
+    {&Stats::drawForecast, &Stats::forecastStops},            // Forecast
+    {&Stats::drawYear, &Stats::yearStops},                    // Year
+    {&Stats::drawTimeOfDay, nullptr},                         // TimeOfDay
+    {&Stats::drawWeekdays, nullptr},                          // Weekdays
+    {&Stats::drawRecords, nullptr},                           // Records
+    {&Stats::drawActivity, nullptr},                          // Activity
+    {&Stats::drawHighlight, &Stats::highlightStops},          // Highlight
+    {&Stats::drawBadge, nullptr},                             // Badge
+    {&Library::drawShelf1, &Library::shelf1Stops},            // Shelf1
+    {&Library::drawShelf2, &Library::shelf2Stops},            // Shelf2
+    {&Library::drawCatalog, &Library::catalogStops},          // Catalog
+    {&Library::drawAuthors, &Library::authorsStops},          // Authors
+    {&Library::drawSeries, &Library::seriesStops},            // Series
+    {&Library::drawCard, &Library::cardStops},                // Card
+    {&Reading::drawBookOrbit, &Reading::bookOrbitStops},      // BookOrbit
+};
+static_assert(sizeof(kWidgets) / sizeof(kWidgets[0]) == static_cast<size_t>(Widget::Count), "a row per widget");
+
+const WidgetFunctions& functionsOf(const Widget widget) {
+  return kWidgets[widget < Widget::Count ? static_cast<size_t>(widget) : 0];
+}
+
+const char* greeting(const ReadingStatsDateTime& now) {
+  if (now.hour >= 5 && now.hour < 12) return tr(STR_HOME_GOOD_MORNING);
+  if (now.hour >= 12 && now.hour < 18) return tr(STR_HOME_GOOD_AFTERNOON);
+  return tr(STR_HOME_GOOD_EVENING);
+}
 }  // namespace
 
 BookOrbitHomeUi::BookOrbitHomeUi(GfxRenderer& renderer, const MappedInputManager& mappedInput)
@@ -34,27 +81,70 @@ void BookOrbitHomeUi::begin(const Source& source) {
   model.load(source, SETTINGS.shouldTrackReadingStats());
   layout = BookOrbitHomeLayout::grid(renderer);
 
-  stops.reset(model.snapshot != nullptr, model.showStats);
+  BookOrbitHomePages::Config config;
+  BookOrbitHomePages::load(config);
+  const BookOrbitHomeSnapshot* snapshot = model.snapshot.get();
+  BookOrbitHomePages::DefaultInputs inputs;
+  inputs.stats = model.showStats;
+  inputs.badge = snapshot && snapshot->badgeThreshold > 0;
+  inputs.highlight = snapshot && snapshot->highlightText[0] != '\0';
+  bool showsCard = false;
+  for (int i = 0; i < BookOrbitHomePages::kPageCount; i++) {
+    pages[i] = BookOrbitHomePages::shownPage(config, i, inputs);
+    if (!pageShown(static_cast<Page>(i))) continue;
+    for (int slot = 0; slot < BookOrbitHomePages::slotCount(pages[i].layout); slot++) {
+      showsCard = showsCard || pages[i].widgets[slot] == Widget::Card;
+    }
+  }
+  if (showsCard) model.loadCard();
+
+  stops.reset(snapshot != nullptr, model.showStats);
   const BookOrbitHomePageContext context = pageContext();
-  stops.startPage(Page::Home);
-  BookOrbitHomeHomePage::addStops(context, stops);
-  stops.startPage(Page::Library);
-  BookOrbitHomeLibraryPage::addStops(context, stops);
-  stops.startPage(Page::Stats);
-  BookOrbitHomeStatsPage::addStops(context, stops);
+  for (int i = 0; i < BookOrbitHomePages::kPageCount; i++) {
+    const auto page = static_cast<Page>(i);
+    stops.startPage(page);
+    if (pageShown(page)) addPageStops(context, page);
+  }
   stops.startPage(Page::Count);
 
   repaintRequested = true;
 }
 
 BookOrbitHomePageContext BookOrbitHomeUi::pageContext() const {
-  return BookOrbitHomePageContext{renderer,          BookOrbitHomeTiles(renderer), model, layout, showRing,
-                                  stops.pageCount(), stops.currentPageIndex()};
+  return BookOrbitHomePageContext{renderer, BookOrbitHomeTiles(renderer), model, layout, showRing};
 }
 
-Rect BookOrbitHomeUi::coverSlot(const int bookIndex) const {
-  return BookOrbitHomeLayout::coverSlot(layout, model.showStats, bookIndex);
+// Library needs a snapshot and Stats tracked reading, whatever they show.
+bool BookOrbitHomeUi::pageShown(const Page page) const {
+  switch (page) {
+    case Page::Home:
+      return true;
+    case Page::Library:
+      return model.snapshot != nullptr;
+    case Page::Stats:
+      return model.showStats;
+    case Page::Count:
+      break;
+  }
+  return false;
 }
+
+BookOrbitHomeTile BookOrbitHomeUi::tileAt(const Page page, const int slot) const {
+  const auto& shown = pages[static_cast<size_t>(page)];
+  const BookOrbitHomePages::Slot cells = BookOrbitHomePages::slotAt(shown.layout, slot);
+  return BookOrbitHomeTile{BookOrbitHomeLayout::slotRect(layout, cells), cells.columns, cells.rows};
+}
+
+// In slot order, which is the order the buttons walk.
+void BookOrbitHomeUi::addPageStops(const BookOrbitHomePageContext& context, const Page page) {
+  const auto& shown = pages[static_cast<size_t>(page)];
+  for (int slot = 0; slot < BookOrbitHomePages::slotCount(shown.layout); slot++) {
+    const auto addStops = functionsOf(shown.widgets[slot]).addStops;
+    if (addStops != nullptr) addStops(context, tileAt(page, slot), stops);
+  }
+}
+
+Rect BookOrbitHomeUi::coverSlot(const int bookIndex) const { return BookOrbitHomeLayout::coverSlot(layout, bookIndex); }
 
 std::string BookOrbitHomeUi::coverPath(const RecentBook& book, const int width, const int height) {
   return BookOrbitHomeTiles::coverPath(book, width, height);
@@ -166,22 +256,31 @@ void BookOrbitHomeUi::drawNavigation(const Page page) const {
   renderer.drawText(UI_10_FONT_ID, (renderer.getScreenWidth() - width) / 2, y + 7, name, true, EpdFontFamily::BOLD);
 }
 
+void BookOrbitHomeUi::drawTitle(const Page page) const {
+  const BookOrbitHomeTiles tiles(renderer);
+  const int pageCount = stops.pageCount();
+  const int currentPage = stops.currentPageIndex();
+  if (page == Page::Library) return tiles.drawTitleRow(tr(STR_LIBRARY), pageCount, currentPage);
+  if (page == Page::Stats) return tiles.drawTitleRow(tr(STR_HOME_STATS), pageCount, currentPage);
+  char title[64];
+  const char* heading = model.hasToday ? greeting(model.today) : tr(STR_HOME);
+  if (model.hasToday && model.snapshot && model.snapshot->displayName[0] != '\0') {
+    snprintf(title, sizeof(title), "%s, %s", heading, model.snapshot->displayName);
+  } else {
+    snprintf(title, sizeof(title), "%s", heading);
+  }
+  tiles.drawTitleRow(title, pageCount, currentPage);
+}
+
 void BookOrbitHomeUi::paintPage(const Page page) {
   renderer.clearScreen();
   drawTopBar();
+  drawTitle(page);
   const BookOrbitHomePageContext context = pageContext();
-  switch (page) {
-    case Page::Home:
-      BookOrbitHomeHomePage::draw(context);
-      break;
-    case Page::Library:
-      BookOrbitHomeLibraryPage::draw(context);
-      break;
-    case Page::Stats:
-      BookOrbitHomeStatsPage::draw(context);
-      break;
-    case Page::Count:
-      break;
+  const auto& shown = pages[static_cast<size_t>(page)];
+  for (int slot = 0; slot < BookOrbitHomePages::slotCount(shown.layout); slot++) {
+    const auto draw = functionsOf(shown.widgets[slot]).draw;
+    if (draw != nullptr) draw(context, tileAt(page, slot));
   }
   drawNavigation(page);
 }

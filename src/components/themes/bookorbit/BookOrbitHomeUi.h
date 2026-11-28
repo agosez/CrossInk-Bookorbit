@@ -2,17 +2,20 @@
 
 #include <HalDisplay.h>
 
+#include <array>
 #include <cstdint>
 #include <string>
 
 #include "BookOrbitHomeLayout.h"
 #include "BookOrbitHomeModel.h"
+#include "BookOrbitHomePagesStore.h"
 #include "BookOrbitHomeStops.h"
 #include "components/themes/BaseTheme.h"
 
 class GfxRenderer;
 class MappedInputManager;
 struct BookOrbitHomePageContext;
+struct BookOrbitHomeTile;
 
 // The BookOrbit theme's Home: pages of tiles over the firmware's own status bar.
 //
@@ -21,7 +24,8 @@ struct BookOrbitHomePageContext;
 // and stays immutable while the render task reads it, which lets loop() move the
 // selection without taking the render lock. Moving the selection only touches the ring
 // in the white gutter around a tile (see render()): no redraw, no SD read and no extra
-// buffer. Each page lays out and draws its own tiles (BookOrbitHomePages.h).
+// buffer. Each page is a layout of the grid with a widget per slot (BookOrbitHomePages),
+// and each widget draws itself in its tile (BookOrbitHomeWidgets.h).
 class BookOrbitHomeUi final {
  public:
   using Action = BookOrbitHomeStops::Action;
@@ -51,14 +55,18 @@ class BookOrbitHomeUi final {
   // The server book behind an OpenCatalogBook stop.
   const BookOrbitHomeBook* catalogBook(const int arg) const { return model.catalogBook(arg); }
 
-  // The exact slot a book's cover is drawn in. Rescaling a dithered 1-bit image aliases
-  // badly, so thumbnails are generated at this size.
+  // The size a book's cover is drawn at. Rescaling a dithered 1-bit image aliases badly,
+  // so thumbnails are generated at this size.
   Rect coverSlot(int bookIndex) const;
   // Empty when the book has no cover file to draw.
   static std::string coverPath(const RecentBook& book, int width, int height);
 
  private:
   BookOrbitHomePageContext pageContext() const;
+  bool pageShown(Page page) const;
+  BookOrbitHomeTile tileAt(Page page, int slot) const;
+  void addPageStops(const BookOrbitHomePageContext& context, Page page);
+  void drawTitle(Page page) const;
   void paintPage(Page page);
   void drawTopBar() const;
   void drawNavigation(Page page) const;
@@ -71,6 +79,8 @@ class BookOrbitHomeUi final {
   BookOrbitHomeModel model;
   BookOrbitHomeLayout::Grid layout;
   BookOrbitHomeStops stops;
+  // What each page shows, settled in begin(): the saved pages or today's screens.
+  std::array<BookOrbitHomePages::Page, BookOrbitHomePages::kPageCount> pages{};
   bool showRing = false;
 
   // What the framebuffer holds, owned by the render task.

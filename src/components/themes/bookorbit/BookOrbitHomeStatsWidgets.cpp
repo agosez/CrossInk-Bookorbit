@@ -1,6 +1,6 @@
-// The Stats page: the year's heatmap, when the current book should be finished, when
-// and on which days reading happens, the records, and the server's highlight of the day.
-// Only shown while reading stats are tracked.
+// The Stats widgets: the year's heatmap, when the current book should be finished, when
+// and on which days reading happens, the records, and the server's badge and highlight
+// of the day.
 #include <GfxRenderer.h>
 #include <I18n.h>
 
@@ -10,8 +10,8 @@
 #include <utility>
 
 #include "BookOrbitHomeModel.h"
-#include "BookOrbitHomePages.h"
 #include "BookOrbitHomeText.h"
+#include "BookOrbitHomeWidgets.h"
 #include "activities/reader/GlobalReadingStats.h"
 #include "components/UiAppHelpers.h"
 #include "components/icons/afternoon.h"
@@ -21,30 +21,39 @@
 #include "components/icons/night.h"
 #include "fontIds.h"
 
-namespace BookOrbitHomeStatsPage {
+namespace BookOrbitHomeStatsWidgets {
 namespace {
 using Action = BookOrbitHomeStops::Action;
 using BookOrbitHomeLayout::kIconSize;
 using BookOrbitHomeLayout::kPad;
 using BookOrbitHomeLayout::kRingOutset;
 using BookOrbitHomeLayout::kTileRadius;
-using BookOrbitHomeLayout::statsCell;
 using BookOrbitHomeText::copyInitial;
 using BookOrbitHomeText::copyToken;
 using BookOrbitHomeText::formatHours;
 
 constexpr int kYearCellPitch = 8;
 constexpr int kYearCellSize = 7;
+// The height the heatmap, its months and its figures need; a taller tile shares the rest
+// between the gap under the header and the one above the figures.
+constexpr int kYearContentHeight = 172;
 
-void drawYear(const BookOrbitHomePageContext& context, const Rect& tile) {
+bool hasHighlight(const BookOrbitHomeModel& model) {
+  return model.snapshot && model.snapshot->highlightText[0] != '\0';
+}
+}  // namespace
+
+void drawYear(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeReadingData& reading = context.model.reading;
   constexpr int YEAR_WEEKS = BookOrbitHomeReadingData::YEAR_WEEKS;
   tiles.drawTileHeader(tile, tr(STR_HOME_YEAR_IN_READING));
 
+  const int spare = std::max(0, tile.height - kYearContentHeight) / 2;
   const int gridX = tile.x + tile.width - kPad - YEAR_WEEKS * kYearCellPitch;
-  const int gridY = tile.y + 50;
+  const int gridY = tile.y + 50 + spare;
 
   // Month names every other month: every month would run into its neighbour.
   const char* months = tr(STR_HOME_MONTHS_SHORT);
@@ -60,7 +69,7 @@ void drawYear(const BookOrbitHomePageContext& context, const Rect& tile) {
         // Room for a short month name in any script: Arabic has no abbreviations (12 bytes).
         char token[16];
         copyToken(months, monday.month - 1, token, sizeof(token));
-        renderer.drawText(SMALL_FONT_ID, gridX + week * kYearCellPitch, tile.y + 29, token);
+        renderer.drawText(SMALL_FONT_ID, gridX + week * kYearCellPitch, gridY - 21, token);
       }
     }
   }
@@ -99,7 +108,7 @@ void drawYear(const BookOrbitHomePageContext& context, const Rect& tile) {
   snprintf(daysRead, sizeof(daysRead), "%u", static_cast<unsigned>(reading.yearDaysRead));
   const std::array<std::pair<const char*, const char*>, 3> columns{
       {{daysRead, tr(STR_HOME_DAYS_READ)}, {hours, tr(STR_HOME_OVER_A_YEAR)}, {best, tr(STR_HOME_BEST_MONTH)}}};
-  const int statsY = gridY + 7 * kYearCellPitch + 6;
+  const int statsY = gridY + 7 * kYearCellPitch + 6 + spare;
   const int columnWidth = (tile.width - 2 * kPad) / 3;
   int x = tile.x + kPad;
   for (const auto& [value, label] : columns) {
@@ -109,7 +118,8 @@ void drawYear(const BookOrbitHomePageContext& context, const Rect& tile) {
   }
 }
 
-void drawForecast(const BookOrbitHomePageContext& context, const Rect& tile) {
+void drawForecast(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeReadingData& reading = context.model.reading;
@@ -130,7 +140,8 @@ void drawForecast(const BookOrbitHomePageContext& context, const Rect& tile) {
   tiles.drawTileFooter(tile, pace);
 }
 
-void drawTimeOfDay(const BookOrbitHomePageContext& context, const Rect& tile) {
+void drawTimeOfDay(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   tiles.drawTileHeader(tile, tr(STR_HOME_TIME_OF_DAY));
@@ -150,7 +161,8 @@ void drawTimeOfDay(const BookOrbitHomePageContext& context, const Rect& tile) {
   renderer.drawLine(tile.x + kPad, base, tile.x + tile.width - kPad - 1, base);
 }
 
-void drawWeekdays(const BookOrbitHomePageContext& context, const Rect& tile) {
+void drawWeekdays(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const auto& weekdayMinutes = context.model.reading.weekdayMinutes;
   tiles.drawTileHeader(tile, tr(STR_HOME_WEEKDAYS));
@@ -160,7 +172,8 @@ void drawWeekdays(const BookOrbitHomePageContext& context, const Rect& tile) {
                         static_cast<int>(highest - weekdayMinutes.begin()), tr(STR_HOME_WEEKDAY_INITIALS));
 }
 
-void drawRecords(const BookOrbitHomePageContext& context, const Rect& tile) {
+void drawRecords(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeModel& model = context.model;
   if (model.data.stats == nullptr) return tiles.drawTileFrame(tile);
@@ -183,8 +196,9 @@ void drawRecords(const BookOrbitHomePageContext& context, const Rect& tile) {
   tiles.drawMetrics(tile, values, labels, 4);
 }
 
-// Where the server's highlight of the day goes when there is none to show.
-void drawActivity(const BookOrbitHomePageContext& context, const Rect& tile) {
+// The server's highlight of the day takes its place when there is one.
+void drawActivity(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeModel& model = context.model;
   if (model.data.stats == nullptr) return tiles.drawTileFrame(tile);
@@ -210,12 +224,19 @@ void drawActivity(const BookOrbitHomePageContext& context, const Rect& tile) {
   tiles.drawMetrics(tile, values, labels, 4);
 }
 
-void drawBadge(const BookOrbitHomePageContext& context, const Rect& tile) {
+void drawBadge(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   const BookOrbitHomeTiles& tiles = context.tiles;
+  if (!context.model.snapshot || context.model.snapshot->badgeThreshold == 0) {
+    return tiles.drawTileHeader(tile, tr(STR_HOME_NEXT_BADGE), &icon_home_award_24);
+  }
   const BookOrbitHomeSnapshot& snapshot = *context.model.snapshot;
   tiles.drawTileHeader(tile, tr(STR_HOME_NEXT_BADGE), &icon_home_award_24);
-  tiles.drawFitted(UI_10_FONT_ID, tile.x + kPad, tile.y + 38, snapshot.badgeName, tile.width - 2 * kPad, true);
-  tiles.drawProgressBar(tile.x + kPad, tile.y + 71, tile.width - 2 * kPad, 8,
+  tiles.drawFitted(UI_10_FONT_ID, tile.x + kPad, tile.y + 34, snapshot.badgeName, tile.width - 2 * kPad, true);
+  // 8 px above the footer, which sits 26 px from the bottom: a one-row tile is all the
+  // badge gets, 105 px on the X3.
+  constexpr int kBarHeight = 8;
+  tiles.drawProgressBar(tile.x + kPad, tile.y + tile.height - 26 - 8 - kBarHeight, tile.width - 2 * kPad, kBarHeight,
                         static_cast<float>(snapshot.badgeProgress) / static_cast<float>(snapshot.badgeThreshold));
   char progress[24];
   snprintf(progress, sizeof(progress), tr(STR_HOME_BADGE_PROGRESS_FORMAT),
@@ -223,18 +244,22 @@ void drawBadge(const BookOrbitHomePageContext& context, const Rect& tile) {
   tiles.drawTileFooter(tile, progress);
 }
 
-void drawHighlight(const BookOrbitHomePageContext& context, const Rect& tile) {
+void drawHighlight(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) {
+  const Rect& tile = at.rect;
   GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
-  const BookOrbitHomeSnapshot& snapshot = *context.model.snapshot;
   tiles.drawTileFrame(tile);
+  if (!hasHighlight(context.model)) return;
+  const BookOrbitHomeSnapshot& snapshot = *context.model.snapshot;
   drawLucideIcon(renderer, icon_home_quote_24, tile.x + kPad - 2, tile.y + 6);
   renderer.drawText(UI_10_FONT_ID, tile.x + kPad + kIconSize + 4, tile.y + 6, tr(STR_HOME_HIGHLIGHT), true,
                     EpdFontFamily::BOLD);
   const bool hasBook = snapshot.highlightBook[0] != '\0';
   const int textWidth = tile.width - 2 * kPad;
-  const int lines = (tile.height - 33 - (hasBook ? 26 : 6)) / renderer.getLineHeight(UI_10_FONT_ID);
-  int y = tile.y + 33;
+  // Tight enough for two lines and the book in a one-row tile.
+  constexpr int kTextTop = 30;
+  const int lines = (tile.height - kTextTop - (hasBook ? 24 : 6)) / renderer.getLineHeight(UI_10_FONT_ID);
+  int y = tile.y + kTextTop;
   for (const auto& line : renderer.wrappedText(UI_10_FONT_ID, snapshot.highlightText, textWidth, lines)) {
     renderer.drawText(UI_10_FONT_ID, tile.x + kPad, y, line.c_str());
     y += renderer.getLineHeight(UI_10_FONT_ID);
@@ -244,42 +269,19 @@ void drawHighlight(const BookOrbitHomePageContext& context, const Rect& tile) {
   }
 }
 
-bool hasBadge(const BookOrbitHomeModel& model) { return model.snapshot && model.snapshot->badgeThreshold > 0; }
-
-bool hasHighlight(const BookOrbitHomeModel& model) {
-  return model.snapshot && model.snapshot->highlightText[0] != '\0';
-}
-}  // namespace
-
-void addStops(const BookOrbitHomePageContext& context, BookOrbitHomeStops& stops) {
-  const BookOrbitHomeModel& model = context.model;
-  if (!model.showStats) return;
-  const auto& grid = context.grid;
-  const bool hasBooks = model.data.books != nullptr && !model.data.books->empty();
-  stops.add(statsCell(grid, 0, 0, 2), kTileRadius, kRingOutset, Action::OpenStats);
-  if (hasBooks) stops.add(statsCell(grid, 0, 1, hasBadge(model) ? 1 : 2), kTileRadius, kRingOutset, Action::OpenBook);
-  if (hasHighlight(model)) stops.add(statsCell(grid, 0, 4, 2), kTileRadius, kRingOutset, Action::OpenSavedItems);
+void yearStops(const BookOrbitHomePageContext&, const BookOrbitHomeTile& at, BookOrbitHomeStops& stops) {
+  stops.add(at.rect, kTileRadius, kRingOutset, Action::OpenStats);
 }
 
-void draw(const BookOrbitHomePageContext& context) {
+void forecastStops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at, BookOrbitHomeStops& stops) {
   const BookOrbitHomeModel& model = context.model;
-  const auto& grid = context.grid;
-  context.tiles.drawTitleRow(tr(STR_HOME_STATS), context.pageCount, context.currentPage);
-  drawYear(context, statsCell(grid, 0, 0, 2));
-  if (hasBadge(model)) {
-    drawForecast(context, statsCell(grid, 0, 1));
-    drawBadge(context, statsCell(grid, 1, 1));
-  } else {
-    drawForecast(context, statsCell(grid, 0, 1, 2));
-  }
-  drawTimeOfDay(context, statsCell(grid, 0, 2));
-  drawWeekdays(context, statsCell(grid, 1, 2));
-  drawRecords(context, statsCell(grid, 0, 3, 2));
-  if (hasHighlight(model)) {
-    drawHighlight(context, statsCell(grid, 0, 4, 2));
-  } else {
-    drawActivity(context, statsCell(grid, 0, 4, 2));
+  if (model.data.books != nullptr && !model.data.books->empty()) {
+    stops.add(at.rect, kTileRadius, kRingOutset, Action::OpenBook);
   }
 }
 
-}  // namespace BookOrbitHomeStatsPage
+void highlightStops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at, BookOrbitHomeStops& stops) {
+  if (hasHighlight(context.model)) stops.add(at.rect, kTileRadius, kRingOutset, Action::OpenSavedItems);
+}
+
+}  // namespace BookOrbitHomeStatsWidgets

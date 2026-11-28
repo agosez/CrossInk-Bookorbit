@@ -1616,6 +1616,36 @@ Read, 3 collection or 4 SmartScope, and only a collection or SmartScope has an i
 name (`3:12:Science fiction`, `2::`). The name runs to the end of the string, so it may
 hold colons. A missing or unreadable value falls back to Discover over Recently Added.
 
+## `/.crosspoint/bookorbit_home_pages.bin`
+
+### Version 1
+
+What each of the BookOrbit Home's three pages shows (`src/BookOrbitHomePagesStore.h`): one
+of the predefined layouts of its grid of 4 columns by 6 rows, and a widget in each of the
+layout's slots. Without the file every page shows its default, today's screen for that
+page. A write goes to `bookorbit_home_pages.tmp`, then is renamed into place.
+
+A file with another magic, version or payload size is ignored. A page naming a layout or
+widget this firmware does not know keeps its default, so a page saved by a newer release
+never draws half a page.
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 4 | Magic, `0x50484242` |
+| 4 | 2 | Version |
+| 6 | 2 | Payload size, 54 |
+| 8 | 18 each | Home, Library, then Stats |
+
+Each page:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | Flags: bit 0 the page is customised (otherwise the rest is ignored), bit 1 hidden |
+| 1 | 1 | `BookOrbitHomePages::Layout` |
+| 2 | 16 | `BookOrbitHomePages::Widget` per slot, in the layout's reading order; 0 is an empty slot, and slots past the layout's count are 0 |
+
+Both enums are saved by number and only ever grow at the end.
+
 ## `/.crosspoint/wallclock.bin`
 
 ### Version 1
