@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "BookOrbitHomePagesStore.h"
+
 struct RecentBook;
 
 // Text the BookOrbit Home's pages share, cut from translated strings or formatted into
@@ -36,5 +38,9 @@ StrId shelfKindName(BookOrbitHomeShelfKind kind);
 
 // A Library page shelf's title: a collection or SmartScope goes by its own name.
 const char* shelfTitle(const BookOrbitHomeShelfSource& source);
+
+// What the Customize screens call a layout and a widget.
+StrId layoutName(BookOrbitHomePages::Layout layout);
+StrId widgetName(BookOrbitHomePages::Widget widget);
 
 }  // namespace BookOrbitHomeText

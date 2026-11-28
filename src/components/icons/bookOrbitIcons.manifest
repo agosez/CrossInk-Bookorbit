@@ -2,3 +2,4 @@
 # python3 scripts/generate_icons.py --library lucide --manifest src/components/icons/bookOrbitIcons.manifest --sizes 32 --out src/components/icons/bookOrbitIcons.h
 bookorbit = orbit
 list-filter = list-filter
+home_layout = layout-dashboard

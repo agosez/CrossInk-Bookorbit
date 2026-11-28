@@ -78,7 +78,7 @@ struct Page {
 };
 
 constexpr uint8_t PAGE_CUSTOM = 1;  // the saved page replaces the default
-constexpr uint8_t PAGE_HIDDEN = 2;  // reserved for the customisation screens
+constexpr uint8_t PAGE_HIDDEN = 2;  // Library or Stats left out, customised or not
 
 struct Config {
   uint8_t flags[kPageCount] = {};

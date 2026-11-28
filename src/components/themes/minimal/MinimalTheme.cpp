@@ -697,6 +697,8 @@ const freeink::Icon* MinimalTheme::menuIcon(const UIIcon icon) {
       return &icon_bookmark_32;
     case UIIcon::BookOrbit:
       return &icon_bookorbit_32;
+    case UIIcon::HomeLayout:
+      return &icon_home_layout_32;
     default:
       return iconForName(icon, kMenuIconSize);
   }

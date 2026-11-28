@@ -41,6 +41,7 @@
 #include "SilentRestart.h"
 #include "activities/browser/bookorbit/BookOrbitCatalogLink.h"
 #include "components/UITheme.h"
+#include "components/themes/bookorbit/BookOrbitHomeText.h"
 #include "components/themes/dashboard/DashboardTheme.h"
 #include "components/themes/lyra/LyraCarouselTheme.h"
 #include "components/themes/minimal/MinimalTheme.h"
@@ -68,6 +69,7 @@ enum class HomeMenuAction {
   Bookmarks,
   FileTransfer,
   Settings,
+  CustomizeHome,  // the BookOrbit Home's pages
 };
 
 struct HomeMenuEntry {
@@ -301,7 +303,10 @@ HomeMenuEntries buildMinimalMenuItems(bool hasPlugins, bool hasReadingStats, boo
   }
 
   items.push({tr(STR_FILE_TRANSFER), Transfer, HomeMenuAction::FileTransfer});
-  if (fullMenu) items.push({tr(STR_SETTINGS_TITLE), Settings, HomeMenuAction::Settings});
+  if (fullMenu) {
+    items.push({tr(STR_HOME_CUSTOMIZE), UIIcon::HomeLayout, HomeMenuAction::CustomizeHome});
+    items.push({tr(STR_SETTINGS_TITLE), Settings, HomeMenuAction::Settings});
+  }
   return items;
 }
 
@@ -1140,6 +1145,10 @@ void HomeActivity::openMinimalMenu() {
 
 void HomeActivity::loopBookOrbitHome() {
   if (waitingForInitialFrontRelease()) return;
+  if (bookOrbitUi->editing()) {
+    loopBookOrbitEditor();
+    return;
+  }
 
   const auto movePage = [this](const int delta) {
     bookOrbitUi->movePage(delta);
@@ -1202,6 +1211,152 @@ void HomeActivity::loopBookOrbitHome() {
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [&] { moveSelection(1); });
 }
 
+namespace {
+// The Customize popup's choices, those that apply to the page on screen.
+enum class CustomizeChoice : uint8_t { Edit, Reset, Hide, ShowHidden };
+
+// The widget list's order: reading, then statistics, then the library.
+constexpr BookOrbitHomePages::Widget kPickerWidgets[] = {
+    BookOrbitHomePages::Widget::None,        BookOrbitHomePages::Widget::CurrentBook,
+    BookOrbitHomePages::Widget::AlsoReading, BookOrbitHomePages::Widget::Forecast,
+    BookOrbitHomePages::Widget::Highlight,   BookOrbitHomePages::Widget::Streak,
+    BookOrbitHomePages::Widget::Week,        BookOrbitHomePages::Widget::Goal,
+    BookOrbitHomePages::Widget::Year,        BookOrbitHomePages::Widget::TimeOfDay,
+    BookOrbitHomePages::Widget::Weekdays,    BookOrbitHomePages::Widget::Records,
+    BookOrbitHomePages::Widget::Activity,    BookOrbitHomePages::Widget::Badge,
+    BookOrbitHomePages::Widget::Shelf1,      BookOrbitHomePages::Widget::Shelf2,
+    BookOrbitHomePages::Widget::Catalog,     BookOrbitHomePages::Widget::Authors,
+    BookOrbitHomePages::Widget::Series,      BookOrbitHomePages::Widget::Card,
+    BookOrbitHomePages::Widget::BookOrbit,
+};
+constexpr int kPickerCount = static_cast<int>(sizeof(kPickerWidgets) / sizeof(kPickerWidgets[0]));
+static_assert(kPickerCount == static_cast<int>(BookOrbitHomePages::Widget::Count), "Every widget, and Empty");
+}  // namespace
+
+// Opens over the menu, which closes once a choice is made.
+void HomeActivity::openBookOrbitCustomize() {
+  if (!bookOrbitUi) return;
+  std::array<CustomizeChoice, 4> choices{};
+  std::array<const char*, 4> labels{};
+  int count = 0;
+  const auto offer = [&](const CustomizeChoice choice, const StrId label) {
+    choices[static_cast<size_t>(count)] = choice;
+    labels[static_cast<size_t>(count++)] = I18N.get(label);
+  };
+  offer(CustomizeChoice::Edit, StrId::STR_HOME_EDIT_PAGE);
+  if (bookOrbitUi->pageCustomised()) offer(CustomizeChoice::Reset, StrId::STR_HOME_RESET_PAGE);
+  if (bookOrbitUi->canHidePage()) offer(CustomizeChoice::Hide, StrId::STR_HOME_HIDE_PAGE);
+  if (bookOrbitUi->hasHiddenPages()) offer(CustomizeChoice::ShowHidden, StrId::STR_HOME_SHOW_HIDDEN_PAGES);
+  quickActionsPopup.show(tr(STR_HOME_CUSTOMIZE), labels.data(), count, 0, [this, choices](const int index) {
+    minimalMenuOpen = false;
+    minimalHomeNavIndex = -1;
+    {
+      RenderLock lock;
+      switch (choices[static_cast<size_t>(index)]) {
+        case CustomizeChoice::Edit:
+          bookOrbitUi->startEditing();
+          break;
+        case CustomizeChoice::Reset:
+          bookOrbitUi->resetPage();
+          break;
+        case CustomizeChoice::Hide:
+          bookOrbitUi->hidePage();
+          break;
+        case CustomizeChoice::ShowHidden:
+          bookOrbitUi->showHiddenPages();
+          break;
+      }
+      if (!bookOrbitUi->editing()) reloadBookOrbitPages();
+    }
+    requestUpdate();
+  });
+  requestUpdate();
+}
+
+// The pages changed on the card: lay them out again, and prepare the covers they now
+// draw. Called under the render lock.
+void HomeActivity::reloadBookOrbitPages() {
+  beginBookOrbitUi();
+  recentsLoaded = false;
+}
+
+// Up and Down walk the slots, Left and Right the layouts; Confirm or a tap on a slot
+// chooses its widget, and Back or the footer's middle ends the edit.
+void HomeActivity::loopBookOrbitEditor() {
+  const auto changeLayout = [this](const int delta) {
+    {
+      RenderLock lock;
+      bookOrbitUi->changeLayout(delta);
+    }
+    requestUpdate();
+  };
+  int tapped = -1;
+  if (mappedInput.wasItemTapped(tapped)) {
+    if (tapped == BookOrbitHomeUi::TAP_PREVIOUS_PAGE) {
+      changeLayout(-1);
+    } else if (tapped == BookOrbitHomeUi::TAP_NEXT_PAGE) {
+      changeLayout(1);
+    } else if (tapped == BookOrbitHomeUi::TAP_DONE) {
+      finishBookOrbitEdit();
+    } else if (const auto* stop = bookOrbitUi->stopAt(tapped)) {
+      openBookOrbitWidgetPicker(stop->arg);
+    }
+    return;
+  }
+  if (mappedInput.wasPressed(MappedInputManager::Button::Back)) backPressSeen = true;
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back) && backPressSeen) {
+    finishBookOrbitEdit();
+    return;
+  }
+  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    if (const auto* stop = bookOrbitUi->selectedStop()) openBookOrbitWidgetPicker(stop->arg);
+    return;
+  }
+  if (mappedInput.wasPressed(MappedInputManager::Button::Left)) {
+    changeLayout(-1);
+    return;
+  }
+  if (mappedInput.wasPressed(MappedInputManager::Button::Right)) {
+    changeLayout(1);
+    return;
+  }
+  const auto moveSelection = [this](const int delta) {
+    bookOrbitUi->moveSelection(delta);
+    requestUpdate();
+  };
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [&] { moveSelection(-1); });
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [&] { moveSelection(1); });
+}
+
+// Empty, then every widget, the one in the slot selected.
+void HomeActivity::openBookOrbitWidgetPicker(const int slot) {
+  std::array<const char*, kPickerCount> labels{};
+  int current = 0;
+  const BookOrbitHomePages::Widget shown = bookOrbitUi->slotWidget(slot);
+  for (int i = 0; i < kPickerCount; i++) {
+    labels[static_cast<size_t>(i)] = I18N.get(BookOrbitHomeText::widgetName(kPickerWidgets[i]));
+    if (kPickerWidgets[i] == shown) current = i;
+  }
+  quickActionsPopup.show(tr(STR_HOME_WIDGET), labels.data(), kPickerCount, current, [this, slot](const int index) {
+    {
+      RenderLock lock;
+      bookOrbitUi->setSlotWidget(slot, kPickerWidgets[index]);
+    }
+    requestUpdate();
+  });
+  requestUpdate();
+}
+
+// Saves a changed page, then lays the pages out again; the covers it draws at a new size
+// are prepared by the next render, Wi-Fi off.
+void HomeActivity::finishBookOrbitEdit() {
+  {
+    RenderLock lock;
+    if (bookOrbitUi->finishEditing()) reloadBookOrbitPages();
+  }
+  requestUpdate();
+}
+
 void HomeActivity::activateBookOrbitStop(const BookOrbitHomeUi::Stop& stop) {
   switch (stop.action) {
     case BookOrbitHomeUi::Action::OpenBook:
@@ -1253,6 +1408,7 @@ void HomeActivity::activateBookOrbitStop(const BookOrbitHomeUi::Stop& stop) {
     case BookOrbitHomeUi::Action::Refresh:
       silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH);
       break;
+    case BookOrbitHomeUi::Action::EditSlot:  // the editor's own
     case BookOrbitHomeUi::Action::None:
       break;
   }
@@ -1749,6 +1905,9 @@ void HomeActivity::loop() {
           case HomeMenuAction::Settings:
             onSettingsOpen();
             break;
+          case HomeMenuAction::CustomizeHome:
+            openBookOrbitCustomize();
+            break;
           case HomeMenuAction::ContinueReading:
             break;
         }
@@ -1993,6 +2152,8 @@ void HomeActivity::loop() {
         break;
       case HomeMenuAction::Settings:
         onSettingsOpen();
+        break;
+      case HomeMenuAction::CustomizeHome:  // only in the BookOrbit theme's menu
         break;
     }
   };

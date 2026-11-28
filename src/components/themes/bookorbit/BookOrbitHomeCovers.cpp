@@ -27,8 +27,9 @@ BookOrbitHomeStore::CoverPlan forSync(const GfxRenderer& renderer, const bool tr
   BookOrbitHomeStore::CoverPlan plan;
   for (int page = 0; page < BookOrbitHomePages::kPageCount; page++) {
     // Library shows once there is a snapshot, which the sync writes; Stats needs tracked
-    // reading (BookOrbitHomeUi::pageShown()).
+    // reading; either can be hidden (BookOrbitHomeUi::pageShown()).
     if (page == static_cast<int>(BookOrbitHomeStops::Page::Stats) && !trackedStats) continue;
+    if ((config.flags[page] & BookOrbitHomePages::PAGE_HIDDEN) != 0) continue;
     addPage(grid, BookOrbitHomePages::shownPage(config, page, inputs), plan);
   }
   return plan;

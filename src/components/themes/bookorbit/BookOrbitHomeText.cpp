@@ -73,4 +73,84 @@ const char* shelfTitle(const BookOrbitHomeShelfSource& source) {
   return I18N.get(shelfKindName(source.kind));
 }
 
+StrId layoutName(const BookOrbitHomePages::Layout layout) {
+  using Layout = BookOrbitHomePages::Layout;
+  switch (layout) {
+    case Layout::Home:
+      return StrId::STR_HOME;
+    case Layout::Library:
+      return StrId::STR_LIBRARY;
+    case Layout::Stats:
+      return StrId::STR_HOME_STATS;
+    case Layout::Reading:
+      return StrId::STR_HOME_READING;
+    case Layout::StatsWide:
+      return StrId::STR_HOME_LAYOUT_STATS_WIDE;
+    case Layout::Mosaic:
+      return StrId::STR_HOME_LAYOUT_MOSAIC;
+    case Layout::Dashboard:
+      return StrId::STR_HOME_LAYOUT_DASHBOARD;
+    case Layout::Magazine:
+      return StrId::STR_HOME_LAYOUT_MAGAZINE;
+    case Layout::Columns:
+      return StrId::STR_HOME_LAYOUT_COLUMNS;
+    case Layout::Bands:
+      return StrId::STR_HOME_LAYOUT_BANDS;
+    case Layout::Compact:
+    case Layout::Count:
+      break;
+  }
+  return StrId::STR_HOME_LAYOUT_COMPACT;
+}
+
+StrId widgetName(const BookOrbitHomePages::Widget widget) {
+  using Widget = BookOrbitHomePages::Widget;
+  switch (widget) {
+    case Widget::None:
+    case Widget::Count:
+      break;
+    case Widget::CurrentBook:
+      return StrId::STR_HOME_CURRENT_BOOK;
+    case Widget::AlsoReading:
+      return StrId::STR_HOME_ALSO_READING;
+    case Widget::Streak:
+      return StrId::STR_HOME_STREAK;
+    case Widget::Week:
+      return StrId::STR_HOME_THIS_WEEK;
+    case Widget::Goal:
+      return StrId::STR_HOME_YEARLY_GOAL;
+    case Widget::Forecast:
+      return StrId::STR_HOME_FINISH_BY;
+    case Widget::Year:
+      return StrId::STR_HOME_YEAR_IN_READING;
+    case Widget::TimeOfDay:
+      return StrId::STR_HOME_TIME_OF_DAY;
+    case Widget::Weekdays:
+      return StrId::STR_HOME_WEEKDAYS;
+    case Widget::Records:
+      return StrId::STR_HOME_RECORDS;
+    case Widget::Activity:
+      return StrId::STR_HOME_ACTIVITY;
+    case Widget::Highlight:
+      return StrId::STR_HOME_HIGHLIGHT;
+    case Widget::Badge:
+      return StrId::STR_HOME_NEXT_BADGE;
+    case Widget::Shelf1:
+      return StrId::STR_HOME_TOP_SHELF;
+    case Widget::Shelf2:
+      return StrId::STR_HOME_BOTTOM_SHELF;
+    case Widget::Catalog:
+      return StrId::STR_HOME_CATALOG;
+    case Widget::Authors:
+      return StrId::STR_HOME_AUTHORS;
+    case Widget::Series:
+      return StrId::STR_HOME_SERIES;
+    case Widget::Card:
+      return StrId::STR_HOME_ON_CARD;
+    case Widget::BookOrbit:
+      return StrId::STR_BOOKORBIT;
+  }
+  return StrId::STR_HOME_EMPTY_SLOT;
+}
+
 }  // namespace BookOrbitHomeText
