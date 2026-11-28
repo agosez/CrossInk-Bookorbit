@@ -7,6 +7,7 @@
 #include <HalStorage.h>
 
 #include <algorithm>
+#include <cstdio>
 
 #include "BookOrbitHomeLayout.h"
 #include "BookOrbitHomeText.h"
@@ -29,8 +30,7 @@ constexpr int kBigFontId = UI_12_FONT_ID;
 #else
 constexpr int kBigFontId = LEXENDDECA_16_FONT_ID;
 #endif
-constexpr int kBigValueTop = 28;
-constexpr int kBigValueBaseline = 34;  // from kBigValueTop
+constexpr int kBigValueBaseline = 34;  // from the value's top
 }  // namespace
 
 std::string BookOrbitHomeTiles::coverPath(const RecentBook& book, const int width, const int height) {
@@ -92,13 +92,26 @@ void BookOrbitHomeTiles::drawDot(const int left, const int top, const int radius
   }
 }
 
-void BookOrbitHomeTiles::drawBigValue(const Rect& tile, const char* value, const char* unit) const {
-  const int y = tile.y + kBigValueTop;
-  const int valueY = y + kBigValueBaseline - renderer.getFontAscenderSize(kBigFontId);
-  renderer.drawText(kBigFontId, tile.x + kPad, valueY, value, true, EpdFontFamily::BOLD);
+void BookOrbitHomeTiles::drawBigValue(const Rect& tile, const char* value, const char* unit, const int top) const {
+  const int y = tile.y + top;
+  const int fontId = renderer.getTextWidth(kBigFontId, value, EpdFontFamily::BOLD) <= tile.width - 2 * kPad
+                         ? kBigFontId
+                         : UI_12_FONT_ID;
+  const int valueY = y + kBigValueBaseline - renderer.getFontAscenderSize(fontId);
+  renderer.drawText(fontId, tile.x + kPad, valueY, value, true, EpdFontFamily::BOLD);
   if (unit == nullptr) return;
-  const int x = tile.x + kPad + renderer.getTextWidth(kBigFontId, value, EpdFontFamily::BOLD) + 5;
-  drawFitted(UI_10_FONT_ID, x, y + 14, unit, tile.x + tile.width - kPad - x);
+  // A unit cut short reads worse than none: the caption under a cell says what it counts.
+  const int x = tile.x + kPad + renderer.getTextWidth(fontId, value, EpdFontFamily::BOLD) + 5;
+  if (renderer.getTextWidth(UI_10_FONT_ID, unit) > tile.x + tile.width - kPad - x) return;
+  renderer.drawText(UI_10_FONT_ID, x, y + 14, unit);
+}
+
+void BookOrbitHomeTiles::drawCell(const Rect& tile, const freeink::Icon* icon, const char* value, const char* unit,
+                                  const char* caption) const {
+  drawTileFrame(tile);
+  if (icon != nullptr) drawLucideIcon(renderer, *icon, tile.x + kPad - 2, tile.y + 8);
+  if (value != nullptr) drawBigValue(tile, value, unit, kCellValueTop);
+  if (caption != nullptr) drawTileFooter(tile, caption);
 }
 
 void BookOrbitHomeTiles::drawBar(const int x, const int base, const int width, const int chartHeight,
@@ -123,17 +136,26 @@ void BookOrbitHomeTiles::drawProgressBar(const int x, const int y, const int wid
 }
 
 void BookOrbitHomeTiles::drawColumnChart(const Rect& area, const uint32_t* values, const int count,
-                                         const int emphasized, const char* initials) const {
-  const int barWidth = std::min(22, (area.width - (count - 1) * 6) / count);
+                                         const int emphasized, const char* initials, const int maxBarWidth,
+                                         const bool labelValues) const {
+  const int barWidth = std::min(maxBarWidth, (area.width - (count - 1) * 6) / count);
   const int gap = count > 1 ? (area.width - count * barWidth) / (count - 1) : 0;
-  const int labelHeight = 21;
+  const int labelHeight = initials != nullptr ? 21 : 0;
+  const int valueHeight = labelValues ? 21 : 0;
   const int base = area.y + area.height - labelHeight;
-  const int chartHeight = base - area.y;
+  const int chartHeight = base - area.y - valueHeight;
   uint32_t highest = 1;
   for (int i = 0; i < count; i++) highest = std::max(highest, values[i]);
   for (int i = 0; i < count; i++) {
     const int x = area.x + i * (barWidth + gap);
     drawBar(x, base, barWidth, chartHeight, values[i], highest, i == emphasized);
+    if (labelValues && values[i] > 0) {
+      char value[12];
+      snprintf(value, sizeof(value), "%lu", static_cast<unsigned long>(values[i]));
+      const int top = base - std::max(3, static_cast<int>(chartHeight * values[i] / highest)) - valueHeight;
+      renderer.drawText(SMALL_FONT_ID, x + (barWidth - renderer.getTextWidth(SMALL_FONT_ID, value)) / 2, top, value);
+    }
+    if (initials == nullptr) continue;
     char initial[5];
     BookOrbitHomeText::copyInitial(initials, i, initial, sizeof(initial));
     renderer.drawText(SMALL_FONT_ID, x + (barWidth - renderer.getTextWidth(SMALL_FONT_ID, initial)) / 2, base, initial);

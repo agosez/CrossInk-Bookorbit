@@ -25,7 +25,7 @@ struct BookOrbitHomeTile;
 // selection without taking the render lock. Moving the selection only touches the ring
 // in the white gutter around a tile (see render()): no redraw, no SD read and no extra
 // buffer. Each page is a layout of the grid with a widget per slot (BookOrbitHomePages),
-// and each widget draws itself in its tile (BookOrbitHomeWidgets.h).
+// and each widget draws itself in its tile (widgets/BookOrbitHomeWidget.h).
 class BookOrbitHomeUi final {
  public:
   using Action = BookOrbitHomeStops::Action;

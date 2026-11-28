@@ -32,6 +32,9 @@ struct BookOrbitHomeReadingData {
   std::array<uint32_t, READING_DAY_OF_WEEK_COUNT> weekdayMinutes{};
   std::array<uint32_t, READING_TIME_BUCKET_COUNT> timeOfDaySeconds{};
 
+  // A day of the heatmap's window, counted from yearFirstDay: 0 unread to 3 a lot.
+  uint8_t yearLevel(const int cell) const { return (yearLevels[cell / 4] >> ((cell % 4) * 2)) & 0x3; }
+
   // Two bits per day over the heatmap's window: unread, a little, some, a lot.
   std::array<uint8_t, (YEAR_WEEKS * 7 + 3) / 4> yearLevels{};
   uint32_t yearFirstDay = 0;

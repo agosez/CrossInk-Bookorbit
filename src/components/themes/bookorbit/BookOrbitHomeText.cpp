@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "RecentBooksStore.h"
+
 namespace BookOrbitHomeText {
 
 void copyInitial(const char* initials, const int index, char* out, const size_t outSize) {
@@ -33,6 +35,30 @@ void copyToken(const char* list, int index, char* out, const size_t outSize) {
 
 void formatHours(const uint32_t hours, char* out, const size_t outSize) {
   snprintf(out, outSize, "%luh", static_cast<unsigned long>(hours));
+}
+
+void formatCount(const uint32_t value, char* out, const size_t outSize) {
+  snprintf(out, outSize, "%lu", static_cast<unsigned long>(value));
+}
+
+void formatPercent(const float percent, char* out, const size_t outSize) {
+  snprintf(out, outSize, "%d%%", static_cast<int>(percent + 0.5f));
+}
+
+const char* bookTitle(const RecentBook& book) { return book.title.empty() ? book.path.c_str() : book.title.c_str(); }
+
+void copyLastSevenInitials(const int todayOfWeek, char* out, const size_t outSize) {
+  const char* initials = tr(STR_HOME_WEEKDAY_INITIALS);
+  size_t used = 0;
+  for (int i = 0; i < 7; i++) {
+    char initial[5];
+    copyInitial(initials, (todayOfWeek + 1 + i) % 7, initial, sizeof(initial));
+    const size_t length = strlen(initial);
+    if (used + length >= outSize) break;
+    memcpy(out + used, initial, length);
+    used += length;
+  }
+  out[used] = '\0';
 }
 
 StrId shelfKindName(const BookOrbitHomeShelfKind kind) {
