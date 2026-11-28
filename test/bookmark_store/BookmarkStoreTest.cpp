@@ -271,6 +271,38 @@ void addFailurePreservesLoadedRecords() {
   assert(BOOKMARKS.addBookmark(0, 0.375f, 10, "Replacement") == BookmarkStore::AddResult::Added);
   assert(BOOKMARKS.getBookmarks().size() == 1);
 }
+// "Ж" is two bytes: 24 of them (48 bytes) overflow the 47-byte title by one, 32 of them the
+// 63-byte snippet. The cut must drop the half character, never keep its lead byte.
+std::string cyrillic(size_t count) {
+  std::string text;
+  for (size_t i = 0; i < count; ++i) text += "\xD0\x96";
+  return text;
+}
+void longTitlesEndOnWholeCharacters() {
+  reset();
+  Storage.files[storePath(BOOK)] = fixture(BOOK, 1);
+  assert(load());
+  assert(BOOKMARKS.addBookmark(5, 0.5f, 1, cyrillic(24).c_str(), 1, cyrillic(32).c_str()) ==
+         BookmarkStore::AddResult::Added);
+  const auto added = std::find_if(BOOKMARKS.getBookmarks().begin(), BOOKMARKS.getBookmarks().end(),
+                                  [](const Bookmark& bookmark) { return bookmark.spineIndex == 5; });
+  assert(added != BOOKMARKS.getBookmarks().end());
+  assert(added->chapterTitle == cyrillic(23));
+  assert(added->snippet == cyrillic(31));
+
+  // A store written before the cut kept the lead byte of the character that did not fit.
+  reset();
+  std::string bytes = fixture(BOOK, 1);
+  const std::string halfCharacterTitle = cyrillic(23) + "\xD0";
+  const std::string halfCharacterSnippet = cyrillic(31) + "\xD0";
+  bytes.replace(bytes.find("Chapter 0"), halfCharacterTitle.size(), halfCharacterTitle);
+  bytes.replace(bytes.find("Passage 0"), halfCharacterSnippet.size(), halfCharacterSnippet);
+  Storage.files[storePath(BOOK)] = bytes;
+  assert(load());
+  assert(BOOKMARKS.getBookmarks().size() == 1);
+  assert(BOOKMARKS.getBookmarks()[0].chapterTitle == cyrillic(23));
+  assert(BOOKMARKS.getBookmarks()[0].snippet == cyrillic(31));
+}
 void recordBufferAndMigrationSuccess() {
   reset();
   BookmarkRecords records;
@@ -344,6 +376,7 @@ int main() {
   homeHeaderScansRejectOversizedFields();
   automaticRewriteFailuresPreserveSources();
   addFailurePreservesLoadedRecords();
+  longTitlesEndOnWholeCharacters();
   migrationFailuresPreserveBothBooks();
   recordBufferAndMigrationSuccess();
   reset();
