@@ -54,6 +54,9 @@ class BookOrbitHomeModel {
   // BookOrbitHomeUi::begin()).
   void load(const BookOrbitHomeSource& source, bool trackedStats);
 
+  // What the card holds, for the pages that show it: load() leaves it unread.
+  void loadCard();
+
   // The server book behind an OpenCatalogBook stop.
   const BookOrbitHomeBook* catalogBook(int arg) const;
 
