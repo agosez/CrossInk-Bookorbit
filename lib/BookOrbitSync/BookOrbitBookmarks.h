@@ -8,9 +8,15 @@
 /**
  * Wire types for BookOrbit's two-way bookmark exchange.
  *
- * Bookmarks are position-only: no text, no style -- which is also why the server cannot run
- * the read-back text verification it applies to annotations. Identity is md5(datetime | pos),
+ * A bookmark is a position and a label: no text, no style -- which is also why the server cannot
+ * run the read-back text verification it applies to annotations. Identity is md5(datetime | pos),
  * built with the same helpers as annotations.
+ *
+ * The label is the chapter title, sent as `chapter`: BookOrbit keeps it as the bookmark's title
+ * (KoreaderBookmarkDto, titleFor), up to 3.10.0 at least. It has no chapter key for an EPUB
+ * bookmark (`chapter_id` belongs to audiobook bookmarks), so grouping bookmarks by chapter is the
+ * server's to derive from the position. Nothing else can be added here: the server rejects the
+ * whole exchange over an unknown field (forbidNonWhitelisted).
  *
  * The identity convention INVERTS the annotation one: for a bookmark created on the web, the
  * DEVICE mints the datetime when it applies the entry, and reports {key, datetime, pos} in the
@@ -21,7 +27,7 @@
 struct BookOrbitBookmark {
   char datetime[20] = {};  // "YYYY-MM-DD HH:MM:SS"
   std::string pos;         // xpointer of the bookmarked page's first codepoint
-  std::string chapter;
+  std::string chapter;     // the bookmark's chapter title; empty before the book's first chapter
   uint16_t pageno = 0;
 };
 

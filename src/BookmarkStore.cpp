@@ -4,6 +4,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Serialization.h>
+#include <Utf8.h>
 #include <WallClock.h>
 #include <uzlib.h>
 
@@ -288,6 +289,16 @@ bool readBookmarkFileHeader(const std::string& fullPath, const char* name, Bookm
   }
   return true;
 }
+
+// Ends a fixed text field on a whole UTF-8 character. A long chapter title cut at the
+// field's size would otherwise keep half a character, which the bookmark list draws as
+// garbage and BookOrbit, which keeps the title, stores as U+FFFD.
+void endOnWholeCharacter(char* field) { field[utf8SafeTruncateBuffer(field, static_cast<int>(strlen(field)))] = '\0'; }
+
+void copyTextField(char* field, const size_t fieldSize, const char* text) {
+  snprintf(field, fieldSize, "%s", text ? text : "");
+  endOnWholeCharacter(field);
+}
 }  // namespace
 
 BookmarkStore BookmarkStore::instance;
@@ -467,9 +478,9 @@ BookmarkStore::AddResult BookmarkStore::addBookmark(uint16_t spineIndex, float p
   if (bm.timestamp == 0 && !WallClock::now(bm.timestamp)) {
     bm.timestamp = 0;
   }
-  snprintf(bm.chapterTitle, sizeof(bm.chapterTitle), "%s", chapterTitle ? chapterTitle : "");
+  copyTextField(bm.chapterTitle, sizeof(bm.chapterTitle), chapterTitle);
   bm.paragraphIndex = paragraphIndex;
-  snprintf(bm.snippet, sizeof(bm.snippet), "%s", snippet ? snippet : "");
+  copyTextField(bm.snippet, sizeof(bm.snippet), snippet);
 
   if (!bookmarks.push_back(bm)) return AddResult::Unavailable;
   dirty = true;
@@ -622,8 +633,11 @@ bool BookmarkStore::readFromFile(const std::string& path, BookmarkRecords& out, 
       f.close();
       return false;
     }
+    // Builds before the UTF-8 cut stored a long title's first bytes as they fell.
     bm.chapterTitle[sizeof(bm.chapterTitle) - 1] = '\0';
+    endOnWholeCharacter(bm.chapterTitle);
     bm.snippet[sizeof(bm.snippet) - 1] = '\0';
+    endOnWholeCharacter(bm.snippet);
     if (!loadedBookmarks.push_back(bm)) {
       LOG_ERR("BKS", "Bookmark buffer capacity exhausted");
       f.close();
