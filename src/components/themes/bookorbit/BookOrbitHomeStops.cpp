@@ -71,6 +71,10 @@ void BookOrbitHomeStops::moveSelection(const int delta) {
   selection = ((selection + delta) % count + count) % count;
 }
 
+void BookOrbitHomeStops::select(const int offset) {
+  selection = std::clamp(offset, 0, std::max(0, pageStopCount(currentPage) - 1));
+}
+
 void BookOrbitHomeStops::movePage(const int delta) {
   selection = 0;
   currentPage = (currentPage + delta + availablePages) % availablePages;

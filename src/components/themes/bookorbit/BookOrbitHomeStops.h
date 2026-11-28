@@ -23,6 +23,7 @@ class BookOrbitHomeStops {
     OpenSeries,
     OpenContinueReading,  // the catalog's books in progress
     Refresh,
+    EditSlot,  // arg: the slot of the page being customised
   };
   enum class Page : uint8_t { Home, Library, Stats, Count };
 
@@ -58,6 +59,8 @@ class BookOrbitHomeStops {
   const Stop* selectedStop() const;
   // Moves through the current page's stops, wrapping at either end.
   void moveSelection(int delta);
+  // Selects the current page's stop at that offset, or its last one.
+  void select(int offset);
   void movePage(int delta);
 
  private:

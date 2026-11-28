@@ -23,9 +23,23 @@ HOME_SHELF_KIND = {"discover": 0, "recently_added": 1, "want_to_read": 2, "colle
 # (BookOrbitHomePagesStore.h).
 HOME_PAGES_MAGIC = 0x50484242
 HOME_PAGE_SLOTS = 16
+HOME_LAYOUT_LIBRARY = 1
 HOME_LAYOUT_MOSAIC = 5
+HOME_WIDGET = {"current_book": 1, "also_reading": 2, "streak": 3, "week": 4, "goal": 5, "bookorbit": 20}
 HOME_WIDGET_SHELF1 = 14
 HOME_WIDGET_SHELF2 = 15
+
+
+def read_home_pages(fs: SimFs) -> list[tuple[int, int, list[int]]]:
+    """Each page's (flags, layout, widgets of its slots) from bookorbit_home_pages.bin."""
+    raw = (fs.crosspoint / "bookorbit_home_pages.bin").read_bytes()
+    magic, version, size = struct.unpack_from("<IHH", raw)
+    assert (magic, version, size) == (HOME_PAGES_MAGIC, 1, 3 * (2 + HOME_PAGE_SLOTS)), (magic, version, size)
+    pages = []
+    for index in range(3):
+        page = raw[8 + index * (2 + HOME_PAGE_SLOTS):8 + (index + 1) * (2 + HOME_PAGE_SLOTS)]
+        pages.append((page[0], page[1], [widget for widget in page[2:] if widget]))
+    return pages
 
 
 def write_home_pages(fs: SimFs, pages: dict[int, tuple[int, list[int]]]) -> None:
@@ -96,6 +110,36 @@ def scenario_home_theme_refresh() -> None:
         assert all(any(name.startswith(stem + "_") for stem in kept) for name in added), sorted(added)
         sizes = {name.rsplit("_", 1)[1] for name in added}
         assert len(sizes) == 1, f"the two-by-two shelves drew their covers at {sorted(sizes)}"
+
+
+# Back opens the menu on its first tile; Customize sits just before Settings, the last one.
+TO_CUSTOMIZE = ["3000:BACK:120", "4000:UP:120", "4600:UP:120", "6000:CONFIRM:120"]
+
+
+def scenario_home_customize_page() -> None:
+    """Menu > Customize > Edit this page: the next layout and another widget in the second
+    slot, saved by Back; then Reset this page brings today's Home back."""
+    manifest, _ = load_seed()
+    with sd_card(manifest) as fs:
+        fs.write_settings(uiTheme=UI_THEME_BOOKORBIT)
+        edit = [*TO_CUSTOMIZE, "7600:CONFIRM:120",  # Edit this page
+                "9600:RIGHT:120",  # Home's layout, then Library's
+                "11000:DOWN:120", "11600:CONFIRM:120",  # the second slot's widgets, Streak chosen
+                "13200:DOWN:120", "13800:CONFIRM:120",  # the next one: This week
+                "15600:BACK:120", "18000:QUIT"]
+        output = run_simulator(fs, input_script=";".join(edit), choice="none", timeout_s=30)
+        assert "Saving Home page 0: layout 1" in output, "the edit saved no page"
+        flags, layout, widgets = read_home_pages(fs)[0]
+        expected = [HOME_WIDGET[name] for name in
+                    ("current_book", "week", "week", "goal", "bookorbit", "also_reading")]
+        assert (flags, layout, widgets) == (1, HOME_LAYOUT_LIBRARY, expected), (flags, layout, widgets)
+
+        # The popup now offers Reset this page, after Edit.
+        reset = [*TO_CUSTOMIZE, "7600:DOWN:120", "8400:CONFIRM:120", "11000:QUIT"]
+        output = run_simulator(fs, input_script=";".join(reset), choice="none", timeout_s=20)
+        assert "Ignoring unreadable Home pages" not in output
+        flags, _, _ = read_home_pages(fs)[0]
+        assert flags == 0, f"the page stayed customised (flags {flags})"
 
 
 def scenario_home_download_returns_home() -> None:

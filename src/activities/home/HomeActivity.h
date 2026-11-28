@@ -157,6 +157,12 @@ class HomeActivity final : public Activity {
   void loopBookOrbitHome();
   void activateBookOrbitStop(const BookOrbitHomeUi::Stop& stop);
   void loadBookOrbitThumbnails();
+  // The menu's Customize: its choices for the page on screen, then the page's editor.
+  void openBookOrbitCustomize();
+  void loopBookOrbitEditor();
+  void openBookOrbitWidgetPicker(int slot);
+  void finishBookOrbitEdit();
+  void reloadBookOrbitPages();
   void loadAllBookStats();
   void loadRecentCovers(int coverHeight);
 

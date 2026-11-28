@@ -412,6 +412,14 @@ The **BookOrbit** theme (**Settings > Display > UI Theme**) replaces the Home sc
 
 On button devices, **Left** and **Right** turn pages, **Up** and **Down** move between the tiles of the page, **Confirm** opens the selected tile (the current book first, so one press resumes reading), and **Back** opens the menu with everything else, Settings included. On touch devices, tap a tile, swipe left or right to change page, swipe up for the menu and down for Settings.
 
+**Customize** in the menu changes the page on screen:
+
+- **Edit this page** keeps the page in view and lets you rearrange it. On button devices, **Up** and **Down** move between its slots, **Left** and **Right** go through eleven layouts, **Confirm** picks the widget of the selected slot (or leaves it empty), and **Back** saves. On touch devices, tap a slot to pick its widget, tap the arrows at the bottom to change layout, and tap **Done** between them. Any widget fits any slot, a larger slot showing more. Changing layout keeps the widgets in their order, so coming back to the first layout before saving finds the page as it was.
+- **Reset this page** brings back its original tiles.
+- **Hide this page** removes Library or Statistics until **Show hidden pages**.
+
+Covers drawn at a new size are prepared when you save, without the network; a cover the device has not fetched yet comes with the next sync.
+
 Opening Home never uses the network. With a BookOrbit account, the goal, the badge, the highlight of the day, the shelves and reading from your other devices are refreshed by **Sync on Sleep**, or by selecting the BookOrbit tile. That tile shows how old the data is, and a message tells you what the refresh is doing while it runs. Reading on the device counts on Home straight away, books you finish included in the goal; once a sync has sent that reading to BookOrbit, the next refresh shows the server's own numbers. Without an account, every tile that needs one gives way to your own numbers.
 
 Reading time per day needs a date, so on the X4, which has no clock chip, it starts counting once the device has set its clock over Wi-Fi.
