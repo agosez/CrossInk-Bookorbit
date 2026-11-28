@@ -3,6 +3,7 @@
 #include <BookOrbitHomeShelfSource.h>
 #include <HalStorage.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -69,21 +70,40 @@ namespace BookOrbitHomeStore {
 
 using StopCheck = bool (*)();
 
-struct CoverSizes {
-  int shelfWidth = 0;
-  int shelfHeight = 0;
-  int rowWidth = 0;
-  int rowHeight = 0;
+// The covers Home's pages draw, and at which sizes: BookOrbitHomeCovers works it out from
+// the pages shown. Each size is a file of its own, because rescaling a dithered 1-bit
+// image aliases badly.
+struct CoverPlan {
+  enum class List : uint8_t {
+    CurrentBook,  // the first recent book, whose cover comes from the card
+    Rows,         // the other recent books, then the snapshot's Continue Reading
+    Shelf1,
+    Shelf2,
+  };
+  struct Size {
+    List list = List::CurrentBook;
+    uint8_t books = 0;  // how many of the list's first books are drawn at this size
+    int16_t width = 0;
+    int16_t height = 0;
+  };
+  // Three sizes for the current book and for each shelf, one for the rows.
+  static constexpr int MAX_SIZES = 12;
+
+  // A size already planned for that list keeps the larger book count.
+  void add(List list, int books, int width, int height);
+
+  std::array<Size, MAX_SIZES> sizes{};
+  int count = 0;
 };
 
 // Reads the saved snapshot. False when there is none or it comes from another version.
 bool load(BookOrbitHomeSnapshot& out);
 
-// Replaces the snapshot from the server, then fetches the covers it is missing. Needs
-// Wi-Fi up. shouldStop, when set, is checked between requests. The local reading the
-// new snapshot cannot hold, what still waits in the books' upload queues, becomes the
-// pending time of ReadingDailyMinutes.
-bool refresh(StopCheck shouldStop, const CoverSizes& sizes);
+// Replaces the snapshot from the server, then fetches the covers the plan draws and the
+// card lacks at some size. Needs Wi-Fi up. shouldStop, when set, is checked between
+// requests. The local reading the new snapshot cannot hold, what still waits in the
+// books' upload queues, becomes the pending time of ReadingDailyMinutes.
+bool refresh(StopCheck shouldStop, const CoverPlan& plan);
 
 // False when the snapshot's shelves are not the ones the BookOrbit settings choose, so
 // the next sync would change them. True without a snapshot: there is nothing to follow.
@@ -100,13 +120,14 @@ bool refreshShelfOptions();
 // unreadable, which leaves out empty.
 bool loadShelfOptions(std::vector<BookOrbitHomeShelfSource>& out);
 
-// True when a fetched cover is waiting to be decoded.
-bool hasPendingCovers();
+// True when the plan draws a fetched cover at a size not decoded yet.
+bool hasPendingCovers(const CoverPlan& plan);
 
-// Turns fetched covers into the BMPs Home draws. The JPEG decoder needs about 53 KB of
-// contiguous heap, which never exists beside Wi-Fi on the C3, so this runs with the
-// radio off; a cover it has no room for stays pending for the next call.
-void decodePendingCovers(StopCheck shouldStop, const CoverSizes& sizes);
+// Turns fetched covers into the BMPs Home draws, at each size the plan lists. The JPEG
+// decoder needs about 53 KB of contiguous heap, which never exists beside Wi-Fi on the
+// C3, so this runs with the radio off; a size it has no room for waits for the next call.
+// The JPEG stays on the card, so a page drawing the cover at a new size needs no sync.
+void decodePendingCovers(StopCheck shouldStop, const CoverPlan& plan);
 
 // Where a book's cover is drawn from at this size.
 void coverPath(const BookOrbitHomeBook& book, int width, int height, char* out, size_t outSize);

@@ -1,14 +1,14 @@
 #pragma once
 
 #include "BookOrbitHomePagesStore.h"
-#include "BookOrbitHomeStore.h"
 
 class GfxRenderer;
 struct Rect;
 
 // The BookOrbit Home's grid of 4 columns by 6 rows and where its tiles and covers sit,
-// apart from its drawing: the syncs that fetch covers need the sizes Home draws them at,
-// and nothing else of its UI. Which widget goes where is BookOrbitHomePages'.
+// apart from its drawing: the widgets draw and plan their covers from the same rects, so
+// a sync fetches them at the sizes Home draws (BookOrbitHomeCovers). Which widget goes
+// where is BookOrbitHomePages'.
 namespace BookOrbitHomeLayout {
 
 constexpr int kMaxBooks = 4;  // the current book and three rows
@@ -47,9 +47,6 @@ int spanHeight(const Grid& grid, int rows);
 // tile has room for one, so every size shares the rows' covers.
 int bookRowHeight(const Grid& grid);
 
-// The sizes covers are drawn at on this screen.
-BookOrbitHomeStore::CoverSizes coverSizes(const GfxRenderer& renderer);
-
 // A rectangle of cells. The last column ends on the content's right edge.
 Rect cell(const Grid& grid, int column, int row, int columns = 1, int rows = 1);
 Rect slotRect(const Grid& grid, const BookOrbitHomePages::Slot& slot);
@@ -66,8 +63,5 @@ Rect rowCoverRect(const Rect& row);
 
 // One of count covers across a shelf tile, with its caption under it.
 Rect shelfCoverRect(const Rect& tile, int index, int count);
-
-// The size a book's cover is drawn at: 0 is the current book, then the rows.
-Rect coverSlot(const Grid& grid, int bookIndex);
 
 }  // namespace BookOrbitHomeLayout

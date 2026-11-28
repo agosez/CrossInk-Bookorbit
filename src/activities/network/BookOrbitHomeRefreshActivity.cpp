@@ -11,11 +11,12 @@
 #include <cstdio>
 
 #include "BookOrbitHomeStore.h"
+#include "CrossPointSettings.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "components/UITheme.h"
-#include "components/themes/bookorbit/BookOrbitHomeLayout.h"
+#include "components/themes/bookorbit/BookOrbitHomeCovers.h"
 #include "fontIds.h"
 #include "network/SavedWifiConnect.h"
 
@@ -96,8 +97,8 @@ void BookOrbitHomeRefreshActivity::runRefresh() {
   if (halClock.isAvailable()) halClock.syncSystemTimeFromNTP();
   WallClock::checkpoint();
 
-  const auto sizes = BookOrbitHomeLayout::coverSizes(renderer);
-  const bool refreshed = BookOrbitHomeStore::refresh(nullptr, sizes);
+  const auto covers = BookOrbitHomeCovers::forSync(renderer, SETTINGS.shouldTrackReadingStats());
+  const bool refreshed = BookOrbitHomeStore::refresh(nullptr, covers);
   if (refreshed) {
     const BookOrbitDeviceScan::Progress progress{this, &BookOrbitHomeRefreshActivity::onScanProgress};
     setScanSummary(BookOrbitDeviceScan::run(nullptr, &progress));
@@ -105,9 +106,9 @@ void BookOrbitHomeRefreshActivity::runRefresh() {
 
   SavedWifiConnect::disconnect();
 
-  if (refreshed && BookOrbitHomeStore::hasPendingCovers()) {
+  if (refreshed && BookOrbitHomeStore::hasPendingCovers(covers)) {
     showStep(State::DecodingCovers);
-    BookOrbitHomeStore::decodePendingCovers(nullptr, sizes);
+    BookOrbitHomeStore::decodePendingCovers(nullptr, covers);
   }
   LOG_INF("BookOrbit", "Home refresh over (ok=%d, free=%u maxAlloc=%u)", refreshed, ESP.getFreeHeap(),
           ESP.getMaxAllocHeap());

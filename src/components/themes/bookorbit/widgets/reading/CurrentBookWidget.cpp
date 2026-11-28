@@ -70,11 +70,10 @@ void drawBookProgress(const BookOrbitHomePageContext& context, const int x, cons
 
 // Today's tile: the cover, the title over two lines, the author and chapter, then the
 // progress, a Resume pill and the time left.
-void drawBookFull(const BookOrbitHomePageContext& context, const Rect& tile, const RecentBook& book) {
+void drawBookFull(const BookOrbitHomePageContext& context, const Rect& tile, const Rect& slot, const RecentBook& book) {
   GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeSource& data = context.model.data;
-  const Rect slot = heroCoverRect(tile);
   tiles.drawCover(book, slot, true);
 
   const int x = slot.x + slot.width + 14;
@@ -112,11 +111,11 @@ void drawBookFull(const BookOrbitHomePageContext& context, const Rect& tile, con
 }
 
 // The cover over the title and author, beside the percentage, its bar and the time left.
-void drawBookSquare(const BookOrbitHomePageContext& context, const Rect& tile, const RecentBook& book) {
+void drawBookSquare(const BookOrbitHomePageContext& context, const Rect& tile, const Rect& slot,
+                    const RecentBook& book) {
   GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeSource& data = context.model.data;
-  const Rect slot = squareHeroCoverRect(tile);
   tiles.drawCover(book, slot, true);
 
   const int x = slot.x + slot.width + 12;
@@ -143,11 +142,11 @@ void drawBookSquare(const BookOrbitHomePageContext& context, const Rect& tile, c
 
 // One row of the grid: the cover beside the title, the author, the chapter and time left
 // when the tile is wide, and the progress along the bottom.
-void drawBookBand(const BookOrbitHomePageContext& context, const Rect& tile, const RecentBook& book, const bool wide) {
+void drawBookBand(const BookOrbitHomePageContext& context, const Rect& tile, const Rect& slot, const RecentBook& book,
+                  const bool wide) {
   GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeSource& data = context.model.data;
-  const Rect slot = heroCoverRect(tile);
   tiles.drawCover(book, slot, true);
 
   const int x = slot.x + slot.width + 12;
@@ -180,9 +179,8 @@ void drawBookBand(const BookOrbitHomePageContext& context, const Rect& tile, con
 }
 
 // The cover, and the progress as a bar running up beside it.
-void drawBookCell(const BookOrbitHomePageContext& context, const Rect& tile, const RecentBook& book) {
+void drawBookCell(const BookOrbitHomePageContext& context, const Rect& tile, const Rect& slot, const RecentBook& book) {
   GfxRenderer& renderer = context.renderer;
-  const Rect slot = heroCoverRect(tile);
   context.tiles.drawCover(book, slot, true);
   const float progress = context.model.data.currentBookProgress;
   if (progress < 0.0f) return;
@@ -197,11 +195,19 @@ void drawBookCell(const BookOrbitHomePageContext& context, const Rect& tile, con
                            Color::White);
 }
 
+// The cover beside the text, as tall as the tile allows; a two-by-two tile keeps two
+// lines under it.
+Rect coverRect(const BookOrbitHomeTile& at) {
+  return at.size() == Size::S2x2 ? squareHeroCoverRect(at.rect) : heroCoverRect(at.rect);
+}
+
 class CurrentBookWidget final : public BookOrbitHomeWidget {
  public:
   void draw(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) const override;
   void addStops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at,
                 BookOrbitHomeStops& stops) const override;
+  void addCovers(const BookOrbitHomeLayout::Grid& grid, const BookOrbitHomeTile& at,
+                 BookOrbitHomeStore::CoverPlan& covers) const override;
 };
 
 void CurrentBookWidget::draw(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) const {
@@ -209,17 +215,18 @@ void CurrentBookWidget::draw(const BookOrbitHomePageContext& context, const Book
   context.renderer.fillRoundedRect(tile.x, tile.y, tile.width, tile.height, kBookRadius, Color::Black);
   if (!context.model.hasCurrentBook()) return drawCenteredText(context.renderer, tile, tr(STR_NO_OPEN_BOOK), false);
   const RecentBook& book = context.model.data.books->front();
+  const Rect cover = coverRect(at);
   switch (at.size()) {
     case Size::S1x1:
-      return drawBookCell(context, tile, book);
+      return drawBookCell(context, tile, cover, book);
     case Size::S2x1:
-      return drawBookBand(context, tile, book, false);
+      return drawBookBand(context, tile, cover, book, false);
     case Size::S4x1:
-      return drawBookBand(context, tile, book, true);
+      return drawBookBand(context, tile, cover, book, true);
     case Size::S2x2:
-      return drawBookSquare(context, tile, book);
+      return drawBookSquare(context, tile, cover, book);
     case Size::S4x2:
-      return drawBookFull(context, tile, book);
+      return drawBookFull(context, tile, cover, book);
   }
 }
 
@@ -227,6 +234,12 @@ void CurrentBookWidget::addStops(const BookOrbitHomePageContext& context, const 
                                  BookOrbitHomeStops& stops) const {
   // The current book is what Confirm reopens straight away on the page that shows it first.
   stops.add(at.rect, kBookRadius, kRingOutset, context.model.hasCurrentBook() ? Action::OpenBook : Action::OpenLibrary);
+}
+
+void CurrentBookWidget::addCovers(const BookOrbitHomeLayout::Grid&, const BookOrbitHomeTile& at,
+                                  BookOrbitHomeStore::CoverPlan& covers) const {
+  const Rect cover = coverRect(at);
+  covers.add(BookOrbitHomeStore::CoverPlan::List::CurrentBook, 1, cover.width, cover.height);
 }
 
 }  // namespace

@@ -39,18 +39,6 @@ int bookRowHeight(const Grid& grid) {
   return (spanHeight(grid, kBookTileRows) - kBookRowHeaderHeight - kBookRowsPadding) / (kMaxBooks - 1);
 }
 
-BookOrbitHomeStore::CoverSizes coverSizes(const GfxRenderer& renderer) {
-  const Grid layout = grid(renderer);
-  // Only the X3's short screen lets the height limit the shelf's covers; the other
-  // boards keep their size, and so their cached covers.
-  BookOrbitHomeStore::CoverSizes sizes;
-  sizes.shelfWidth = shelfCoverWidth(cell(layout, 0, 0, kColumns, kBookTileRows), BookOrbitHomeShelf::BOOK_COUNT);
-  sizes.shelfHeight = sizes.shelfWidth * 3 / 2;
-  sizes.rowHeight = bookRowHeight(layout) - kBookRowCoverInset;
-  sizes.rowWidth = sizes.rowHeight * 2 / 3;
-  return sizes;
-}
-
 Rect cell(const Grid& grid, const int column, const int row, const int columns, const int rows) {
   const int x = kMargin + column * (grid.cellWidth + kGap);
   const int y = grid.top + row * (grid.rowHeight + kGap);
@@ -98,12 +86,6 @@ Rect shelfCoverRect(const Rect& tile, const int index, const int count) {
   const int gap = count > 1 ? (tile.width - 2 * kPad - count * width) / (count - 1) : 0;
   return Rect{tile.x + kPad + index * (width + gap), tile.y + kShelfCoverTop, width,
               width * 3 / 2 + kShelfCaptionHeight};
-}
-
-Rect coverSlot(const Grid& grid, const int bookIndex) {
-  const Rect tile = cell(grid, 0, 0, kColumns, kBookTileRows);
-  if (bookIndex == 0) return heroCoverRect(tile);
-  return rowCoverRect(bookRowRect(grid, tile, bookIndex - 1));
 }
 
 }  // namespace BookOrbitHomeLayout

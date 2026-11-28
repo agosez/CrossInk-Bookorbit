@@ -1588,10 +1588,12 @@ is ignored, so Home shows no server data until the next sync.
 | 8 | struct | `BookOrbitHomeSnapshot` (`src/BookOrbitHomeStore.h`), as laid out in memory: both MCU families are 32-bit little-endian with the same alignment |
 | after | 2 each | `yearDayCount` `uint16_t` minutes per day, the first being `yearFirstDay` |
 
-Covers live in `/.crosspoint/bookorbit_home/`: `<id>_<version>_<w>x<h>.bmp` is what Home
-draws, and `<id>_<version>.jpg` is a fetched cover waiting for a heap the JPEG decoder
-fits in. `<version>` hashes the server's `updatedAt`, so a changed cover gets a new file.
-A sync removes files nothing shows once the folder holds more than 30.
+Covers live in `/.crosspoint/bookorbit_home/`: `<id>_<version>.jpg` is the cover a sync
+fetched, and `<id>_<version>_<w>x<h>.bmp` is what Home draws, one file per size its pages
+draw that cover at. The JPEG stays after decoding, so a page that draws the cover at a new
+size decodes it on the next Home visit, without a sync. `<version>` hashes the server's
+`updatedAt`, so a changed cover gets new files. A sync removes files nothing shows once
+the folder holds more than 48.
 
 ## `/.crosspoint/bookorbit_home_shelves.bin`
 

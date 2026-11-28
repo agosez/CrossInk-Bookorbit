@@ -41,7 +41,7 @@
 #include "components/TouchActionButtons.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
-#include "components/themes/bookorbit/BookOrbitHomeLayout.h"
+#include "components/themes/bookorbit/BookOrbitHomeCovers.h"
 #include "fontIds.h"
 #include "network/SavedWifiConnect.h"
 #include "util/BookContentId.h"
@@ -316,12 +316,12 @@ void BookOrbitSyncActivity::runSleepSync() {
   const bool homeShown = wifiConnectedForSleepSync && bookOrbitHome;
   const bool refreshHome = homeShown && state != SYNC_FAILED;
   if (homeShown && !refreshHome) LOG_INF("BookOrbit", "Sleep sync failed: the Home snapshot stays as it was");
-  const auto homeCoverSizes = BookOrbitHomeLayout::coverSizes(renderer);
-  if (refreshHome && !sleepSyncWakeRequested()) BookOrbitHomeStore::refresh(&sleepSyncWakeRequested, homeCoverSizes);
+  const auto homeCovers = BookOrbitHomeCovers::forSync(renderer, SETTINGS.shouldTrackReadingStats());
+  if (refreshHome && !sleepSyncWakeRequested()) BookOrbitHomeStore::refresh(&sleepSyncWakeRequested, homeCovers);
   if (refreshHome && !sleepSyncWakeRequested()) BookOrbitDeviceScan::run(&sleepSyncWakeRequested);
   SavedWifiConnect::disconnect();
   if (refreshHome && !sleepSyncWakeRequested()) {
-    BookOrbitHomeStore::decodePendingCovers(&sleepSyncWakeRequested, homeCoverSizes);
+    BookOrbitHomeStore::decodePendingCovers(&sleepSyncWakeRequested, homeCovers);
   }
   LOG_INF("BookOrbit", "Sleep sync over (state=%d)", static_cast<int>(state));
 #ifdef SIMULATOR

@@ -5,6 +5,7 @@
 #include <Logging.h>
 #include <Memory.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -29,8 +30,9 @@ constexpr uint16_t VERSION = 3;         // 2: continueTotal, 3: shelves chosen i
 constexpr size_t HEADER_SIZE = 8;       // magic, version, sizeof(BookOrbitHomeSnapshot)
 // One boot's worth of covers: the rest comes with the next sync.
 constexpr int MAX_COVER_FETCHES = 8;
-// Shelves and rows hold 11 covers; the older ones stay until a sync finds more than this.
-constexpr size_t MAX_COVER_FILES = 30;
+// Shelves and rows hold 11 covers, each a JPEG and a BMP per size its pages draw it at,
+// up to three for a shelf's: the older ones stay until a sync finds more than this.
+constexpr size_t MAX_COVER_FILES = 48;
 // The sync client's handshake discipline, per cover transfer: wolfSSL churns through
 // tens of KB, and the SDK's response headers go into containers that abort on OOM.
 constexpr uint32_t MIN_FREE_HEAP_FOR_FETCH = 42 * 1024;
@@ -76,29 +78,48 @@ bool readHeader(HalFile& file) {
   return magic == MAGIC && version == VERSION && size == sizeof(BookOrbitHomeSnapshot);
 }
 
-void pendingCoverPath(const BookOrbitHomeBook& book, char* out, const size_t outSize) {
+void jpegCoverPath(const BookOrbitHomeBook& book, char* out, const size_t outSize) {
   snprintf(out, outSize, "%s/%ld_%08lx.jpg", COVER_DIR, static_cast<long>(book.id),
            static_cast<unsigned long>(book.coverVersion));
 }
 
-// Every cover the snapshot shows, with the size it is drawn at.
-template <typename Visitor>
-void forEachCover(const BookOrbitHomeSnapshot& snapshot, const CoverSizes& sizes, Visitor visit) {
-  for (int i = 0; i < snapshot.continueCount; i++) {
-    if (snapshot.continueReading[i].hasCover) visit(snapshot.continueReading[i], sizes.rowWidth, sizes.rowHeight);
+// The snapshot's books a planned size draws. Continue Reading counts in full: Home leaves
+// out the ones already among its recent books, which the snapshot does not know of.
+int plannedBooks(const BookOrbitHomeSnapshot& snapshot, const CoverPlan::Size& size, const BookOrbitHomeBook*& books) {
+  switch (size.list) {
+    case CoverPlan::List::CurrentBook:
+      break;
+    case CoverPlan::List::Rows:
+      books = snapshot.continueReading;
+      return std::min<int>(snapshot.continueCount, BookOrbitHomeSnapshot::CONTINUE_COUNT);
+    case CoverPlan::List::Shelf1:
+    case CoverPlan::List::Shelf2: {
+      const BookOrbitHomeShelf& shelf = snapshot.shelves[size.list == CoverPlan::List::Shelf1 ? 0 : 1];
+      books = shelf.books;
+      return std::min<int>({shelf.count, size.books, BookOrbitHomeShelf::BOOK_COUNT});
+    }
   }
-  for (const BookOrbitHomeShelf& shelf : snapshot.shelves) {
-    for (int i = 0; i < shelf.count; i++) {
-      if (shelf.books[i].hasCover) visit(shelf.books[i], sizes.shelfWidth, sizes.shelfHeight);
+  return 0;
+}
+
+// Every server cover the plan draws, once per size it is drawn at.
+template <typename Visitor>
+void forEachCover(const BookOrbitHomeSnapshot& snapshot, const CoverPlan& plan, Visitor visit) {
+  for (int s = 0; s < plan.count; s++) {
+    const CoverPlan::Size& size = plan.sizes[s];
+    const BookOrbitHomeBook* books = nullptr;
+    const int count = plannedBooks(snapshot, size, books);
+    for (int i = 0; i < count; i++) {
+      if (books[i].hasCover) visit(books[i], size.width, size.height);
     }
   }
 }
 
-void fetchMissingCovers(const BookOrbitHomeSnapshot& snapshot, const StopCheck shouldStop, const CoverSizes& sizes) {
+void fetchMissingCovers(const BookOrbitHomeSnapshot& snapshot, const StopCheck shouldStop, const CoverPlan& plan) {
   Storage.mkdir(COVER_DIR);
   int fetched = 0;
   bool stopped = false;
-  forEachCover(snapshot, sizes, [&](const BookOrbitHomeBook& book, const int width, const int height) {
+  forEachCover(snapshot, plan, [&](const BookOrbitHomeBook& book, const int width, const int height) {
     if (stopped || fetched >= MAX_COVER_FETCHES) return;
     if (shouldStop != nullptr && shouldStop()) {
       stopped = true;
@@ -107,9 +128,9 @@ void fetchMissingCovers(const BookOrbitHomeSnapshot& snapshot, const StopCheck s
     char path[64];
     coverPath(book, width, height, path, sizeof(path));
     if (Storage.exists(path)) return;
-    char pending[64];
-    pendingCoverPath(book, pending, sizeof(pending));
-    if (Storage.exists(pending)) return;
+    char jpeg[64];
+    jpegCoverPath(book, jpeg, sizeof(jpeg));
+    if (Storage.exists(jpeg)) return;
     if (ESP.getFreeHeap() < MIN_FREE_HEAP_FOR_FETCH || ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_FOR_FETCH) {
       LOG_INF("BookOrbit", "Leaving covers for the next sync (free=%u maxAlloc=%u)", ESP.getFreeHeap(),
               ESP.getMaxAllocHeap());
@@ -117,47 +138,85 @@ void fetchMissingCovers(const BookOrbitHomeSnapshot& snapshot, const StopCheck s
       return;
     }
     fetched++;
-    const auto result = BookOrbitCatalogClient::downloadThumbnail(book.id, pending, shouldStop);
+    const auto result = BookOrbitCatalogClient::downloadThumbnail(book.id, jpeg, shouldStop);
     if (result != HttpDownloader::OK) {
       LOG_ERR("BookOrbit", "Cover of book %ld not fetched (err=%d, http=%d)", static_cast<long>(book.id),
               static_cast<int>(result), HttpDownloader::lastHttpStatus);
-      Storage.remove(pending);
+      Storage.remove(jpeg);
     }
   });
 }
 
-// Removes covers nothing shows any more, once there are more than a shelf turnover's worth.
-void evictCovers(const BookOrbitHomeSnapshot& snapshot, const CoverSizes& sizes) {
+size_t countCoverFiles() {
   HalFile dir = Storage.open(COVER_DIR);
-  if (!dir || !dir.isDirectory()) return;
-  std::vector<std::string> names;
-  names.reserve(MAX_COVER_FILES + 8);
-  char name[48];
+  if (!dir || !dir.isDirectory()) return 0;
+  size_t count = 0;
   HalFile entry;
   while ((entry = dir.openNextFile())) {
-    const size_t length = entry.getName(name, sizeof(name));
     entry.close();
-    if (length > 0 && names.size() < MAX_COVER_FILES + 8) names.emplace_back(name);
+    count++;
   }
   dir.close();
-  if (names.size() <= MAX_COVER_FILES) return;
+  return count;
+}
 
-  size_t remaining = names.size();
-  for (const auto& candidate : names) {
-    if (remaining <= MAX_COVER_FILES) break;
-    const std::string path = std::string(COVER_DIR) + "/" + candidate;
+// Removes covers nothing shows any more, once there are more than a layout change's worth.
+void evictCovers(const BookOrbitHomeSnapshot& snapshot, const CoverPlan& plan) {
+  const size_t total = countCoverFiles();
+  if (total <= MAX_COVER_FILES) return;
+  const auto shown = [&](const char* name) {
     bool current = false;
-    forEachCover(snapshot, sizes, [&](const BookOrbitHomeBook& book, const int width, const int height) {
+    forEachCover(snapshot, plan, [&](const BookOrbitHomeBook& book, const int width, const int height) {
       char kept[64];
       coverPath(book, width, height, kept, sizeof(kept));
-      char pending[64];
-      pendingCoverPath(book, pending, sizeof(pending));
-      if (path == kept || path == pending) current = true;
+      char jpeg[64];
+      jpegCoverPath(book, jpeg, sizeof(jpeg));
+      // Both start with COVER_DIR and a slash.
+      current = current || strcmp(kept + sizeof(COVER_DIR), name) == 0 || strcmp(jpeg + sizeof(COVER_DIR), name) == 0;
     });
-    if (!current && Storage.remove(path.c_str())) remaining--;
+    return current;
+  };
+  // Only the names to remove are held, beside Wi-Fi at the end of a sync.
+  const size_t excess = total - MAX_COVER_FILES;
+  std::vector<std::string> stale;
+  stale.reserve(excess);
+  HalFile dir = Storage.open(COVER_DIR);
+  if (!dir || !dir.isDirectory()) return;
+  char name[48];
+  HalFile entry;
+  while (stale.size() < excess && (entry = dir.openNextFile())) {
+    const size_t length = entry.getName(name, sizeof(name));
+    entry.close();
+    if (length > 0 && !shown(name)) stale.emplace_back(name);
+  }
+  dir.close();
+  for (const std::string& file : stale) {
+    char path[64];
+    snprintf(path, sizeof(path), "%s/%s", COVER_DIR, file.c_str());
+    Storage.remove(path);
   }
 }
 }  // namespace
+
+void CoverPlan::add(const List list, const int books, const int width, const int height) {
+  if (books <= 0 || width <= 0 || height <= 0) return;
+  for (int i = 0; i < count; i++) {
+    Size& size = sizes[i];
+    if (size.list == list && size.width == width && size.height == height) {
+      size.books = static_cast<uint8_t>(std::max<int>(size.books, books));
+      return;
+    }
+  }
+  if (count >= MAX_SIZES) {
+    LOG_ERR("BookOrbit", "Leaving the %dx%d covers out of a full plan", width, height);
+    return;
+  }
+  Size& size = sizes[count++];
+  size.list = list;
+  size.books = static_cast<uint8_t>(books);
+  size.width = static_cast<int16_t>(width);
+  size.height = static_cast<int16_t>(height);
+}
 
 void coverPath(const BookOrbitHomeBook& book, const int width, const int height, char* out, const size_t outSize) {
   snprintf(out, outSize, "%s/%ld_%08lx_%dx%d.bmp", COVER_DIR, static_cast<long>(book.id),
@@ -255,7 +314,7 @@ bool fetchShelf(BookOrbitHomeShelf& shelf) {
 }
 }  // namespace
 
-bool refresh(const StopCheck shouldStop, const CoverSizes& sizes) {
+bool refresh(const StopCheck shouldStop, const CoverPlan& plan) {
   // The sleep sync comes here after the book's own exchanges. Everything below is
   // retried by the next sync, so short of heap it can simply wait for one.
   if (ESP.getFreeHeap() < MIN_FREE_HEAP_FOR_FETCH || ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_FOR_FETCH) {
@@ -330,8 +389,8 @@ bool refresh(const StopCheck shouldStop, const CoverSizes& sizes) {
   }
   rebuildPendingReading();
 
-  fetchMissingCovers(*next, shouldStop, sizes);
-  evictCovers(*next, sizes);
+  fetchMissingCovers(*next, shouldStop, plan);
+  evictCovers(*next, plan);
   return true;
 }
 
@@ -415,36 +474,46 @@ bool loadShelfOptions(std::vector<BookOrbitHomeShelfSource>& out) {
   return ok;
 }
 
-bool hasPendingCovers() {
-  HalFile dir = Storage.open(COVER_DIR);
-  if (!dir || !dir.isDirectory()) return false;
-  bool pending = false;
-  char name[48];
-  HalFile entry;
-  while (!pending && (entry = dir.openNextFile())) {
-    const size_t length = entry.getName(name, sizeof(name));
-    entry.close();
-    pending = length > 4 && strcmp(name + length - 4, ".jpg") == 0;
-  }
-  dir.close();
-  return pending;
-}
-
-void decodePendingCovers(const StopCheck shouldStop, const CoverSizes& sizes) {
+namespace {
+std::unique_ptr<BookOrbitHomeSnapshot> loadForCovers() {
   auto snapshot = makeUniqueNoThrow<BookOrbitHomeSnapshot>();
   if (!snapshot) {
     LOG_ERR("BookOrbit", "Cannot allocate the Home snapshot (%u bytes)", static_cast<unsigned>(sizeof(*snapshot)));
-    return;
+    return nullptr;
   }
-  if (!load(*snapshot)) return;
+  if (!load(*snapshot)) return nullptr;
+  return snapshot;
+}
+}  // namespace
 
-  forEachCover(*snapshot, sizes, [&](const BookOrbitHomeBook& book, const int width, const int height) {
-    if (shouldStop != nullptr && shouldStop()) return;
-    char pending[64];
-    pendingCoverPath(book, pending, sizeof(pending));
-    if (!Storage.exists(pending)) return;
+bool hasPendingCovers(const CoverPlan& plan) {
+  const auto snapshot = loadForCovers();
+  if (!snapshot) return false;
+  bool pending = false;
+  forEachCover(*snapshot, plan, [&](const BookOrbitHomeBook& book, const int width, const int height) {
+    if (pending) return;
     char path[64];
     coverPath(book, width, height, path, sizeof(path));
+    if (Storage.exists(path)) return;
+    char jpeg[64];
+    jpegCoverPath(book, jpeg, sizeof(jpeg));
+    pending = Storage.exists(jpeg);
+  });
+  return pending;
+}
+
+void decodePendingCovers(const StopCheck shouldStop, const CoverPlan& plan) {
+  const auto snapshot = loadForCovers();
+  if (!snapshot) return;
+
+  forEachCover(*snapshot, plan, [&](const BookOrbitHomeBook& book, const int width, const int height) {
+    if (shouldStop != nullptr && shouldStop()) return;
+    char path[64];
+    coverPath(book, width, height, path, sizeof(path));
+    if (Storage.exists(path)) return;
+    char jpegPath[64];
+    jpegCoverPath(book, jpegPath, sizeof(jpegPath));
+    if (!Storage.exists(jpegPath)) return;
     if (ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_FOR_DECODE) {
       LOG_INF("BookOrbit", "Cover decode waits for more heap (maxAlloc=%u)", ESP.getMaxAllocHeap());
       return;
@@ -452,7 +521,7 @@ void decodePendingCovers(const StopCheck shouldStop, const CoverSizes& sizes) {
     HalFile jpeg;
     HalFile bmp;
     bool decoded = false;
-    if (Storage.openFileForRead("BookOrbit", pending, jpeg)) {
+    if (Storage.openFileForRead("BookOrbit", jpegPath, jpeg)) {
       if (Storage.openFileForWrite("BookOrbit", path, bmp)) {
         decoded = JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(jpeg, bmp, width, height, true);
         bmp.close();
@@ -460,12 +529,13 @@ void decodePendingCovers(const StopCheck shouldStop, const CoverSizes& sizes) {
       jpeg.close();
     }
     // With the heap it asked for, a failed decode means a bad file: a retry would fail
-    // the same way, and the next sync can fetch it again.
+    // the same way, and the next sync can fetch it again. A good one stays for the other
+    // sizes, today's and those of a page changed later.
     if (!decoded) {
       LOG_ERR("BookOrbit", "Dropping the cover of book %ld", static_cast<long>(book.id));
       Storage.remove(path);
+      Storage.remove(jpegPath);
     }
-    Storage.remove(pending);
   });
 }
 
