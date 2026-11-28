@@ -89,7 +89,7 @@ class ForecastWidget final : public BookOrbitHomeWidget {
 
 void ForecastWidget::draw(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) const {
   const Rect& tile = at.rect;
-  GfxRenderer& renderer = context.renderer;
+  const GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeModel& model = context.model;
   const BookOrbitHomeReadingData& reading = model.reading;

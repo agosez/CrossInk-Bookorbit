@@ -131,7 +131,7 @@ class ShelfWidget final : public BookOrbitHomeWidget {
 
 void ShelfWidget::draw(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) const {
   const Rect& tile = at.rect;
-  GfxRenderer& renderer = context.renderer;
+  const GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeSnapshot* snapshot = context.model.snapshot.get();
   if (!snapshot) return tiles.drawTileFrame(tile);

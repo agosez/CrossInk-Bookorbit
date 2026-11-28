@@ -22,7 +22,7 @@ using BookOrbitHomeText::formatHours;
 // and their labels in the UI font.
 void drawFigureRows(const BookOrbitHomePageContext& context, const Rect& tile, const Figures& figures,
                     const int columns, const bool large) {
-  GfxRenderer& renderer = context.renderer;
+  const GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const int rows = (figures.count + columns - 1) / columns;
   const int rowHeight = tile.height / rows;

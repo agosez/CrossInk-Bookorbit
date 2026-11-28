@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <numeric>
 
 #include "components/icons/afternoon.h"
 #include "components/icons/evening.h"
@@ -42,8 +43,7 @@ void drawMoments(const BookOrbitHomePageContext& context, const Rect& tile, cons
   GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const auto& seconds = context.model.reading.timeOfDaySeconds;
-  uint64_t total = 0;
-  for (const uint32_t value : seconds) total += value;
+  const uint64_t total = std::accumulate(seconds.begin(), seconds.end(), uint64_t{0});
   const uint32_t highest = std::max<uint32_t>(1, *std::max_element(seconds.begin(), seconds.end()));
   const int columnWidth = (tile.width - 2 * kPad) / static_cast<int>(seconds.size());
   constexpr int kLineHeight = 21;
@@ -88,8 +88,7 @@ void TimeOfDayWidget::draw(const BookOrbitHomePageContext& context, const BookOr
   switch (at.size()) {
     case Size::S1x1: {
       const auto& seconds = context.model.reading.timeOfDaySeconds;
-      uint64_t total = 0;
-      for (const uint32_t value : seconds) total += value;
+      const uint64_t total = std::accumulate(seconds.begin(), seconds.end(), uint64_t{0});
       const auto favourite = static_cast<size_t>(std::max_element(seconds.begin(), seconds.end()) - seconds.begin());
       char share[8] = "-";
       if (total > 0) snprintf(share, sizeof(share), "%d%%", static_cast<int>(seconds[favourite] * 100ull / total));
