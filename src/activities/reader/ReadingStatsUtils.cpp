@@ -1,10 +1,8 @@
 #include "ReadingStatsUtils.h"
 
 #include <HalClock.h>
-#ifdef SIMULATOR
-#include <ctime>
-#endif
 
+#include <cstdio>
 #include <ctime>
 
 #include "CrossPointSettings.h"
