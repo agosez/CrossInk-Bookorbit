@@ -228,7 +228,10 @@ bool CrossPointState::loadFromBinaryFile() {
     return false;
   }
 
-  serialization::readString(inputFile, openEpubPath);
+  if (!serialization::readString(inputFile, openEpubPath)) {
+    LOG_ERR("CPS", "Deserialization failed: damaged book path");
+    return false;
+  }
   if (version >= 2) {
     uint8_t legacyLastSleep = UINT8_MAX;
     serialization::readPod(inputFile, legacyLastSleep);

@@ -5,6 +5,16 @@ records only its own additions. Each release states the CrossInk version it is b
 on; for everything inherited from upstream, see the
 [CrossInk changelog](https://github.com/uxjulia/CrossInk/blob/main/CHANGELOG.md).
 
+## [Unreleased]
+
+Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0.0+bookorbit.1 (CrossInk v2.0.0).
+
+### Fixed
+
+- A damaged recent-books, Wi-Fi or reader state file on the SD card no longer crashes the reader or leaves it restarting at boot. Saved text that is too long or cut short is now rejected, and the reader carries on without that file.
+- Number settings that can go above 127, such as Line Spacing, now wrap back to their lowest value after the highest. Stepping them used to skip past the top and land on a wrong, very low value.
+- A settings file that cannot be opened for saving is now reported in the log.
+
 ## [v2.0.0+bookorbit.1] - 2026-11-26
 
 Based on CrossInk v2.0.0.

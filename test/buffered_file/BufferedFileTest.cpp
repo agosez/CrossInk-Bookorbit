@@ -166,6 +166,53 @@ TEST(Serialization, CheckedStringReadRejectsUnrepresentableLength) {
   EXPECT_EQ(value, "existing");
 }
 
+TEST(Serialization, StringReadsRejectLengthAboveCap) {
+  // A damaged SD file: a plausible-looking but oversized length prefix.
+  const uint32_t len = serialization::MAX_SERIALIZED_STRING_LENGTH + 1;
+  const std::vector<uint8_t> bytes = {static_cast<uint8_t>(len), static_cast<uint8_t>(len >> 8),
+                                      static_cast<uint8_t>(len >> 16), static_cast<uint8_t>(len >> 24), 'a'};
+  {
+    HalFile file;
+    file.bytes = bytes;
+    std::string value = "existing";
+    EXPECT_FALSE(serialization::tryReadString(file, value));
+    EXPECT_EQ(value, "existing");
+  }
+  {
+    HalFile file;
+    file.bytes = bytes;
+    std::string value = "existing";
+    EXPECT_FALSE(serialization::readString(file, value));
+    EXPECT_TRUE(value.empty());
+  }
+  {
+    HalFile file;
+    file.bytes = bytes;
+    BufferedFileReader reader(file, 2);
+    std::string value = "existing";
+    EXPECT_FALSE(serialization::readString(reader, value));
+    EXPECT_TRUE(value.empty());
+  }
+}
+
+TEST(Serialization, UncheckedStringReadsReportTruncatedPayload) {
+  {
+    HalFile file;
+    file.bytes = {3, 0, 0, 0, 'a', 'b'};
+    std::string value;
+    EXPECT_FALSE(serialization::readString(file, value));
+    EXPECT_TRUE(value.empty());
+  }
+  {
+    HalFile file;
+    file.bytes = {3, 0, 0, 0, 'a', 'b'};
+    BufferedFileReader reader(file, 2);
+    std::string value;
+    EXPECT_FALSE(serialization::readString(reader, value));
+    EXPECT_TRUE(value.empty());
+  }
+}
+
 TEST(Serialization, CheckedStringReadRejectsTruncatedPayload) {
   HalFile file;
   file.bytes = {3, 0, 0, 0, 'a', 'b'};

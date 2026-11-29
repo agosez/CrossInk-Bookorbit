@@ -1,0 +1,4 @@
+# String keys added by this fork (Little Library) that exist only in
+# lib/I18n/translations/english.yaml. The community translation YAMLs are not
+# edited for fork-only strings, so test_i18n.py skips these keys when it checks
+# the other languages for completeness. One STR_* key per line; '#' starts a comment.

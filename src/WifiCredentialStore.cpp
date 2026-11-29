@@ -145,7 +145,10 @@ bool WifiCredentialStore::loadFromBinaryFile() {
   }
 
   if (version >= 2) {
-    serialization::readString(file, lastConnectedSsid);
+    if (!serialization::readString(file, lastConnectedSsid)) {
+      LOG_ERR("WCS", "Deserialization failed: damaged last SSID");
+      return false;
+    }
   } else {
     lastConnectedSsid.clear();
   }
@@ -157,8 +160,11 @@ bool WifiCredentialStore::loadFromBinaryFile() {
   credentials.reserve(std::min<size_t>(count, MAX_NETWORKS));
   for (uint8_t i = 0; i < count && i < MAX_NETWORKS; i++) {
     WifiCredential cred;
-    serialization::readString(file, cred.ssid);
-    serialization::readString(file, cred.password);
+    if (!serialization::readString(file, cred.ssid) || !serialization::readString(file, cred.password)) {
+      LOG_ERR("WCS", "Deserialization failed: damaged network %u", i);
+      credentials.clear();
+      return false;
+    }
     legacyDeobfuscate(cred.password);
     credentials.push_back(std::move(cred));
   }

@@ -29,7 +29,9 @@ from kosync import BASE_URL, partial_md5
 ROOT = Path(__file__).resolve().parents[3]
 INTEGRATION = ROOT / "test" / "integration"
 LIBRARY = INTEGRATION / "library"
-PROGRAM = ROOT / ".pio" / "build" / "simulator" / "program"
+# CROSSINK_SIM_PROGRAM runs the scenarios on another simulator build, such as
+# x4-classic-simulator built into its own PLATFORMIO_BUILD_DIR.
+PROGRAM = Path(os.environ.get("CROSSINK_SIM_PROGRAM", ROOT / ".pio" / "build" / "simulator" / "program")).resolve()
 
 # The simulator's fixed fake MAC (simulator package esp_mac.h) drives both the
 # credential obfuscation and the device id the firmware reports to the server.

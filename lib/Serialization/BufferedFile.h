@@ -6,6 +6,8 @@
 #include <cstring>
 #include <string>
 
+#include "Serialization.h"
+
 namespace serialization {
 
 // Sequential buffered wrappers over HalFile.
@@ -149,13 +151,20 @@ inline void writeString(BufferedFileWriter& out, const std::string& s) {
   out.write(s.data(), len);
 }
 
-inline void readString(BufferedFileReader& in, std::string& s) {
-  uint32_t len;
-  readPod(in, len);
-  s.resize(len);
-  if (len > 0) {
-    in.read(&s[0], len);
+// Returns false (leaving `s` empty) on a short read or an implausible length;
+// see MAX_SERIALIZED_STRING_LENGTH in Serialization.h.
+inline bool readString(BufferedFileReader& in, std::string& s) {
+  uint32_t len = 0;
+  if (in.read(&len, sizeof(len)) != sizeof(len) || len > MAX_SERIALIZED_STRING_LENGTH) {
+    s.clear();
+    return false;
   }
+  s.resize(len);
+  if (len > 0 && in.read(&s[0], len) != len) {
+    s.clear();
+    return false;
+  }
+  return true;
 }
 
 }  // namespace serialization

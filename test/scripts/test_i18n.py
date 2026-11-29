@@ -13,11 +13,26 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import gen_i18n
 
+FORK_ENGLISH_ONLY_KEYS = ROOT / "test/scripts/i18n_fork_english_only_keys.txt"
+
+
+def fork_english_only_keys():
+    """Keys this fork added only to english.yaml (see the file's header)."""
+    keys = set()
+    for line in FORK_ENGLISH_ONLY_KEYS.read_text(encoding="utf-8").splitlines():
+        key = line.split("#", 1)[0].strip()
+        if key:
+            keys.add(key)
+    return keys
+
 
 class I18nTest(unittest.TestCase):
     def test_translation_completeness_and_formats(self):
         directory = ROOT / "lib/I18n/translations"
         english = gen_i18n.parse_yaml_file(str(directory / "english.yaml"))
+        english_only = fork_english_only_keys()
+        # A stale entry would silently hide a missing translation of a reused key name.
+        self.assertFalse(english_only - set(english), "fork English-only keys missing from english.yaml")
         # Space is deliberately excluded: "99% of" is prose, not a printf conversion.
         specifier = re.compile(
             r"%(?:\d+\$)?[-+#0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?"
@@ -31,6 +46,8 @@ class I18nTest(unittest.TestCase):
             data = gen_i18n.parse_yaml_file(str(file))
             for key, source in english.items():
                 if not key.startswith("STR_"):
+                    continue
+                if key in english_only and file.stem != "english":
                     continue
                 with self.subTest(language=file.stem, key=key):
                     self.assertIn(key, data)
