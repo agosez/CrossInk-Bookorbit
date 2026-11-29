@@ -67,6 +67,8 @@ def main() -> int:
         try:
             scenarios[name][1]()
             print(f"PASS {name} ({time.monotonic() - start:.1f}s)")
+        except sim.Skip as e:
+            print(f"SKIP {name}: {e}")
         except AssertionError as e:
             failures += 1
             print(f"FAIL {name}: {e}", file=sys.stderr)

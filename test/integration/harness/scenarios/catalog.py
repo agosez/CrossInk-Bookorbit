@@ -16,7 +16,7 @@ from pathlib import Path
 
 from formats import book_listings, listings_by_key, read_progress_bin, write_progress_bin
 from server import DROP, load_seed, server_cutting_downloads, sim_device, stall, want_to_read_epubs
-from sim import CATALOG_ROOT, TO_CATALOG, SimFs, presses, run_simulator, sd_card
+from sim import C3_SIM_ENVS, CATALOG_ROOT, TO_CATALOG, SimFs, needs, presses, run_simulator, sd_card
 
 BOOT_TARGET_BOOKORBIT_DOWNLOAD = 34  # NetworkBootTarget::BOOKORBIT_DOWNLOAD, src/SilentRestart.h
 
@@ -205,6 +205,7 @@ def scenario_catalog_hides_non_epub() -> None:
             f"the EPUB+audio {non_epub['mixed_title']!r} is missing from Continue reading"
 
 
+@needs(*C3_SIM_ENVS)  # downloads through restartForDownload's network boot
 def scenario_catalog_download_naming() -> None:
     """A catalog download lands where the account's KOReader file naming template
     says, folders created on the way, not under the "Title - Author.epub" this firmware
@@ -288,6 +289,7 @@ def scenario_catalog_download_naming() -> None:
         assert state.get("openEpubPath") == book_path, "Confirm did not open the copy in place"
 
 
+@needs(*C3_SIM_ENVS)  # downloads through restartForDownload's network boot
 def scenario_catalog_download_resumes() -> None:
     """A book download the connection drops resumes where it stopped instead of starting
     over, and only fails after three attempts in a row that bring nothing more; what it got
@@ -469,6 +471,7 @@ def scenario_catalog_book_actions() -> None:
         assert not fs.epub_cache_dir(sim_path).exists(), "Delete left the book's cache behind"
 
 
+@needs(*C3_SIM_ENVS)  # downloads through restartForDownload's network boot
 def scenario_catalog_deep_listing() -> None:
     """Issue #96: a long listing keeps only a window of pages in memory, its rows
     still numbered from the top of the listing. Walks All books down to its fourth
@@ -530,6 +533,7 @@ def scenario_catalog_deep_listing() -> None:
             f"walking back never put an earlier page in front of the window: {walked_back}"
 
 
+@needs(*C3_SIM_ENVS)  # downloads through restartForDownload's network boot
 def scenario_catalog_sort_filter() -> None:
     """All books is sorted by date added (Left), its direction flipped (Left, then the
     picker's first row) and filtered to the books being read (Right), the way the
