@@ -185,7 +185,10 @@ bool PersistableStoreBase::writeDocToFileAtomic(const char* path, const JsonDocu
   const std::string temporary = std::string(path) + ".tmp";
   const std::string backup = std::string(path) + ".bak";
   HalFile file;
-  if (!Storage.openFileForWrite("PERSIST", temporary.c_str(), file)) return false;
+  if (!Storage.openFileForWrite("PERSIST", temporary.c_str(), file)) {
+    LOG_ERR("PERSIST", "Could not open %s for writing", temporary.c_str());
+    return false;
+  }
   const size_t expected = measureJson(doc);
   const size_t written = serializeJson(doc, file);
   const bool synced = written == expected && file.sync();
