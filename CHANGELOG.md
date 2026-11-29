@@ -9,6 +9,18 @@ on; for everything inherited from upstream, see the
 
 Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0.0+bookorbit.1 (CrossInk v2.0.0).
 
+### Added
+
+- Every change merged into this repository now publishes a numbered X4 Classic build, `v2.0.0+bookorbit.1.build.N`. Settings > System > Check for Updates installs it over the air, and only offers a build whose number is higher than the installed one. The first rebuilt firmware has to be installed by SD Card Firmware Update, because the reader's old firmware looks for updates in a repository that no longer exists.
+
+### Changed
+
+- Check for Updates now reads only this repository's releases, never agosez/CrossInk-Bookorbit or upstream CrossInk.
+
+### Removed
+
+- The Include Release Candidates setting. This repository publishes no release candidates.
+
 ### Fixed
 
 - A damaged recent-books, Wi-Fi or reader state file on the SD card no longer crashes the reader or leaves it restarting at boot. Saved text that is too long or cut short is now rejected, and the reader carries on without that file.
