@@ -13,7 +13,6 @@
 #include <string>
 #include <vector>
 
-#include "BookOrbitCredentialStore.h"
 #include "BookOrbitStatsQueue.h"
 #include "activities/reader/GlobalReadingStats.h"
 #include "activities/reader/ReadingDailyMinutes.h"
@@ -26,13 +25,13 @@ constexpr char PATH[] = "/.crosspoint/bookorbit_home.bin";
 constexpr char TMP_PATH[] = "/.crosspoint/bookorbit_home.tmp";
 constexpr char COVER_DIR[] = "/.crosspoint/bookorbit_home";
 constexpr uint32_t MAGIC = 0x484F4242;  // "BBOH"
-constexpr uint16_t VERSION = 3;         // 2: continueTotal, 3: shelves chosen in the settings
+constexpr uint16_t VERSION = 4;         // 2: continueTotal, 3: shelves chosen, 4: a shelf per source
 constexpr size_t HEADER_SIZE = 8;       // magic, version, sizeof(BookOrbitHomeSnapshot)
 // One boot's worth of covers: the rest comes with the next sync.
 constexpr int MAX_COVER_FETCHES = 8;
-// Shelves and rows hold 11 covers, each a JPEG and a BMP per size its pages draw it at,
-// up to three for a shelf's: the older ones stay until a sync finds more than this.
-constexpr size_t MAX_COVER_FILES = 48;
+// Shelves and rows hold up to 27 covers, each a JPEG and a BMP per size its pages draw it
+// at, up to three for a shelf's: the older ones stay until a sync finds more than this.
+constexpr size_t MAX_COVER_FILES = 96;
 // The sync client's handshake discipline, per cover transfer: wolfSSL churns through
 // tens of KB, and the SDK's response headers go into containers that abort on OOM.
 constexpr uint32_t MIN_FREE_HEAP_FOR_FETCH = 42 * 1024;
@@ -53,8 +52,6 @@ struct OptionsHeader {
 };
 static_assert(sizeof(OptionsHeader) == 8, "bookorbit_home_shelves.bin starts with 8 bytes");
 
-static_assert(BookOrbitHomeSnapshot::SHELVES == BookOrbitCredentialStore::HOME_SHELF_COUNT,
-              "Every shelf the settings choose needs its place in the snapshot");
 static_assert(sizeof(BookOrbitHomeShelfSource) == 67, "bookorbit_home_shelves.bin holds 67-byte entries");
 
 bool writeHeader(HalFile& file) {
@@ -84,19 +81,23 @@ void jpegCoverPath(const BookOrbitHomeBook& book, char* out, const size_t outSiz
 }
 
 // The snapshot's books a planned size draws. Continue Reading counts in full: Home leaves
-// out the ones already among its recent books, which the snapshot does not know of.
-int plannedBooks(const BookOrbitHomeSnapshot& snapshot, const CoverPlan::Size& size, const BookOrbitHomeBook*& books) {
+// out the ones already among its recent books, which the snapshot does not know of. A
+// shelf is found by its source: Home plans the pages it shows, which can list one the
+// snapshot lacks.
+int plannedBooks(const BookOrbitHomeSnapshot& snapshot, const CoverPlan& plan, const CoverPlan::Size& size,
+                 const BookOrbitHomeBook*& books) {
   switch (size.list) {
     case CoverPlan::List::CurrentBook:
       break;
     case CoverPlan::List::Rows:
       books = snapshot.continueReading;
       return std::min<int>(snapshot.continueCount, BookOrbitHomeSnapshot::CONTINUE_COUNT);
-    case CoverPlan::List::Shelf1:
-    case CoverPlan::List::Shelf2: {
-      const BookOrbitHomeShelf& shelf = snapshot.shelves[size.list == CoverPlan::List::Shelf1 ? 0 : 1];
-      books = shelf.books;
-      return std::min<int>({shelf.count, size.books, BookOrbitHomeShelf::BOOK_COUNT});
+    case CoverPlan::List::Shelf: {
+      const BookOrbitHomeShelf* shelf =
+          size.shelf < plan.shelfCount ? findShelf(snapshot, plan.shelves[size.shelf]) : nullptr;
+      if (shelf == nullptr) break;
+      books = shelf->books;
+      return std::min<int>({shelf->count, size.books, BookOrbitHomeShelf::BOOK_COUNT});
     }
   }
   return 0;
@@ -108,7 +109,7 @@ void forEachCover(const BookOrbitHomeSnapshot& snapshot, const CoverPlan& plan, 
   for (int s = 0; s < plan.count; s++) {
     const CoverPlan::Size& size = plan.sizes[s];
     const BookOrbitHomeBook* books = nullptr;
-    const int count = plannedBooks(snapshot, size, books);
+    const int count = plannedBooks(snapshot, plan, size, books);
     for (int i = 0; i < count; i++) {
       if (books[i].hasCover) visit(books[i], size.width, size.height);
     }
@@ -198,11 +199,23 @@ void evictCovers(const BookOrbitHomeSnapshot& snapshot, const CoverPlan& plan) {
 }
 }  // namespace
 
-void CoverPlan::add(const List list, const int books, const int width, const int height) {
-  if (books <= 0 || width <= 0 || height <= 0) return;
+int CoverPlan::addShelf(const BookOrbitHomeShelfSource& source) {
+  for (int i = 0; i < shelfCount; i++) {
+    if (shelves[static_cast<size_t>(i)].sameAs(source)) return i;
+  }
+  if (shelfCount >= static_cast<int>(shelves.size())) {
+    LOG_ERR("BookOrbit", "Leaving shelf kind %d %s out of a full plan", static_cast<int>(source.kind), source.id);
+    return -1;
+  }
+  shelves[static_cast<size_t>(shelfCount)] = source;
+  return shelfCount++;
+}
+
+void CoverPlan::add(const List list, const int books, const int width, const int height, const int shelf) {
+  if (books <= 0 || width <= 0 || height <= 0 || shelf < 0) return;
   for (int i = 0; i < count; i++) {
     Size& size = sizes[i];
-    if (size.list == list && size.width == width && size.height == height) {
+    if (size.list == list && size.shelf == shelf && size.width == width && size.height == height) {
       size.books = static_cast<uint8_t>(std::max<int>(size.books, books));
       return;
     }
@@ -213,6 +226,7 @@ void CoverPlan::add(const List list, const int books, const int width, const int
   }
   Size& size = sizes[count++];
   size.list = list;
+  size.shelf = static_cast<uint8_t>(shelf);
   size.books = static_cast<uint8_t>(books);
   size.width = static_cast<int16_t>(width);
   size.height = static_cast<int16_t>(height);
@@ -221,6 +235,14 @@ void CoverPlan::add(const List list, const int books, const int width, const int
 void coverPath(const BookOrbitHomeBook& book, const int width, const int height, char* out, const size_t outSize) {
   snprintf(out, outSize, "%s/%ld_%08lx_%dx%d.bmp", COVER_DIR, static_cast<long>(book.id),
            static_cast<unsigned long>(book.coverVersion), width, height);
+}
+
+const BookOrbitHomeShelf* findShelf(const BookOrbitHomeSnapshot& snapshot, const BookOrbitHomeShelfSource& source) {
+  const int count = std::min<int>(snapshot.shelfCount, BookOrbitHomeSnapshot::SHELVES);
+  for (int i = 0; i < count; i++) {
+    if (snapshot.shelves[i].source.sameAs(source)) return &snapshot.shelves[i];
+  }
+  return nullptr;
 }
 
 bool load(BookOrbitHomeSnapshot& out) {
@@ -280,14 +302,6 @@ void copyText(char (&out)[N], const char* text) {
   snprintf(out, N, "%s", text != nullptr ? text : "");
 }
 
-// A shelf of the outgoing snapshot that listed the same source, wherever it sat.
-const BookOrbitHomeShelf* findShelf(const BookOrbitHomeSnapshot& snapshot, const BookOrbitHomeShelfSource& source) {
-  for (const BookOrbitHomeShelf& shelf : snapshot.shelves) {
-    if (shelf.source.sameAs(source)) return &shelf;
-  }
-  return nullptr;
-}
-
 // A collection or SmartScope lists its newest books first: a shelf is a glimpse of what
 // changed, where the catalog lists them by title.
 BookOrbitBookQuery shelfQuery(const BookOrbitHomeShelfSource& source) {
@@ -333,8 +347,10 @@ bool refresh(const StopCheck shouldStop, const CoverPlan& plan) {
   }
   const bool hadPrevious = load(*previous);
 
-  // Each shelf lists what the settings chose; the dashboard below fills the Discover ones.
-  for (int i = 0; i < BookOrbitHomeSnapshot::SHELVES; i++) next->shelves[i].source = BOOKORBIT_STORE.getHomeShelf(i);
+  // Each shelf the pages list, in the plan's order; the dashboard below fills the Discover
+  // one.
+  next->shelfCount = static_cast<uint8_t>(std::min<int>(plan.shelfCount, BookOrbitHomeSnapshot::SHELVES));
+  for (int i = 0; i < next->shelfCount; i++) next->shelves[i].source = plan.shelves[static_cast<size_t>(i)];
 
   HalFile file;
   if (!Storage.openFileForWrite("BookOrbit", TMP_PATH, file)) return false;
@@ -354,7 +370,8 @@ bool refresh(const StopCheck shouldStop, const CoverPlan& plan) {
   next->fetchDay = getCurrentLocalReadingStatsDateTimeAnyClock(today) ? readingStatsDayIndex(today.date) : 0;
   next->localFinishedAtFetch = GlobalReadingStats::load().completedBooks;
 
-  for (BookOrbitHomeShelf& shelf : next->shelves) {
+  for (int i = 0; i < next->shelfCount; i++) {
+    BookOrbitHomeShelf& shelf = next->shelves[i];
     const BookOrbitHomeShelf* kept = hadPrevious ? findShelf(*previous, shelf.source) : nullptr;
     // The server draws Discover anew on every request. Keeping a day's draw stops each
     // sync from costing a new set of covers. A failed listing leaves its shelf as it was.
@@ -391,19 +408,6 @@ bool refresh(const StopCheck shouldStop, const CoverPlan& plan) {
 
   fetchMissingCovers(*next, shouldStop, plan);
   evictCovers(*next, plan);
-  return true;
-}
-
-bool shelvesFollowSettings() {
-  auto snapshot = makeUniqueNoThrow<BookOrbitHomeSnapshot>();
-  if (!snapshot) {
-    LOG_ERR("BookOrbit", "Cannot allocate the Home snapshot (%u bytes)", static_cast<unsigned>(sizeof(*snapshot)));
-    return true;
-  }
-  if (!load(*snapshot)) return true;
-  for (int i = 0; i < BookOrbitHomeSnapshot::SHELVES; i++) {
-    if (!snapshot->shelves[i].source.sameAs(BOOKORBIT_STORE.getHomeShelf(i))) return false;
-  }
   return true;
 }
 
@@ -453,24 +457,49 @@ bool refreshShelfOptions() {
   return true;
 }
 
-bool loadShelfOptions(std::vector<BookOrbitHomeShelfSource>& out) {
-  out.clear();
+namespace {
+// Each saved option in turn, read one at a time: no list of them all waits in RAM.
+template <typename Visitor>
+bool forEachShelfOption(Visitor visit) {
   HalFile file;
   if (!Storage.exists(OPTIONS_PATH) || !Storage.openFileForRead("BookOrbit", OPTIONS_PATH, file)) return false;
   OptionsHeader header;
   bool ok = file.read(reinterpret_cast<uint8_t*>(&header), sizeof(header)) == static_cast<int>(sizeof(header)) &&
             header.magic == OPTIONS_MAGIC && header.version == OPTIONS_VERSION && header.count <= MAX_SHELF_OPTIONS;
-  if (ok) {
-    std::vector<BookOrbitHomeShelfSource> loaded(header.count);
-    const size_t bytes = header.count * sizeof(BookOrbitHomeShelfSource);
-    ok = file.read(reinterpret_cast<uint8_t*>(loaded.data()), bytes) == static_cast<int>(bytes);
-    out.swap(loaded);
+  for (uint16_t i = 0; ok && i < header.count; i++) {
+    BookOrbitHomeShelfSource option;
+    ok = file.read(reinterpret_cast<uint8_t*>(&option), sizeof(option)) == static_cast<int>(sizeof(option));
+    option.id[sizeof(option.id) - 1] = '\0';
+    option.name[sizeof(option.name) - 1] = '\0';
+    if (ok) visit(option);
   }
   file.close();
-  if (!ok) {
-    LOG_ERR("BookOrbit", "Ignoring an unreadable list of shelf options");
-    out.clear();
-  }
+  if (!ok) LOG_ERR("BookOrbit", "Ignoring an unreadable list of shelf options");
+  return ok;
+}
+}  // namespace
+
+bool loadShelfOptions(const BookOrbitHomeShelfKind kind, std::vector<BookOrbitHomeShelfSource>& out) {
+  out.clear();
+  unsigned collections = 0;
+  unsigned smartScopes = 0;
+  if (!countShelfOptions(collections, smartScopes)) return false;
+  out.reserve(kind == BookOrbitHomeShelfKind::COLLECTION ? collections : smartScopes);
+  const bool ok = forEachShelfOption([&](const BookOrbitHomeShelfSource& option) {
+    if (option.kind == kind && out.size() < out.capacity()) out.push_back(option);
+  });
+  if (!ok) out.clear();
+  return ok;
+}
+
+bool countShelfOptions(unsigned& collections, unsigned& smartScopes) {
+  collections = 0;
+  smartScopes = 0;
+  const bool ok = forEachShelfOption([&](const BookOrbitHomeShelfSource& option) {
+    if (option.kind == BookOrbitHomeShelfKind::COLLECTION) collections++;
+    if (option.kind == BookOrbitHomeShelfKind::SMART_SCOPE) smartScopes++;
+  });
+  if (!ok) collections = smartScopes = 0;
   return ok;
 }
 

@@ -1562,7 +1562,7 @@ uncovers. All values are little-endian.
 
 ## `/.crosspoint/bookorbit_home.bin`
 
-### Version 3
+### Version 4
 
 What the BookOrbit Home shows from the server, so that opening Home never touches the
 network. A sync writes it to `bookorbit_home.tmp` and renames it into place. A file with
@@ -1576,9 +1576,15 @@ Version 3 replaces the Library page's `discover` and `recent` lists, and their t
 after `continueCount`, with `shelves`: two `BookOrbitHomeShelf` at the end of the struct,
 top then bottom. Each starts with the `BookOrbitHomeShelfSource` it was fetched for (kind,
 then the collection's or SmartScope's id and name, see `bookorbit_home_shelves.bin`), then
-its book count and four books. The page draws each shelf from that source, so a shelf
-keeps the title it was fetched under until a sync follows the settings. A version 2 file
-is ignored, so Home shows no server data until the next sync.
+its book count and four books. A version 2 file is ignored, so Home shows no server data
+until the next sync.
+
+Version 4 holds six shelves, the different ones the pages list together in the order a
+sync met them (`BookOrbitHomeCovers::forSync()`), and adds `shelfCount` after
+`continueCount`: the shelves in use, from the first. A Shelf slot finds its shelf by
+source, kind and id, so a shelf chosen in Customize since the last sync shows only its
+title until the next one. A version 3 file is ignored, so Home shows no server data until
+the next sync.
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -1593,7 +1599,7 @@ fetched, and `<id>_<version>_<w>x<h>.bmp` is what Home draws, one file per size 
 draw that cover at. The JPEG stays after decoding, so a page that draws the cover at a new
 size decodes it on the next Home visit, without a sync. `<version>` hashes the server's
 `updatedAt`, so a changed cover gets new files. A sync removes files nothing shows once
-the folder holds more than 48.
+the folder holds more than 96.
 
 ## `/.crosspoint/bookorbit_home_shelves.bin`
 
@@ -1601,7 +1607,7 @@ the folder holds more than 48.
 
 The collections and SmartScopes the BookOrbit Home's shelves can be set to, as BookOrbit
 Sync > Home > Refresh lists last fetched them (`BookOrbitHomeStore::refreshShelfOptions()`).
-The settings pick from this file without the network. A refresh writes it to
+Customize picks from this file without the network. A refresh writes it to
 `bookorbit_home_shelves.tmp`, the entries as each page arrives and the count at the end,
 then renames it into place, so a failed refresh keeps the previous list.
 
@@ -1612,41 +1618,70 @@ then renames it into place, so a failed refresh keeps the previous list.
 | 6 | 2 | Entry count, at most 64: collections first, then SmartScopes |
 | 8 | 67 each | `BookOrbitHomeShelfSource` (`lib/BookOrbitSync/BookOrbitHomeShelfSource.h`): `uint8_t` kind (3 collection, 4 SmartScope), `char[20]` id, `char[46]` name, NUL-terminated |
 
-The settings in `bookorbit.json` keep the chosen shelves as two strings, `homeShelfTop` and
-`homeShelfBottom`, each `kind:id:name`: `kind` is 0 Discover, 1 Recently Added, 2 Want to
-Read, 3 collection or 4 SmartScope, and only a collection or SmartScope has an id and a
-name (`3:12:Science fiction`, `2::`). The name runs to the end of the string, so it may
-hold colons. A missing or unreadable value falls back to Discover over Recently Added.
+`bookorbit.json` keeps the Library page's own top and bottom shelves, the ones it lists
+until it is customised, as two strings, `homeShelfTop` and `homeShelfBottom`, each
+`kind:id:name`: `kind` is 0 Discover, 1 Recently Added, 2 Want to Read, 3 collection or 4
+SmartScope, and only a collection or SmartScope has an id and a name
+(`3:12:Science fiction`, `2::`). The name runs to the end of the string, so it may hold
+colons. A missing or unreadable value falls back to Discover over Recently Added. The
+settings chose them before each slot had its own source; no screen changes them now.
 
 ## `/.crosspoint/bookorbit_home_pages.bin`
 
-### Version 1
+### Version 3
 
-What each of the BookOrbit Home's three pages shows (`src/BookOrbitHomePagesStore.h`): one
-of the predefined layouts of its grid of 4 columns by 6 rows, and a widget in each of the
-layout's slots. Without the file every page shows its default, today's screen for that
-page. A write goes to `bookorbit_home_pages.tmp`, then is renamed into place.
+The BookOrbit Home's pages (`src/BookOrbitHomePagesStore.h`): one to five, Home first,
+each one of the layouts of its grid of 4 columns by 6 rows with a widget in each of the
+layout's slots, with its source for a shelf, and up to five layouts drawn on the device.
+Without the file Home has its three default pages, Home, Library and Statistics, each
+showing its template's screen. A write goes to `bookorbit_home_pages.tmp`, then is
+renamed into place.
 
-A file with another magic, version or payload size is ignored. A page naming a layout or
-widget this firmware does not know keeps its default, so a page saved by a newer release
-never draws half a page.
+A file with another magic, version, payload size or a page count outside 1 to 5 is
+ignored. A page naming a layout, widget or kind of shelf this firmware does not know is
+its template's again, and a template it does not know is an empty page's, so a page saved
+by a newer release never draws half a page. A custom layout whose tiles break the rules
+below is freed, which sends the pages it laid out back to their templates.
+
+Version 3 lets pages be added, named and deleted, and adds the custom layouts. Version 2
+had three fixed pages, which could be hidden; version 1 had a top and a bottom shelf
+widget, which followed the BookOrbit settings. Either is ignored, so Home starts again
+from its default pages.
 
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 4 | Magic, `0x50484242` |
 | 4 | 2 | Version |
-| 6 | 2 | Payload size, 54 |
-| 8 | 18 each | Home, Library, then Stats |
+| 6 | 2 | Payload size, 1023 |
+| 8 | 1 | Page count, 1 to 5 |
+| 9 | 59 each | Five pages, Home first; those past the count are ignored |
+| 304 | 67 each | Six `BookOrbitHomeShelfSource`, as in `bookorbit_home_shelves.bin` with kinds 0 to 4; an entry no saved Shelf slot names is free |
+| 706 | 65 each | Five custom layouts |
 
 Each page:
 
 | Offset | Size | Field |
 | --- | --- | --- |
-| 0 | 1 | Flags: bit 0 the page is customised (otherwise the rest is ignored), bit 1 hidden |
-| 1 | 1 | `BookOrbitHomePages::Layout` |
-| 2 | 16 | `BookOrbitHomePages::Widget` per slot, in the layout's reading order; 0 is an empty slot, and slots past the layout's count are 0 |
+| 0 | 1 | `BookOrbitHomePages::Template`: 0 Home (the first page's, and only its), 1 Library, 2 Statistics, 3 an empty page. A page that is not customised shows its template's screen; Reset returns to it. A Library page shows once there is a snapshot, a Statistics page while reading stats are tracked |
+| 1 | 1 | Flags: bit 0 the page is customised (otherwise the layout, widgets and shelves are ignored) |
+| 2 | 1 | `BookOrbitHomePages::Layout`: 0 to 10 a built-in layout, 128 to 132 a custom one |
+| 3 | 16 | `BookOrbitHomePages::Widget` per slot, in the layout's reading order; 0 is an empty slot, and slots past the layout's count are 0 |
+| 19 | 16 | Per Shelf slot, its source: 0 to 5 one of the six shelves, 6 and 7 the Library page's top and bottom shelves from `bookorbit.json`; 0 for another widget |
+| 35 | 24 | Name, UTF-8, zero-terminated; empty for the template's own (Library, Statistics, or "Page" and its number), so it follows the language. Home's is always empty |
 
-Both enums are saved by number and only ever grow at the end.
+Each custom layout:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | Tile count, up to 16; 0 for a free layout |
+| 1 | 4 each | Sixteen tiles of column, row, columns and rows; those past the count are 0 |
+
+A tile is 1×1, 2×1, 4×1, 2×2 or 4×2 cells; two columns wide starts on column 0 or 2,
+four on column 0; tiles do not overlap and come in reading order, top to bottom, then
+left to right. Cells no tile covers stay empty.
+
+The enums are saved by number and only ever grow at the end. The pages list at most six
+different shelves together, which is what a sync fetches.
 
 ## `/.crosspoint/wallclock.bin`
 

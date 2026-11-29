@@ -29,14 +29,13 @@ struct BookOrbitHomeTile;
 class BookOrbitHomeUi final {
  public:
   using Action = BookOrbitHomeStops::Action;
-  using Page = BookOrbitHomeStops::Page;
   using Stop = BookOrbitHomeStops::Stop;
   using Source = BookOrbitHomeSource;
 
   static constexpr int MAX_BOOKS = BookOrbitHomeLayout::kMaxBooks;
   static constexpr int TAP_PREVIOUS_PAGE = 100;  // the previous layout while editing
   static constexpr int TAP_NEXT_PAGE = 101;      // the next layout while editing
-  static constexpr int TAP_DONE = 102;           // ends the edit
+  static constexpr int TAP_DONE = 102;           // ends the edit or the drawing
 
   BookOrbitHomeUi(GfxRenderer& renderer, const MappedInputManager& mappedInput);
 
@@ -56,20 +55,32 @@ class BookOrbitHomeUi final {
   // The server book behind an OpenCatalogBook stop.
   const BookOrbitHomeBook* catalogBook(const int arg) const { return model.catalogBook(arg); }
 
-  // The covers the shown pages draw, and at which sizes. Rescaling a dithered 1-bit image
-  // aliases badly, so thumbnails are generated at each of them.
-  BookOrbitHomeStore::CoverPlan coverPlan() const;
+  // The shelves the shown pages list and the covers they draw, at which sizes. Rescaling
+  // a dithered 1-bit image aliases badly, so thumbnails are generated at each of them.
+  void coverPlan(BookOrbitHomeStore::CoverPlan& out) const;
+  // False when a page shown lists a shelf the snapshot lacks, which the next sync fetches.
+  bool shelvesSynced() const;
 
   // The menu's Customize, for the page on screen. Like begin(), the calls below rewrite
   // what the render task reads, so they run under the render lock. Those that save the
   // pages leave the caller to call begin() again.
-  Page pageOnScreen() const { return stops.pageAt(stops.currentPageIndex()); }
+  int pageOnScreen() const { return stops.pageAt(stops.currentPageIndex()); }
+  void showPage(int page);
   bool pageCustomised() const;
-  bool canHidePage() const { return pageOnScreen() != Page::Home; }
-  bool hasHiddenPages() const;
+  // Home is always first: it keeps its name and stays.
+  bool isHomePage() const { return pageOnScreen() == 0; }
+  bool canAddPage() const { return config.pageCount < BookOrbitHomePages::kMaxPages; }
+  // Whether a page of that template shows with what Home has now.
+  bool templateShown(BookOrbitHomePages::Template origin) const;
   void resetPage();
-  void hidePage();
-  void showHiddenPages();
+  // A page of that template after the one on screen; its number, or -1 when full.
+  int addPage(BookOrbitHomePages::Template origin, const char* name);
+  void renamePage(const char* name);
+  void deletePage();
+  // The page's name, its own or its template's, as its title shows it after Home's.
+  void pageName(int page, char* out, size_t size) const;
+  // What a new page of that template is called until it is named.
+  void newPageName(BookOrbitHomePages::Template origin, char* out, size_t size) const;
 
   // Edits the page on screen in place: its slots become the stops and the layouts take
   // turns. The widgets keep their reading order whatever the layout, so coming back to a
@@ -79,24 +90,54 @@ class BookOrbitHomeUi final {
   void changeLayout(int delta);
   BookOrbitHomePages::Widget slotWidget(int slot) const;
   void setSlotWidget(int slot, BookOrbitHomePages::Widget widget);
+  // A Shelf slot's source; null for another widget.
+  const BookOrbitHomeShelfSource* slotShelf(int slot) const;
+  // Makes the slot a shelf of that source. False, leaving it as it was, when the pages
+  // would list more different shelves than a sync fetches.
+  bool setSlotShelf(int slot, const BookOrbitHomeShelfSource& source);
   // Saves the page when the edit changed it, and says so.
   bool finishEditing();
+
+  // The layouts drawn on the device, by number. A layout a page shows stays.
+  bool customLayoutExists(int index) const;
+  bool canAddLayout() const;
+  bool layoutInUse(int index) const { return BookOrbitHomePages::layoutInUse(config, index); }
+  void deleteLayout(int index);
+  static void customLayoutName(int index, char* out, size_t size);
+
+  // Draws a custom layout over the page on screen: its cells become the stops. -1 starts
+  // a new one from the layout the page shows. False when the five are taken.
+  bool drawing() const { return drawnLayout >= 0; }
+  bool startDrawing(int index);
+  // Moves the selected cell, wrapping around the row or the column.
+  void moveCell(int columns, int rows);
+  // The tile over that cell; no columns for none.
+  BookOrbitHomePages::Slot cellTile(int cell) const;
+  // A tile of that size over the cell. False, leaving the layout as it was, past
+  // kMaxSlots tiles.
+  bool placeTile(int cell, int columns, int rows);
+  void removeTile(int cell);
+  // Saves the layout when it changed and holds a tile, and says so.
+  bool finishDrawing();
 
   // Empty when the book has no cover file to draw.
   static std::string coverPath(const RecentBook& book, int width, int height);
 
  private:
   BookOrbitHomePageContext pageContext() const;
-  bool pageShown(Page page) const;
-  BookOrbitHomeTile tileAt(Page page, int slot) const;
-  void addPageStops(const BookOrbitHomePageContext& context, Page page);
+  bool pageShown(int page) const;
+  BookOrbitHomeTile tileAt(int page, int slot) const;
+  void addPageStops(const BookOrbitHomePageContext& context, int page);
+  void addCellStops();
   void buildStops();
+  int shelfFor(const BookOrbitHomeShelfSource& source, int slot) const;
   void savePages();
   void drawEmptySlot(const BookOrbitHomeTile& tile) const;
-  void drawTitle(Page page) const;
-  void paintPage(Page page);
+  void drawDraft() const;
+  void drawTitle(int page) const;
+  void paintPage(int page);
   void drawTopBar() const;
-  void drawNavigation(Page page) const;
+  void drawNavigation(int page) const;
   void drawRing(int stopIndex, bool state) const;
   void registerTouchTargets() const;
   uint32_t framebufferHash() const;
@@ -109,14 +150,19 @@ class BookOrbitHomeUi final {
   // The pages as saved, read in begin(), and what each page shows: the saved pages or
   // today's screens.
   BookOrbitHomePages::Config config;
-  std::array<BookOrbitHomePages::Page, BookOrbitHomePages::kPageCount> pages{};
+  std::array<BookOrbitHomePages::Page, BookOrbitHomePages::kMaxPages> pages{};
   bool showRing = false;
 
-  // The page being edited, -1 for none; its widgets in reading order, those past the
-  // layout's slots included; the page as it was.
+  // The page being edited, -1 for none; its widgets and their shelves in reading order,
+  // those past the layout's slots included; the page as it was.
   int editedPage = -1;
   std::array<BookOrbitHomePages::Widget, BookOrbitHomePages::kMaxSlots> editedWidgets{};
+  std::array<uint8_t, BookOrbitHomePages::kMaxSlots> editedShelves{};
   BookOrbitHomePages::Page pageBeforeEdit;
+
+  // The custom layout being drawn, -1 for none, and its tiles so far.
+  int drawnLayout = -1;
+  BookOrbitHomePages::CustomLayout draft;
 
   // What the framebuffer holds, owned by the render task.
   bool painted = false;

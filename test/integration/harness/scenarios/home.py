@@ -4,7 +4,6 @@ sleep sync's refresh of the snapshot."""
 
 from __future__ import annotations
 
-import json
 import struct
 
 from formats import listings_by_key
@@ -16,39 +15,104 @@ from sim import BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, UI_THEME_BOOKORBIT, SimFs
 HOME_BOOK = struct.Struct("<iIBB46s")
 # BookOrbitHomeShelf: its BookOrbitHomeShelfSource (kind, char id[20], char name[46]), the
 # book count, then its four books.
+HOME_SHELF_SOURCE = struct.Struct("<B20s46s")
 HOME_SHELF_HEAD = struct.Struct("<B20s46sB")
 HOME_SHELF_SIZE = HOME_SHELF_HEAD.size + 4 * HOME_BOOK.size
 HOME_SHELF_KIND = {"discover": 0, "recently_added": 1, "want_to_read": 2, "collection": 3, "smart_scope": 4}
-# /.crosspoint/bookorbit_home_pages.bin: per page its flags, layout and a widget per slot
-# (BookOrbitHomePagesStore.h).
+# /.crosspoint/bookorbit_home_pages.bin (BookOrbitHomePagesStore.h): the page count, then
+# five pages of template, flags, layout, a widget then a shelf per slot and a name; the
+# customised pages' six shelves; five custom layouts of a tile count and sixteen tiles.
 HOME_PAGES_MAGIC = 0x50484242
+HOME_PAGES_VERSION = 3
 HOME_PAGE_SLOTS = 16
+HOME_PAGE_NAME = 24
+HOME_PAGE_SIZE = 3 + 2 * HOME_PAGE_SLOTS + HOME_PAGE_NAME
+HOME_MAX_PAGES = 5
+HOME_PAGE_SHELVES = 6
+HOME_CUSTOM_LAYOUTS = 5
+HOME_LAYOUT_RECORD = 1 + 4 * HOME_PAGE_SLOTS
+HOME_PAGES_SHELVES_AT = 8 + 1 + HOME_MAX_PAGES * HOME_PAGE_SIZE
+HOME_PAGES_LAYOUTS_AT = HOME_PAGES_SHELVES_AT + HOME_PAGE_SHELVES * HOME_SHELF_SOURCE.size
+HOME_PAGES_PAYLOAD = HOME_PAGES_LAYOUTS_AT + HOME_CUSTOM_LAYOUTS * HOME_LAYOUT_RECORD - 8
+HOME_TEMPLATE = {"home": 0, "library": 1, "stats": 2, "empty": 3}
+HOME_LAYOUT_HOME = 0
 HOME_LAYOUT_LIBRARY = 1
 HOME_LAYOUT_MOSAIC = 5
-HOME_WIDGET = {"current_book": 1, "also_reading": 2, "streak": 3, "week": 4, "goal": 5, "bookorbit": 20}
-HOME_WIDGET_SHELF1 = 14
-HOME_WIDGET_SHELF2 = 15
+HOME_FIRST_CUSTOM_LAYOUT = 0x80
+HOME_WIDGET = {"current_book": 1, "also_reading": 2, "streak": 3, "week": 4, "goal": 5, "shelf": 14,
+               "bookorbit": 19}
+# A Shelf slot past the six: the Library page's top and bottom shelves, from bookorbit.json.
+HOME_DEFAULT_TOP_SHELF = HOME_PAGE_SHELVES
+HOME_DEFAULT_BOTTOM_SHELF = HOME_PAGE_SHELVES + 1
+
+
+def read_home_pages_file(fs: SimFs) -> bytes:
+    raw = (fs.crosspoint / "bookorbit_home_pages.bin").read_bytes()
+    magic, version, size = struct.unpack_from("<IHH", raw)
+    assert (magic, version, size) == (HOME_PAGES_MAGIC, HOME_PAGES_VERSION, HOME_PAGES_PAYLOAD), \
+        (magic, version, size)
+    return raw
+
+
+def read_home_page_entries(fs: SimFs) -> list[dict]:
+    """The pages in use: template, flags, layout, name and (widget, shelf) of filled slots."""
+    raw = read_home_pages_file(fs)
+    entries = []
+    for index in range(raw[8]):
+        page = raw[9 + index * HOME_PAGE_SIZE:9 + (index + 1) * HOME_PAGE_SIZE]
+        widgets, shelves = page[3:3 + HOME_PAGE_SLOTS], page[3 + HOME_PAGE_SLOTS:3 + 2 * HOME_PAGE_SLOTS]
+        entries.append({"template": page[0], "flags": page[1], "layout": page[2],
+                        "name": page[3 + 2 * HOME_PAGE_SLOTS:].split(b"\0")[0].decode(),
+                        "slots": [(w, shelves[i]) for i, w in enumerate(widgets) if w]})
+    return entries
 
 
 def read_home_pages(fs: SimFs) -> list[tuple[int, int, list[int]]]:
     """Each page's (flags, layout, widgets of its slots) from bookorbit_home_pages.bin."""
-    raw = (fs.crosspoint / "bookorbit_home_pages.bin").read_bytes()
-    magic, version, size = struct.unpack_from("<IHH", raw)
-    assert (magic, version, size) == (HOME_PAGES_MAGIC, 1, 3 * (2 + HOME_PAGE_SLOTS)), (magic, version, size)
-    pages = []
-    for index in range(3):
-        page = raw[8 + index * (2 + HOME_PAGE_SLOTS):8 + (index + 1) * (2 + HOME_PAGE_SLOTS)]
-        pages.append((page[0], page[1], [widget for widget in page[2:] if widget]))
-    return pages
+    return [(flags, layout, [widget for widget, _ in slots]) for flags, layout, slots in read_home_page_slots(fs)]
 
 
-def write_home_pages(fs: SimFs, pages: dict[int, tuple[int, list[int]]]) -> None:
-    """Saves custom Home pages: each page given, by index, replaces its default."""
-    payload = b""
-    for index in range(3):
-        flags, (layout, widgets) = (1, pages[index]) if index in pages else (0, (0, []))
-        payload += bytes([flags, layout]) + bytes(widgets + [0] * (HOME_PAGE_SLOTS - len(widgets)))
-    header = struct.pack("<IHH", HOME_PAGES_MAGIC, 1, len(payload))
+def read_home_page_slots(fs: SimFs) -> list[tuple[int, int, list[tuple[int, int]]]]:
+    """Each page's (flags, layout, (widget, shelf) of its filled slots)."""
+    return [(e["flags"], e["layout"], e["slots"]) for e in read_home_page_entries(fs)]
+
+
+def read_home_page_shelves(fs: SimFs) -> list[dict]:
+    """The customised pages' shelves, after the pages in bookorbit_home_pages.bin."""
+    raw = read_home_pages_file(fs)
+    shelves = []
+    for index in range(HOME_PAGE_SHELVES):
+        kind, source_id, name = HOME_SHELF_SOURCE.unpack_from(raw, HOME_PAGES_SHELVES_AT
+                                                              + index * HOME_SHELF_SOURCE.size)
+        shelves.append({"kind": kind, "sourceId": source_id.split(b"\0")[0].decode(),
+                        "name": name.split(b"\0")[0].decode()})
+    return shelves
+
+
+def read_home_custom_layouts(fs: SimFs) -> list[list[tuple[int, int, int, int]]]:
+    """Each custom layout's tiles as (column, row, columns, rows); a free one has none."""
+    raw = read_home_pages_file(fs)
+    layouts = []
+    for index in range(HOME_CUSTOM_LAYOUTS):
+        base = HOME_PAGES_LAYOUTS_AT + index * HOME_LAYOUT_RECORD
+        layouts.append([tuple(raw[base + 1 + 4 * i:base + 5 + 4 * i]) for i in range(raw[base])])
+    return layouts
+
+
+def write_home_pages(fs: SimFs, pages: dict[int, tuple[int, list[int | tuple[int, int]]]]) -> None:
+    """Saves the default three pages, those given by index customised. A slot is a widget,
+    or a (widget, shelf) pair for a Shelf."""
+    payload = bytes([3])
+    templates = [HOME_TEMPLATE["home"], HOME_TEMPLATE["library"], HOME_TEMPLATE["stats"]]
+    for index in range(HOME_MAX_PAGES):
+        flags, (layout, slots) = (1, pages[index]) if index in pages else (0, (0, []))
+        slots = [slot if isinstance(slot, tuple) else (slot, 0) for slot in slots]
+        slots += [(0, 0)] * (HOME_PAGE_SLOTS - len(slots))
+        template = templates[index] if index < len(templates) else HOME_TEMPLATE["empty"]
+        payload += bytes([template, flags, layout]) + bytes(w for w, _ in slots) + bytes(s for _, s in slots)
+        payload += bytes(HOME_PAGE_NAME)
+    payload += bytes(HOME_PAGE_SHELVES * HOME_SHELF_SOURCE.size + HOME_CUSTOM_LAYOUTS * HOME_LAYOUT_RECORD)
+    header = struct.pack("<IHH", HOME_PAGES_MAGIC, HOME_PAGES_VERSION, len(payload))
     (fs.crosspoint / "bookorbit_home_pages.bin").write_bytes(header + payload)
 
 
@@ -67,14 +131,22 @@ def home_snapshot_continue_total(fs: SimFs) -> int:
     return struct.unpack_from("<i", (fs.crosspoint / "bookorbit_home.bin").read_bytes(), 8 + 7 * 4)[0]
 
 
+# BookOrbitHomeSnapshot's shelfCount, after its counts, dates and lastSevenDays.
+HOME_SNAPSHOT_SHELF_COUNT_OFFSET = 56
+HOME_SNAPSHOT_SHELVES = 6
+
+
 def home_snapshot_shelves(fs: SimFs) -> list[dict]:
-    """The snapshot's two Library shelves, the last fields of BookOrbitHomeSnapshot."""
+    """The shelves the snapshot lists, in use from the first: the last fields of
+    BookOrbitHomeSnapshot."""
     raw = (fs.crosspoint / "bookorbit_home.bin").read_bytes()
     _, version, size = struct.unpack_from("<IHH", raw)
-    assert version == 3, f"unexpected Home snapshot version {version}"
+    assert version == 4, f"unexpected Home snapshot version {version}"
+    count = raw[8 + HOME_SNAPSHOT_SHELF_COUNT_OFFSET]
+    assert count <= HOME_SNAPSHOT_SHELVES, f"the snapshot claims {count} shelves"
     shelves = []
-    for index in range(2):
-        base = 8 + size - (2 - index) * HOME_SHELF_SIZE
+    for index in range(count):
+        base = 8 + size - (HOME_SNAPSHOT_SHELVES - index) * HOME_SHELF_SIZE
         kind, source_id, name, count = HOME_SHELF_HEAD.unpack_from(raw, base)
         ids = [HOME_BOOK.unpack_from(raw, base + HOME_SHELF_HEAD.size + i * HOME_BOOK.size)[0]
                for i in range(count)]
@@ -102,7 +174,8 @@ def scenario_home_theme_refresh() -> None:
         assert not undecoded, f"covers stayed undecoded with Wi-Fi off: {undecoded}"
 
         # The Library page in two-by-two tiles: its shelves at a size no page drew yet.
-        write_home_pages(fs, {1: (HOME_LAYOUT_MOSAIC, [HOME_WIDGET_SHELF1, HOME_WIDGET_SHELF2])})
+        write_home_pages(fs, {1: (HOME_LAYOUT_MOSAIC, [(HOME_WIDGET["shelf"], HOME_DEFAULT_TOP_SHELF),
+                                                      (HOME_WIDGET["shelf"], HOME_DEFAULT_BOTTOM_SHELF)])})
         output = run_simulator(fs, input_script="6000:QUIT", choice="none", timeout_s=20)
         assert "Silent restart" not in output, "Home restarted into the network for its covers"
         added = {path.name for path in covers.glob("*.bmp")} - decoded
@@ -128,7 +201,7 @@ def scenario_home_customize_page() -> None:
                 "13200:DOWN:120", "13800:CONFIRM:120",  # the next one: This week
                 "15600:BACK:120", "18000:QUIT"]
         output = run_simulator(fs, input_script=";".join(edit), choice="none", timeout_s=30)
-        assert "Saving Home page 0: layout 1" in output, "the edit saved no page"
+        assert "Saving Home page 1: layout 1" in output, "the edit saved no page"
         flags, layout, widgets = read_home_pages(fs)[0]
         expected = [HOME_WIDGET[name] for name in
                     ("current_book", "week", "week", "goal", "bookorbit", "also_reading")]
@@ -140,6 +213,79 @@ def scenario_home_customize_page() -> None:
         assert "Ignoring unreadable Home pages" not in output
         flags, _, _ = read_home_pages(fs)[0]
         assert flags == 0, f"the page stayed customised (flags {flags})"
+
+
+def timed(*steps: str | tuple[str, int], start: int = 3000, gap: int = 900) -> list[str]:
+    """Input script steps a gap apart: a button, or (button, extra wait before it)."""
+    script, at = [], start
+    for step in steps:
+        button, wait = step if isinstance(step, tuple) else (step, 0)
+        at += wait
+        script.append(f"{at}:{button}:120")
+        at += gap
+    return [*script, f"{at + 2000}:QUIT"]
+
+
+def scenario_home_pages_and_layouts() -> None:
+    """Customize adds a page after the one on screen, named from the keyboard and opened
+    in the editor when it starts empty; renames it; draws a custom layout from the page's
+    own, which the editor then offers after the built-in ones; refuses to delete a layout
+    a page uses; deletes the page, then the layout."""
+    manifest, _ = load_seed()
+    with sd_card(manifest) as fs:
+        fs.write_settings(uiTheme=UI_THEME_BOOKORBIT)
+        # Add a page > Empty page; the keyboard's OK (Up, then Left from the first key)
+        # keeps "Page 2"; the editor opens on it: the current book in its first slot.
+        add = timed("BACK", "UP", "UP", ("CONFIRM", 500), ("DOWN", 600), "CONFIRM", ("CONFIRM", 400),
+                    ("UP", 1000), "LEFT", "CONFIRM", ("CONFIRM", 1200), ("DOWN", 600), "CONFIRM", ("BACK", 1000))
+        output = run_simulator(fs, input_script=";".join(add), choice="none", timeout_s=40)
+        assert "Adding Home page 2 (template 3)" in output, "Add a page added no empty page"
+        assert "Saving Home page 2: layout 5" in output, "the new page did not open in the editor"
+        pages = read_home_page_entries(fs)
+        assert [p["template"] for p in pages] == [HOME_TEMPLATE[t] for t in ("home", "empty", "library", "stats")], \
+            pages
+        added = pages[1]
+        assert (added["flags"], added["layout"], added["name"]) == (1, HOME_LAYOUT_MOSAIC, ""), added
+        assert added["slots"] == [(HOME_WIDGET["current_book"], 0)], added
+
+        # On that page: Rename types "1" (the first key) after "Page 2"; then Layouts >
+        # New layout copies its mosaic, whose first tile becomes a 1x1 (four rows up the
+        # size list, from 2x2).
+        rename = timed("RIGHT", ("BACK", 600), "UP", "UP", ("CONFIRM", 500), ("DOWN", 600), "CONFIRM",
+                       ("CONFIRM", 1000), "UP", "LEFT", "CONFIRM",
+                       ("BACK", 1500), ("CONFIRM", 500), ("DOWN", 600), "DOWN", "DOWN", "DOWN", "DOWN", "CONFIRM",
+                       ("CONFIRM", 400), ("CONFIRM", 1000), ("UP", 600), "UP", "UP", "CONFIRM", ("BACK", 800))
+        output = run_simulator(fs, input_script=";".join(rename), choice="none", timeout_s=50)
+        assert read_home_page_entries(fs)[1]["name"] == "Page 21", read_home_page_entries(fs)[1]
+        assert "Saving custom layout 1: 6 tiles" in output, "the new layout was not saved"
+        layouts = read_home_custom_layouts(fs)
+        assert layouts[0][:2] == [(0, 0, 1, 1), (2, 0, 2, 2)], layouts[0]
+        assert not any(layouts[1:]), layouts
+
+        # Edit this page: six layouts on from the mosaic, Custom 1 follows Compact. Then
+        # deleting Custom 1, the sixth choice of the page's Customize, is refused.
+        apply = timed("RIGHT", ("BACK", 600), "UP", "UP", ("CONFIRM", 500), ("CONFIRM", 600),
+                      ("RIGHT", 1000), "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", ("BACK", 600),
+                      ("BACK", 1500), ("CONFIRM", 500), ("DOWN", 600), "DOWN", "DOWN", "DOWN", "DOWN", "CONFIRM",
+                      ("CONFIRM", 400), ("CONFIRM", 400), ("DOWN", 400), "CONFIRM", ("CONFIRM", 400))
+        output = run_simulator(fs, input_script=";".join(apply), choice="none", timeout_s=50)
+        assert "Saving Home page 2: layout %d" % HOME_FIRST_CUSTOM_LAYOUT in output, "the page left its layout"
+        assert "Deleting custom layout" not in output, "a layout in use was deleted"
+        assert read_home_custom_layouts(fs)[0], "the layout in use is gone"
+
+        # Delete this page (the fifth choice; Cancel is selected first). The Stats page
+        # takes its place on screen, and its Customize deletes the layout: Edit, Rename,
+        # Add a page, Delete, Layouts.
+        delete = timed("RIGHT", ("BACK", 600), "UP", "UP", ("CONFIRM", 500), ("DOWN", 600), "DOWN", "DOWN", "DOWN",
+                       "CONFIRM", ("UP", 400), "CONFIRM",
+                       ("BACK", 1500), ("CONFIRM", 500), ("DOWN", 600), "DOWN", "DOWN", "DOWN", "CONFIRM",
+                       ("CONFIRM", 400), ("DOWN", 400), "CONFIRM")
+        output = run_simulator(fs, input_script=";".join(delete), choice="none", timeout_s=50)
+        assert "Deleting Home page 2" in output, "the page was not deleted"
+        assert "Deleting custom layout 1" in output, "the layout no page uses was not deleted"
+        pages = read_home_page_entries(fs)
+        assert [p["template"] for p in pages] == [HOME_TEMPLATE[t] for t in ("home", "library", "stats")], pages
+        assert not any(read_home_custom_layouts(fs)), read_home_custom_layouts(fs)
 
 
 def scenario_home_download_returns_home() -> None:
@@ -183,11 +329,12 @@ def scenario_home_also_reading_link() -> None:
 
 
 def scenario_home_shelf_sources() -> None:
-    """The BookOrbit Home's two Library shelves list what BookOrbit Sync > Home chose: a
-    collection and the want-to-read shelf from bookorbit.json first, then the top shelf
-    switched to the SmartScope through the screens. Refresh lists restarts into its own
-    network boot and saves the server's collections and SmartScopes; leaving the screen
-    with a changed shelf syncs the Home, whose snapshot then lists the scope's books."""
+    """The BookOrbit Home's shelves list their slots' sources. Before Customize, the Library
+    page lists what bookorbit.json chose: a collection and the want-to-read shelf. Refresh
+    lists, in BookOrbit Sync > Home, restarts into its own network boot and saves the
+    server's collections and SmartScopes; Customize then makes the top shelf the SmartScope,
+    picked from that list, and saving syncs the Home, whose snapshot lists the scope's books
+    beside the want-to-read shelf."""
     manifest, _ = load_seed()
     server = sim_device(manifest)
     collection, scope = manifest["collection"], manifest["smart_scope"]
@@ -218,23 +365,38 @@ def scenario_home_shelf_sources() -> None:
             f"want-to-read shelf {bottom['ids']} is not the server's {want_ids}"
 
         # Power (BookOrbit Sync without a book) opens its settings; Up wraps to Home, the
-        # last row, and Up again to Refresh lists, which restarts into the shelves' boot.
-        script = "3000:POWER:120;4500:UP:120;5500:CONFIRM:120;6500:UP:120;7500:CONFIRM:120"
-        # That boot fetches, then shows the rows on Refresh: Up twice to the top shelf, whose
-        # popup lists Discover, Recently added and Want to Read, then the two collections
-        # and the scope, on the collection it shows. Down twice to the scope, then Back.
-        after = ";".join(["9000:UP:120", "9500:UP:120", "10500:CONFIRM:120", "11500:DOWN:120",
-                          "12000:DOWN:120", "13000:CONFIRM:120", "14500:BACK:120"])
-        output = run_simulator(fs, input_script=script, choice="none", timeout_s=40, after_reboot_script=after)
+        # last row, whose page holds Refresh lists alone: it restarts into the shelves'
+        # boot, which fetches, and Back from there restarts to Home.
+        script = "3000:POWER:120;4500:UP:120;5500:CONFIRM:120;6500:CONFIRM:120"
+        output = run_simulator(fs, input_script=script, choice="none", timeout_s=30,
+                               after_reboot_script="9000:BACK:120")
         assert "Saved 3 shelf options" in output, "Refresh lists did not save both collections and the scope"
-        assert "Home shelves changed: syncing the Home" in output, "leaving the screen did not sync the Home"
 
-        saved = json.loads((fs.crosspoint / "bookorbit.json").read_text())
-        assert saved["homeShelfTop"] == f"{HOME_SHELF_KIND['smart_scope']}:{scope['id']}:{scope['name']}", \
-            f"the top shelf setting is not the scope: {saved['homeShelfTop']}"
-        assert saved["homeShelfBottom"] == f"{HOME_SHELF_KIND['want_to_read']}::", \
-            f"the bottom shelf setting moved: {saved['homeShelfBottom']}"
-        top, bottom = home_snapshot_shelves(fs)
+        # The Library page's Customize > Edit this page: its top shelf's widget list opens
+        # on Collection; Down to SmartScope, whose list opens on its first entry, the scope.
+        # Back saves the page and syncs the Home for the new shelf.
+        edit = ["3000:RIGHT:120", "4500:BACK:120", "5500:UP:120", "6100:UP:120", "7500:CONFIRM:120",
+                "9000:CONFIRM:120",  # Edit this page
+                "10500:CONFIRM:120",  # the top shelf's widgets
+                "12000:DOWN:120", "12600:CONFIRM:120",  # SmartScope
+                "14500:CONFIRM:120",  # the scope
+                "16500:BACK:120"]
+        output = run_simulator(fs, input_script=";".join(edit), choice="none", timeout_s=45)
+        assert "Saving Home page 2: layout 1" in output, "the Library page was not saved"
+        assert "Home shelves changed: syncing the Home" in output, "saving the new shelf did not sync the Home"
+
+        flags, _, slots = read_home_page_slots(fs)[1]
+        assert flags & 1, f"the Library page is not customised (flags {flags})"
+        (top_widget, top_shelf), (bottom_widget, bottom_shelf) = slots[0], slots[1]
+        assert (top_widget, bottom_widget) == (HOME_WIDGET["shelf"], HOME_WIDGET["shelf"]), slots
+        assert bottom_shelf == HOME_DEFAULT_BOTTOM_SHELF, f"the bottom shelf left the settings' own: {slots}"
+        saved = read_home_page_shelves(fs)[top_shelf]
+        assert (saved["kind"], saved["sourceId"], saved["name"]) == \
+            (HOME_SHELF_KIND["smart_scope"], str(scope["id"]), scope["name"]), f"the top shelf is not the scope: {saved}"
+
+        shelves = home_snapshot_shelves(fs)
+        assert len(shelves) == 2, f"the snapshot lists {len(shelves)} shelves: {shelves}"
+        top, bottom = shelves
         assert top["kind"] == HOME_SHELF_KIND["smart_scope"] and top["sourceId"] == str(scope["id"]), \
             f"the Home sync did not follow the new top shelf: {top}"
         assert set(top["ids"]) <= scope_ids and len(top["ids"]) == min(4, len(scope_ids)), \

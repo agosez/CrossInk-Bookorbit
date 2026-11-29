@@ -59,6 +59,8 @@ class BookOrbitHomeModel {
 
   // The server book behind an OpenCatalogBook stop.
   const BookOrbitHomeBook* catalogBook(int arg) const;
+  // Where the snapshot keeps the shelf listing that source; -1 before a sync fetched it.
+  int shelfIndex(const BookOrbitHomeShelfSource& source) const;
 
   bool hasCurrentBook() const { return data.books != nullptr && !data.books->empty(); }
   // Today's weekday, 0 Monday to 6 Sunday; Sunday when the clock does not know.
@@ -74,8 +76,8 @@ class BookOrbitHomeModel {
   std::array<Row, BookOrbitHomeLayout::kMaxBooks - 1> rows{};
   int rowCount = 0;
 
-  // Null without an account or before the first sync. About 900 bytes for as long as
-  // Home is open: on the heap so the other themes do not pay for it, and fallible because
+  // Null without an account or before the first sync. About 2 KB for as long as Home is
+  // open: on the heap so the other themes do not pay for it, and fallible because
   // Home has a full local page to fall back on.
   std::unique_ptr<BookOrbitHomeSnapshot> snapshot;
   std::array<uint8_t, BookOrbitHomeSnapshot::SHELVES> shelfOnCard{};  // bit per shelf entry

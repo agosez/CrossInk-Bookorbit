@@ -62,8 +62,18 @@ void copyLastSevenInitials(const int todayOfWeek, char* out, const size_t outSiz
 }
 
 StrId shelfKindName(const BookOrbitHomeShelfKind kind) {
-  if (kind == BookOrbitHomeShelfKind::RECENTLY_ADDED) return StrId::STR_HOME_RECENTLY_ADDED;
-  if (kind == BookOrbitHomeShelfKind::WANT_TO_READ) return StrId::STR_BOOKORBIT_WANT_TO_READ;
+  switch (kind) {
+    case BookOrbitHomeShelfKind::DISCOVER:
+      break;
+    case BookOrbitHomeShelfKind::RECENTLY_ADDED:
+      return StrId::STR_HOME_RECENTLY_ADDED;
+    case BookOrbitHomeShelfKind::WANT_TO_READ:
+      return StrId::STR_BOOKORBIT_WANT_TO_READ;
+    case BookOrbitHomeShelfKind::COLLECTION:
+      return StrId::STR_HOME_COLLECTION;
+    case BookOrbitHomeShelfKind::SMART_SCOPE:
+      return StrId::STR_HOME_SMART_SCOPE;
+  }
   return StrId::STR_HOME_DISCOVER;
 }
 
@@ -135,10 +145,8 @@ StrId widgetName(const BookOrbitHomePages::Widget widget) {
       return StrId::STR_HOME_HIGHLIGHT;
     case Widget::Badge:
       return StrId::STR_HOME_NEXT_BADGE;
-    case Widget::Shelf1:
-      return StrId::STR_HOME_TOP_SHELF;
-    case Widget::Shelf2:
-      return StrId::STR_HOME_BOTTOM_SHELF;
+    case Widget::Shelf:
+      return StrId::STR_LIBRARY;  // the widget list names each kind of shelf instead
     case Widget::Catalog:
       return StrId::STR_HOME_CATALOG;
     case Widget::Authors:
@@ -151,6 +159,10 @@ StrId widgetName(const BookOrbitHomePages::Widget widget) {
       return StrId::STR_BOOKORBIT;
   }
   return StrId::STR_HOME_EMPTY_SLOT;
+}
+
+void formatTileSize(const unsigned columns, const unsigned rows, char* out, const size_t outSize) {
+  snprintf(out, outSize, "%u\xC3\x97%u", columns, rows);
 }
 
 }  // namespace BookOrbitHomeText

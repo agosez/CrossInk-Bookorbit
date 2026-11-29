@@ -4,7 +4,6 @@
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
-#include <Memory.h>
 
 #include <cstdio>
 #include <cstring>
@@ -24,7 +23,6 @@
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
-#include "components/themes/bookorbit/BookOrbitHomeText.h"
 #include "fontIds.h"
 #include "network/SavedWifiConnect.h"
 
@@ -44,11 +42,10 @@ const StrId menuNames[MENU_ITEMS] = {StrId::STR_USERNAME,
                                      StrId::STR_BOOKORBIT_SYNC_ON_SLEEP,
                                      StrId::STR_HOME};
 constexpr int HOME_ROW = 8;
-// The Home page: the top shelf, the bottom shelf, then the refresh.
-constexpr int HOME_ITEMS = 3;
-constexpr int REFRESH_ROW = 2;
-const StrId homeNames[HOME_ITEMS] = {StrId::STR_HOME_TOP_SHELF, StrId::STR_HOME_BOTTOM_SHELF,
-                                     StrId::STR_HOME_REFRESH_LISTS};
+// The Home page: the refresh of the lists Customize picks shelves from.
+constexpr int HOME_ITEMS = 1;
+constexpr int REFRESH_ROW = 0;
+const StrId homeNames[HOME_ITEMS] = {StrId::STR_HOME_REFRESH_LISTS};
 constexpr unsigned long FAILURE_MESSAGE_MS = 2500;
 constexpr fui::ActionId ACTION_ROW = 1;
 
@@ -76,9 +73,7 @@ int BookOrbitSettingsActivity::rowCount() const { return page == Page::Home ? HO
 
 void BookOrbitSettingsActivity::onRowEvent(const fui::ActionEvent& event, void* user) {
   auto* self = static_cast<BookOrbitSettingsActivity*>(user);
-  if ((self->optionPopup && self->optionPopup->isActive()) || event.value < 0 || event.value >= self->rowCount()) {
-    return;
-  }
+  if (event.value < 0 || event.value >= self->rowCount()) return;
   self->selectedIndex = static_cast<size_t>(event.value);
   // Activation opens a keyboard/sub-activity or repaints a new value; a
   // lingering flash would gray an unrelated row.
@@ -96,11 +91,9 @@ void BookOrbitSettingsActivity::onEnter() {
   applySharedUiTheme(app, uiTarget);
   app.on(ACTION_ROW, &BookOrbitSettingsActivity::onRowEvent, this);
   app.setScreen(&BookOrbitSettingsActivity::listScreen, this);
-  if (page == Page::Home) {
-    optionPopup = makeUniqueNoThrow<OptionPopup>();
-    if (!optionPopup) LOG_ERR("BookOrbit", "Cannot allocate the shelf pickers");
-    // The network boot reads the list once its refresh is over: its TLS session comes first.
-    if (!networkBoot) hasShelfOptions = BookOrbitHomeStore::loadShelfOptions(shelfOptions);
+  // The network boot counts the lists once its refresh is over: its TLS session comes first.
+  if (page == Page::Home && !networkBoot) {
+    hasShelfOptions = BookOrbitHomeStore::countShelfOptions(optionCollections, optionScopes);
   }
   if (networkBoot) {
     fetching = true;
@@ -129,8 +122,6 @@ void BookOrbitSettingsActivity::loop() {
     fetchFailed = false;
     requestUpdate();
   }
-  if (optionPopup && optionPopup->handleInput(mappedInput, [this] { requestUpdate(); })) return;
-
   if (TouchHeaderBackButton::wasTapped(mappedInput, renderer) ||
       mappedInput.wasPressed(MappedInputManager::Button::Back)) {
     if (page == Page::Home) {
@@ -256,52 +247,8 @@ void BookOrbitSettingsActivity::handleSelection() {
 }
 
 void BookOrbitSettingsActivity::handleHomeSelection() {
-  if (selectedIndex != REFRESH_ROW) {
-    showShelfSources(static_cast<int>(selectedIndex));
-    requestUpdate();
-    return;
-  }
   // Without an account there is no server to ask.
   if (BOOKORBIT_STORE.hasCredentials()) silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_SHELVES);
-}
-
-void BookOrbitSettingsActivity::showShelfSources(const int shelf) {
-  if (!optionPopup) return;
-  // The three sources every server has, then the collections and SmartScopes the last
-  // refresh saved, collections first. Pointers into shelfOptions and the translations,
-  // which the popup copies: 268 bytes of stack for the longest list, on the main loop.
-  constexpr int BUILT_IN = static_cast<int>(BookOrbitHomeShelfKind::COLLECTION);
-  const char* names[BUILT_IN + BookOrbitHomeStore::MAX_SHELF_OPTIONS];
-  const BookOrbitHomeShelfSource& current = BOOKORBIT_STORE.getHomeShelf(shelf);
-  int count = 0;
-  int currentRow = 0;
-  for (; count < BUILT_IN; count++) {
-    const auto kind = static_cast<BookOrbitHomeShelfKind>(count);
-    if (current.kind == kind) currentRow = count;
-    names[count] = I18N.get(BookOrbitHomeText::shelfKindName(kind));
-  }
-  for (const BookOrbitHomeShelfSource& option : shelfOptions) {
-    if (count >= BUILT_IN + BookOrbitHomeStore::MAX_SHELF_OPTIONS) break;
-    if (option.sameAs(current)) currentRow = count;
-    names[count++] = option.name;
-  }
-  optionPopup->show(I18N.get(shelf == 0 ? StrId::STR_HOME_TOP_SHELF : StrId::STR_HOME_BOTTOM_SHELF), names, count,
-                    currentRow, [this, shelf](const int row) {
-                      BookOrbitHomeShelfSource source;
-                      if (row < BUILT_IN) {
-                        source.kind = static_cast<BookOrbitHomeShelfKind>(row);
-                      } else {
-                        source = shelfOptions[static_cast<size_t>(row - BUILT_IN)];
-                      }
-                      chooseShelf(shelf, source);
-                    });
-  if (count > BUILT_IN) optionPopup->setDividerAfterOption(BUILT_IN - 1);
-}
-
-void BookOrbitSettingsActivity::chooseShelf(const int shelf, const BookOrbitHomeShelfSource& source) {
-  LOG_INF("BookOrbit", "Home shelf %d now lists kind %d %s", shelf, static_cast<int>(source.kind), source.id);
-  BOOKORBIT_STORE.setHomeShelf(shelf, source);
-  BOOKORBIT_STORE.saveToFile();
 }
 
 void BookOrbitSettingsActivity::fetchShelfOptions() {
@@ -316,7 +263,7 @@ void BookOrbitSettingsActivity::fetchShelfOptions() {
   }
   {
     RenderLock lock(*this);
-    hasShelfOptions = BookOrbitHomeStore::loadShelfOptions(shelfOptions);
+    hasShelfOptions = BookOrbitHomeStore::countShelfOptions(optionCollections, optionScopes);
     fetching = false;
     fetchFailed = fetchOnline && !fetched;
   }
@@ -325,11 +272,6 @@ void BookOrbitSettingsActivity::fetchShelfOptions() {
 }
 
 void BookOrbitSettingsActivity::leaveHome() {
-  if (UITheme::hasBookOrbitHome() && BOOKORBIT_STORE.hasCredentials() && !BookOrbitHomeStore::shelvesFollowSettings()) {
-    LOG_INF("BookOrbit", "Home shelves changed: syncing the Home");
-    silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH);
-    return;
-  }
   // Wi-Fi has been up in this boot: only a restart gives its heap back whole.
   if (networkBoot) {
     silentRestart();
@@ -356,21 +298,9 @@ void BookOrbitSettingsActivity::buildListScreen(UiApp::ScreenType& screen) {
   const bool hasCredentials = BOOKORBIT_STORE.hasCredentials();
   for (int i = 0; i < count; i++) {
     if (page == Page::Home) {
-      if (i != REFRESH_ROW) {
-        // The list gives a value all the width it asks for: a long collection name would
-        // cover the row's label. Half the screen, measured in a font at least as wide as
-        // the list's small one.
-        values[i] =
-            renderer.truncatedText(UI_10_FONT_ID, BookOrbitHomeText::shelfTitle(BOOKORBIT_STORE.getHomeShelf(i)),
-                                   renderer.getScreenWidth() / 2);
-      } else if (hasShelfOptions) {
-        unsigned collections = 0;
-        for (const BookOrbitHomeShelfSource& option : shelfOptions) {
-          if (option.kind == BookOrbitHomeShelfKind::COLLECTION) collections++;
-        }
+      if (hasShelfOptions) {
         char counts[48];
-        snprintf(counts, sizeof(counts), tr(STR_HOME_SHELF_OPTIONS_FORMAT), collections,
-                 static_cast<unsigned>(shelfOptions.size()) - collections);
+        snprintf(counts, sizeof(counts), tr(STR_HOME_SHELF_OPTIONS_FORMAT), optionCollections, optionScopes);
         values[i] = counts;
       }
     } else if (i == 0) {
@@ -422,8 +352,6 @@ void BookOrbitSettingsActivity::buildListScreen(UiApp::ScreenType& screen) {
 }
 
 void BookOrbitSettingsActivity::render(RenderLock&&) {
-  // The rows are drawn again under every popup: the name popup replaces the kind popup,
-  // and a smaller dialog would leave the larger one's edges on screen.
   renderer.clearScreen();
 
   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
@@ -439,8 +367,6 @@ void BookOrbitSettingsActivity::render(RenderLock&&) {
   uiReady = false;
   app.render();
   uiReady = true;
-  if (optionPopup && optionPopup->processRender(renderer, mappedInput)) return;
-
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   if (fetching || fetchFailed) {

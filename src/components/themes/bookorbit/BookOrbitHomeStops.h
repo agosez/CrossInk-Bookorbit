@@ -24,8 +24,10 @@ class BookOrbitHomeStops {
     OpenContinueReading,  // the catalog's books in progress
     Refresh,
     EditSlot,  // arg: the slot of the page being customised
+    EditCell,  // arg: the cell of the layout being drawn, row * 4 + column
   };
-  enum class Page : uint8_t { Home, Library, Stats, Count };
+  // The saved pages' numbers run from 0, Home, to MAX_PAGES - 1.
+  static constexpr int MAX_PAGES = 5;
 
   struct Stop {
     int16_t x = 0;
@@ -38,16 +40,19 @@ class BookOrbitHomeStops {
     uint8_t arg = 0;
   };
 
-  // Empties the table and lists the pages shown, Home always first. The current page
-  // stays where it was when it still exists, on its first stop.
-  void reset(bool hasLibrary, bool hasStats);
-  // The stops added from here on belong to page. Every page is started in order, shown
-  // or not, then Page::Count closes the table.
-  void startPage(Page page);
+  // Empties the table and lists the pages shown, by number, Home always first. The
+  // current page stays where it was when it still exists, on its first stop.
+  void reset(const std::array<bool, MAX_PAGES>& shown);
+  // The stops added from here on belong to that page. Every page is started in order,
+  // shown or not, then MAX_PAGES closes the table.
+  void startPage(int page);
   void add(const Rect& rect, int radius, int ringOutset, Action action, int arg = 0);
 
   int pageCount() const { return availablePages; }
-  Page pageAt(int index) const;
+  // The number of the page shown at that index.
+  int pageAt(int index) const;
+  // Shows that page, when it is among those shown.
+  void showPage(int page);
   int pageFirstStopIndex(int pageIndex) const;
   int pageStopCount(int pageIndex) const;
   const Stop* stopAt(int index) const;
@@ -64,13 +69,13 @@ class BookOrbitHomeStops {
   void movePage(int delta);
 
  private:
-  // No widget has more stops than grid cells, so a page holds at most 24: 864 bytes for
-  // three pages, on the heap with the rest of the BookOrbit Home while it is open.
-  static constexpr int MAX_STOPS = 3 * 24;
+  // No widget has more stops than grid cells, so a page holds at most 24: 1440 bytes for
+  // five pages, on the heap with the rest of the BookOrbit Home while it is open.
+  static constexpr int MAX_STOPS = MAX_PAGES * 24;
 
   std::array<Stop, MAX_STOPS> stops{};
-  std::array<uint8_t, static_cast<size_t>(Page::Count) + 1> pageFirstStop{};
-  std::array<Page, static_cast<size_t>(Page::Count)> pages{};
+  std::array<uint8_t, MAX_PAGES + 1> pageFirstStop{};
+  std::array<uint8_t, MAX_PAGES> pages{};
   int stopCount = 0;
   int availablePages = 1;
 

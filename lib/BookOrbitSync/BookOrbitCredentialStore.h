@@ -90,15 +90,11 @@ class BookOrbitCredentialStore : public PersistableStore<BookOrbitCredentialStor
     return syncOnSleep;
   }
 
-  // What a Library page shelf lists: index 0 is the top shelf. The Home snapshot only
-  // follows at its next sync.
+  // What the BookOrbit Home's Library page lists until it is customised: index 0 is the
+  // top shelf. Chosen here before each slot had its own source, and only read since.
   const BookOrbitHomeShelfSource& getHomeShelf(const int index) const {
     ensureLoaded();
     return homeShelves[index];
-  }
-  void setHomeShelf(const int index, const BookOrbitHomeShelfSource& source) {
-    ensureLoaded();
-    homeShelves[index] = source;
   }
 
   // Catalog download folder. Callers must pass a normalized value: "" for the SD

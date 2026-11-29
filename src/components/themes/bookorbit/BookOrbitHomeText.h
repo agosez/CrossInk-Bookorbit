@@ -33,14 +33,16 @@ const char* bookTitle(const RecentBook& book);
 // (0 Monday to 6 Sunday).
 void copyLastSevenInitials(int todayOfWeek, char* out, size_t outSize);
 
-// The title of Discover, Recently Added or Want to Read, the kinds the server does not name.
+// What a kind of shelf is called. A collection or SmartScope shelf is titled by its name.
 StrId shelfKindName(BookOrbitHomeShelfKind kind);
 
-// A Library page shelf's title: a collection or SmartScope goes by its own name.
+// A shelf's title: a collection or SmartScope goes by its own name.
 const char* shelfTitle(const BookOrbitHomeShelfSource& source);
 
-// What the Customize screens call a layout and a widget.
+// What the Customize screens call a built-in layout and a widget.
 StrId layoutName(BookOrbitHomePages::Layout layout);
 StrId widgetName(BookOrbitHomePages::Widget widget);
+// A tile's size in cells, "2×1" for two columns by one row.
+void formatTileSize(unsigned columns, unsigned rows, char* out, size_t outSize);
 
 }  // namespace BookOrbitHomeText

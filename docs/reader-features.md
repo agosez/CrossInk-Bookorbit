@@ -414,9 +414,14 @@ On button devices, **Left** and **Right** turn pages, **Up** and **Down** move b
 
 **Customize** in the menu changes the page on screen:
 
-- **Edit this page** keeps the page in view and lets you rearrange it. On button devices, **Up** and **Down** move between its slots, **Left** and **Right** go through eleven layouts, **Confirm** picks the widget of the selected slot (or leaves it empty), and **Back** saves. On touch devices, tap a slot to pick its widget, tap the arrows at the bottom to change layout, and tap **Done** between them. Any widget fits any slot, a larger slot showing more. Changing layout keeps the widgets in their order, so coming back to the first layout before saving finds the page as it was.
+- **Edit this page** keeps the page in view and lets you rearrange it. On button devices, **Up** and **Down** move between its slots, **Left** and **Right** go through eleven layouts and then your own, the layout's number showing at the top right, **Confirm** picks the widget of the selected slot (or leaves it empty), and **Back** saves. On touch devices, tap a slot to pick its widget, tap the arrows at the bottom to change layout, and tap **Done** between them. Any widget fits any slot, a larger slot showing more. Changing layout keeps the widgets in their order, so coming back to the first layout before saving finds the page as it was.
+- **Rename this page** opens the keyboard on its name. Home keeps its greeting.
 - **Reset this page** brings back its original tiles.
-- **Hide this page** removes Library or Statistics until **Show hidden pages**.
+- **Add a page** puts a new page after the one on screen, up to five pages: an empty one, which opens in the editor, or a Library or Statistics page like the original ones. The keyboard names it first; **Back** there adds nothing.
+- **Delete this page** removes any page but Home, once confirmed. A deleted Library or Statistics page comes back with **Add a page**.
+- **Layouts** lists the layouts you drew, up to five. **New layout** starts from the layout of the page on screen. On button devices, the four buttons move over the 24 cells of the grid, **Confirm** chooses the size of the tile there, from 1×1 to 4×2, or removes it, and **Back** saves; on touch devices, tap a cell, then **Done**. A new tile replaces those it overlaps, cells can stay empty, and a layout holds up to 16 tiles. Your layouts then follow the eleven others in **Edit this page**. A layout a page uses cannot be deleted.
+
+A shelf can list **Discover**, **Recently added**, **Want to Read**, or one of your **Collections** or **SmartScopes**: choosing Collection or SmartScope opens the list of yours, as **BookOrbit Sync > Home > Refresh lists** last fetched them (with an account, **Refresh lists** at the end of that list fetches them again). The pages list up to six different shelves together. Saving a page with a shelf the device has not fetched yet syncs Home straight away.
 
 Covers drawn at a new size are prepared when you save, without the network; a cover the device has not fetched yet comes with the next sync.
 

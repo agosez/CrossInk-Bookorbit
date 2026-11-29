@@ -26,8 +26,7 @@ const BookOrbitHomeWidget& records();
 const BookOrbitHomeWidget& activity();
 const BookOrbitHomeWidget& badge();
 // library/: the server's books, what the card holds, and the sync that links them.
-const BookOrbitHomeWidget& shelf1();
-const BookOrbitHomeWidget& shelf2();
+const BookOrbitHomeWidget& shelf();
 const BookOrbitHomeWidget& catalog();
 const BookOrbitHomeWidget& authors();
 const BookOrbitHomeWidget& series();

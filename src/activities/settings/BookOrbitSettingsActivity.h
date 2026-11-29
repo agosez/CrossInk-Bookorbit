@@ -5,12 +5,8 @@
 
 #include <atomic>
 #include <cstdint>
-#include <memory>
-#include <vector>
 
-#include "BookOrbitHomeShelfSource.h"
 #include "activities/Activity.h"
-#include "components/OptionPopup.h"
 #include "util/ButtonNavigator.h"
 
 /**
@@ -22,15 +18,12 @@
  */
 class BookOrbitSettingsActivity final : public Activity {
  public:
-  // Main is BookOrbit Sync itself. Home is its Home row, a page of its own: what the
-  // BookOrbit theme's two Library shelves list, each picked in one popup from Discover,
-  // Recently Added, Want to Read and the collections and SmartScopes its last refresh
-  // saved to the SD card. The refresh runs in its own network
-  // boot (NetworkBootTarget::BOOKORBIT_HOME_SHELVES), which opens the Home page alone with
-  // networkBoot set: it fetches first, turns Wi-Fi off, and leaving restarts to Home.
-  // Leaving the Home page with shelves the Home snapshot does not show yet syncs the Home
-  // under the BookOrbit theme, so they are there when it opens. One class for both pages
-  // keeps the C3 from paying for a second list screen.
+  // Main is BookOrbit Sync itself. Home is its Home row, a page of its own: the refresh of
+  // the server's collections and SmartScopes, saved to the SD card for the BookOrbit
+  // theme's Customize to pick shelves from. The refresh runs in its own network boot
+  // (NetworkBootTarget::BOOKORBIT_HOME_SHELVES), which opens the Home page alone with
+  // networkBoot set: it fetches first, turns Wi-Fi off, and leaving restarts to Home. One
+  // class for both pages keeps the C3 from paying for a second list screen.
   enum class Page : uint8_t { Main, Home };
 
   explicit BookOrbitSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, Page page = Page::Main,
@@ -68,19 +61,14 @@ class BookOrbitSettingsActivity final : public Activity {
 
   // The Home page.
   void handleHomeSelection();
-  void showShelfSources(int shelf);
-  void chooseShelf(int shelf, const BookOrbitHomeShelfSource& source);
   void fetchShelfOptions();
   void leaveHome();
 
   const Page page;
   const bool networkBoot;
-  // The Home page's pickers, made in onEnter(): Main has none, and on the heap the popup
-  // costs the C3 no constructor of its own.
-  std::unique_ptr<OptionPopup> optionPopup;
-  // What the last refresh saved, 67 bytes each and at most 64, while the Home page is
-  // open: the name popup lists them. Changed under the render lock.
-  std::vector<BookOrbitHomeShelfSource> shelfOptions;
+  // What the last refresh saved, counted under the render lock.
+  unsigned optionCollections = 0;
+  unsigned optionScopes = 0;
   bool hasShelfOptions = false;  // a refresh has saved a list, possibly empty
   bool fetching = false;         // the network boot's refresh, under its popup
   bool fetchPending = false;
