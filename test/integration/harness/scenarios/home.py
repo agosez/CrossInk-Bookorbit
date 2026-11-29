@@ -4,11 +4,15 @@ sleep sync's refresh of the snapshot."""
 
 from __future__ import annotations
 
+import json
 import struct
+import urllib.error
+import urllib.request
 
 from formats import listings_by_key
 from server import load_seed, server_with_failing_progress, sim_device, want_to_read_epubs
-from sim import BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, UI_THEME_BOOKORBIT, SimFs, run_simulator, sd_card, sleep_sync
+from sim import (BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, UI_THEME_BOOKORBIT, SimFs, file_transfer_portal, run_simulator,
+                 sd_card, sleep_sync)
 
 # /.crosspoint/bookorbit_home.bin, BookOrbitHomeSnapshot.
 # BookOrbitHomeBook: int32 id, uint32 coverVersion, uint8 progress, bool hasCover, char[46].
@@ -286,6 +290,70 @@ def scenario_home_pages_and_layouts() -> None:
         pages = read_home_page_entries(fs)
         assert [p["template"] for p in pages] == [HOME_TEMPLATE[t] for t in ("home", "library", "stats")], pages
         assert not any(read_home_custom_layouts(fs)), read_home_custom_layouts(fs)
+
+
+def post_home_pages(url: str, body: dict, path: str = "/api/home-pages") -> tuple[int, str, bytes]:
+    """POSTs pages as the portal's Home Screen page does: (status, content type, body)."""
+    request = urllib.request.Request(url + path, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+    try:
+        response = urllib.request.urlopen(request, timeout=30)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        return response.getcode(), response.headers.get("Content-Type", ""), response.read()
+
+
+def scenario_home_portal_pages() -> None:
+    """The portal's Home Screen page: GET /api/home-pages lists the pages and what the editor
+    offers; a POST that breaks a rule is refused with the reason; one that holds is saved,
+    a page and a layout added; and the preview is the device's own drawing of a page, a
+    1-bit BMP of the panel, which Home then shows."""
+    manifest, _ = load_seed()
+    with sd_card(manifest) as fs:
+        fs.write_settings(uiTheme=UI_THEME_BOOKORBIT)
+        with file_transfer_portal(fs) as url:
+            with urllib.request.urlopen(url + "/api/home-pages", timeout=20) as response:
+                offered = json.load(response)
+            assert offered["theme"] and offered["preview"], offered
+            assert [p["template"] for p in offered["pages"]] == [0, 1, 2], offered["pages"]
+            assert len(offered["builtIn"]) == 11 and len(offered["layouts"]) == HOME_CUSTOM_LAYOUTS, offered
+            assert HOME_WIDGET["shelf"] not in [w["id"] for w in offered["widgets"]], offered["widgets"]
+
+            weekend = {"template": HOME_TEMPLATE["empty"], "custom": True, "name": "Weekend",
+                       "layout": HOME_FIRST_CUSTOM_LAYOUT,
+                       "slots": [{"w": HOME_WIDGET["streak"]},
+                                 {"w": HOME_WIDGET["shelf"], "s": {"k": 3, "i": "c-12", "n": "Holidays"}}]}
+            pages = [{"template": 0, "custom": False}, weekend, {"template": 1, "custom": False},
+                     {"template": 2, "custom": False}]
+            status, _, reason = post_home_pages(url, {"pages": pages, "layouts": [[[0, 0, 4, 2], [2, 1, 2, 2]]]})
+            assert (status, reason) == (400, b"A layout's tiles overlap"), (status, reason)
+            crowded = dict(weekend, layout=10, slots=[{"w": HOME_WIDGET["shelf"], "s": {"k": 3, "i": f"c-{i}",
+                                                                                        "n": "x"}}
+                                                       for i in range(6)])
+            status, _, reason = post_home_pages(url, {"pages": [pages[0], crowded, pages[2]], "layouts": []})
+            assert (status, reason) == (400, b"At most six different shelves"), (status, reason)
+
+            body = {"pages": pages, "layouts": [[[0, 0, 4, 2], [0, 2, 4, 2]]]}
+            status, _, reason = post_home_pages(url, body)
+            assert status == 200, (status, reason)
+            status, kind, image = post_home_pages(url, body, "/api/home-pages/preview?page=1")
+            assert (status, kind) == (200, "image/bmp"), (status, kind, image[:80])
+            # 800 rows of 480 pixels, 60 bytes each, after the 62-byte header and palette.
+            assert image[:2] == b"BM" and len(image) == 62 + 800 * 60, len(image)
+
+        entries = read_home_page_entries(fs)
+        assert [e["template"] for e in entries] == [0, 3, 1, 2], entries
+        saved = entries[1]
+        assert (saved["flags"], saved["name"], saved["layout"]) == (1, "Weekend", HOME_FIRST_CUSTOM_LAYOUT), saved
+        assert [w for w, _ in saved["slots"]] == [HOME_WIDGET["streak"], HOME_WIDGET["shelf"]], saved
+        shelf = read_home_page_shelves(fs)[saved["slots"][1][1]]
+        assert (shelf["kind"], shelf["sourceId"], shelf["name"]) == (3, "c-12", "Holidays"), shelf
+        assert read_home_custom_layouts(fs)[0] == [(0, 0, 4, 2), (0, 2, 4, 2)], read_home_custom_layouts(fs)
+
+        output = run_simulator(fs, input_script="3000:RIGHT:120;5000:QUIT", choice="none", timeout_s=20)
+        assert "Ignoring unreadable Home pages" not in output and "unknown layout" not in output, \
+            "Home did not read the pages the portal saved"
 
 
 def scenario_home_download_returns_home() -> None:

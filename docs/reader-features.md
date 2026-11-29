@@ -421,6 +421,8 @@ On button devices, **Left** and **Right** turn pages, **Up** and **Down** move b
 - **Delete this page** removes any page but Home, once confirmed. A deleted Library or Statistics page comes back with **Add a page**.
 - **Layouts** lists the layouts you drew, up to five. **New layout** starts from the layout of the page on screen. On button devices, the four buttons move over the 24 cells of the grid, **Confirm** chooses the size of the tile there, from 1×1 to 4×2, or removes it, and **Back** saves; on touch devices, tap a cell, then **Done**. A new tile replaces those it overlaps, cells can stay empty, and a layout holds up to 16 tiles. Your layouts then follow the eleven others in **Edit this page**. A layout a page uses cannot be deleted.
 
+The same changes can be made from a computer or phone: **File Transfer** opens the web portal, whose **Home Screen** tab edits every page and layout and shows the reader's own drawing of the page as you go. See [Web Interface](./webserver.md#home-screen).
+
 A shelf can list **Discover**, **Recently added**, **Want to Read**, or one of your **Collections** or **SmartScopes**: choosing Collection or SmartScope opens the list of yours, as **BookOrbit Sync > Home > Refresh lists** last fetched them (with an account, **Refresh lists** at the end of that list fetches them again). The pages list up to six different shelves together. Saving a page with a shelf the device has not fetched yet syncs Home straight away.
 
 Covers drawn at a new size are prepared when you save, without the network; a cover the device has not fetched yet comes with the next sync.

@@ -85,8 +85,8 @@ OPDS server.
 
 ## Web Interface
 
-The browser page has four tabs along the top: **Home**, **File Manager**,
-**Settings**, and **Fonts**.
+The browser page has five tabs along the top: **Home**, **File Manager**,
+**Settings**, **Fonts**, and **Home Screen**.
 
 ### Home
 
@@ -161,6 +161,17 @@ See [SD Card Fonts](./sd-card-fonts.md) and [Scalable Fonts](./scalable-fonts.md
 
 Installed fonts appear in **Settings > Reader > Font Options > Font Family**.
 If one is missing, leave and reopen Settings, or restart the reader.
+
+### Home Screen
+
+The Home Screen tab edits the pages of the BookOrbit theme's Home screen, like
+**Menu > Customize** on the reader: add, name and delete pages after Home (up to
+five), pick each page's layout and the widget of every slot, a shelf's collection
+or SmartScope included, and draw up to five layouts of your own by selecting a cell
+and the size of the tile it starts. Beside the page, the reader draws a preview
+with its own data, a little after each change. **Save** writes everything at
+once; Home shows it the next time it opens. See
+[BookOrbit Home](./reader-features.md#bookorbit-home).
 
 ## Security Notes
 

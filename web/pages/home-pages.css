@@ -1,0 +1,61 @@
+h2 {
+  color: var(--title-color);
+  margin-top: 0;
+  font-size: 1.15em;
+  font-weight: 600;
+}
+.hp-note { color: var(--label-color); font-size: 0.9em; margin: 0 0 12px; }
+.hp-warn { color: var(--danger-color); }
+.hp-tabs, .hp-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+.hp-tab {
+  padding: 6px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--font-color);
+  font: inherit;
+  cursor: pointer;
+}
+.hp-tab.on { border-color: var(--accent-color); background: var(--accent-soft); color: var(--accent-hover-color); font-weight: 600; }
+.hp-add { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.hp-add input, .hp-row input { width: 10em; }
+.hp-end { margin-left: auto; }
+.hp-split { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: start; }
+.hp-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(6, 64px);
+  gap: 6px;
+  margin-top: 8px;
+}
+.hp-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.hp-slot select { width: 100%; min-width: 0; font-size: 0.85em; padding: 4px 28px 4px 6px; background-position: right 6px center; }
+.hp-size { font-size: 0.75em; color: var(--label-color); font-variant-numeric: tabular-nums; }
+.hp-draw { position: relative; }
+.hp-cell {
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  z-index: 1;
+}
+.hp-cell.on { border: 2px solid var(--accent-color); background: var(--accent-soft); }
+.hp-tile { pointer-events: none; background: var(--accent-color-10); align-items: center; justify-content: center; z-index: 0; }
+.hp-tile .hp-size { font-size: 1em; font-weight: 600; color: var(--font-color); }
+.hp-preview { display: flex; flex-direction: column; gap: 6px; width: 240px; }
+.hp-preview img { width: 240px; aspect-ratio: 3 / 5; border: 1px solid var(--border-color); background: #fff; object-fit: contain; }
+.hp-save { display: flex; justify-content: flex-end; margin: 12px 0; }
+@media (max-width: 640px) {
+  .hp-split { grid-template-columns: 1fr; }
+  .hp-preview { width: auto; align-items: center; }
+  .hp-grid { grid-template-rows: repeat(6, 56px); }
+}

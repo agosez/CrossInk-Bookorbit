@@ -9,6 +9,9 @@
 #include <string>
 #include <vector>
 
+class GfxRenderer;
+class MappedInputManager;
+
 // Structure to hold file information
 struct FileInfo {
   String name;
@@ -73,6 +76,17 @@ class CrossPointWebServer {
     uploadCancelContext = context;
   }
 
+  // Borrowed by the portal's Home Screen preview, which draws into the framebuffer under
+  // the render lock; repaint then asks the owner to draw its own screen again. Without
+  // them, the page offers no preview.
+  using RepaintRequest = void (*)(void*);
+  void setHomePreview(GfxRenderer* renderer, const MappedInputManager* input, RepaintRequest repaint, void* context) {
+    previewRenderer = renderer;
+    previewInput = input;
+    previewRepaint = repaint;
+    previewContext = context;
+  }
+
   // Get the port number
   uint16_t getPort() const { return port; }
 
@@ -89,6 +103,10 @@ class CrossPointWebServer {
   void answerDiscovery() const;
   UploadCancelCheck uploadCancelCheck = nullptr;
   void* uploadCancelContext = nullptr;
+  GfxRenderer* previewRenderer = nullptr;
+  const MappedInputManager* previewInput = nullptr;
+  RepaintRequest previewRepaint = nullptr;
+  void* previewContext = nullptr;
   bool dropUploadIfCancelled() const;
   void abortUpload(UploadState& state, const char* error = "Upload aborted") const;
   void abortFontUpload();
@@ -129,6 +147,7 @@ class CrossPointWebServer {
   void handlePostStatusBars();
 
   // Font management handlers
+  void handleHomePagesPage() const;
   void handleFontsPage() const;
   void handleFontList() const;
   void handleFontUpload();

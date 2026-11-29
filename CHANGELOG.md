@@ -12,6 +12,7 @@ Based on CrossInk v2.0.0.
 ### Added
 
 - The BookOrbit Home theme's pages can be customised from **Menu > Customize**. **Edit this page** rearranges the page on screen: choose one of eleven layouts and the widget in each slot, any widget fitting any slot. **Reset this page** brings back its original tiles. Pages can be added after the one on screen, up to five, empty or like the Library and Statistics pages, then named, renamed and deleted, Home excepted; and up to five layouts of your own can be drawn tile by tile in **Layouts**, then chosen like the eleven others. Each shelf lists its own source, chosen in the same list: Discover, Recently added, Want to Read, or one of your collections or SmartScopes, picked from the lists BookOrbit Sync > Home > Refresh lists fetched; the pages list up to six different shelves together, and saving a new one syncs Home straight away. See [BookOrbit Home](docs/reader-features.md#bookorbit-home).
+- The web portal has a **Home Screen** tab that edits the BookOrbit Home's pages and layouts from a computer or phone, everything **Menu > Customize** does, with a preview the reader draws itself, with its own data, as you go. See [Web Interface](docs/webserver.md#home-screen).
 
 ### Changed
 
