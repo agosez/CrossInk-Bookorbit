@@ -1176,8 +1176,6 @@ STR_SENDING_HIGHLIGHTS: "Адпраўка вылучэнняў на сервер
 STR_HIGHLIGHTS_SYNCED: "Вылучэнні сінхранізаваны"
 STR_HIGHLIGHTS_RECEIVED_FORMAT: "Атрымана: дададзена %d, выдалена %d"
 STR_HIGHLIGHTS_SENT_FORMAT: "Адпраўлена: дададзена %d, выдалена %d"
-STR_HOME_TOP_SHELF: "Верхняя паліца"
-STR_HOME_BOTTOM_SHELF: "Ніжняя паліца"
 STR_HOME_REFRESH_LISTS: "Абнавіць спісы"
 STR_HOME_SHELF_OPTIONS_FORMAT: "Калекцый: %u, scopes: %u"
 STR_ABOUT_UID: "UID"

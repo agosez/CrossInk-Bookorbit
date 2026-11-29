@@ -1,5 +1,5 @@
-// One of the two server shelves the BookOrbit settings choose: Discover, Recently added,
-// Want to read, a collection or a SmartScope.
+// A server shelf, the one its slot lists: Discover, Recently added, Want to read, a
+// collection or a SmartScope.
 #include <GfxRenderer.h>
 #include <I18n.h>
 
@@ -96,13 +96,14 @@ Rect shelfCoverSlot(const Rect& rect, const Size size) {
 }
 
 // The first cover, and how many more books the shelf holds.
-void drawShelfCell(const BookOrbitHomePageContext& context, const Rect& tile, const int index) {
+void drawShelfCell(const BookOrbitHomePageContext& context, const Rect& tile, const BookOrbitHomeShelfSource& source,
+                   const BookOrbitHomeShelf* fetched) {
   const BookOrbitHomeTiles& tiles = context.tiles;
-  const BookOrbitHomeShelf& shelf = context.model.snapshot->shelves[index];
   tiles.drawTileFrame(tile);
-  tiles.drawFitted(SMALL_FONT_ID, tile.x + kPad, tile.y + 6, BookOrbitHomeText::shelfTitle(shelf.source),
+  tiles.drawFitted(SMALL_FONT_ID, tile.x + kPad, tile.y + 6, BookOrbitHomeText::shelfTitle(source),
                    tile.width - 2 * kPad, true);
-  if (shelf.count == 0) return;
+  if (fetched == nullptr || fetched->count == 0) return;
+  const BookOrbitHomeShelf& shelf = *fetched;
   // A book row's cover, so that the cell shares its file with the bands.
   const Rect rowCover = BookOrbitHomeLayout::rowCoverRect(BookOrbitHomeLayout::bookRowRect(context.grid, tile, 0));
   const Rect slot{tile.x + kPad, tile.y + tile.height - 10 - rowCover.height, rowCover.width, rowCover.height};
@@ -121,25 +122,24 @@ class ShelfWidget final : public BookOrbitHomeWidget {
                 BookOrbitHomeStops& stops) const override;
   void addCovers(const BookOrbitHomeLayout::Grid& grid, const BookOrbitHomeTile& at,
                  BookOrbitHomeStore::CoverPlan& covers) const override;
-
-  // Which of the snapshot's shelves: 0 is the top one.
-  explicit constexpr ShelfWidget(const int shelf) : index(shelf) {}
-
- private:
-  int index;
 };
 
+// Titled by the slot's source, whose name is the freshest; a shelf chosen since the last
+// sync shows only its title until the next one.
 void ShelfWidget::draw(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at) const {
   const Rect& tile = at.rect;
   const GfxRenderer& renderer = context.renderer;
   const BookOrbitHomeTiles& tiles = context.tiles;
   const BookOrbitHomeSnapshot* snapshot = context.model.snapshot.get();
-  if (!snapshot) return tiles.drawTileFrame(tile);
+  if (!snapshot || at.shelf == nullptr) return tiles.drawTileFrame(tile);
+  const int index = context.model.shelfIndex(*at.shelf);
+  const BookOrbitHomeShelf* fetched = index >= 0 ? &snapshot->shelves[index] : nullptr;
   const Size size = at.size();
-  if (size == Size::S1x1) return drawShelfCell(context, tile, index);
-  const BookOrbitHomeShelf& shelf = snapshot->shelves[index];
-  const uint8_t onCardMask = context.model.shelfOnCard[index];
-  tiles.drawTileHeader(tile, BookOrbitHomeText::shelfTitle(shelf.source), &shelfIcon(shelf.source.kind));
+  if (size == Size::S1x1) return drawShelfCell(context, tile, *at.shelf, fetched);
+  tiles.drawTileHeader(tile, BookOrbitHomeText::shelfTitle(*at.shelf), &shelfIcon(at.shelf->kind));
+  if (fetched == nullptr) return;
+  const BookOrbitHomeShelf& shelf = *fetched;
+  const uint8_t onCardMask = context.model.shelfOnCard[static_cast<size_t>(index)];
 
   const int count = shelfBookCount(shelf, size);
   for (int i = 0; i < count; i++) {
@@ -165,10 +165,10 @@ void ShelfWidget::draw(const BookOrbitHomePageContext& context, const BookOrbitH
 
 void ShelfWidget::addStops(const BookOrbitHomePageContext& context, const BookOrbitHomeTile& at,
                            BookOrbitHomeStops& stops) const {
-  const BookOrbitHomeSnapshot* snapshot = context.model.snapshot.get();
-  if (!snapshot) return;
+  const int index = at.shelf != nullptr ? context.model.shelfIndex(*at.shelf) : -1;
+  if (index < 0) return;
   const Size size = at.size();
-  const int count = shelfBookCount(snapshot->shelves[index], size);
+  const int count = shelfBookCount(context.model.snapshot->shelves[index], size);
   if (size == Size::S1x1) {
     if (count > 0)
       stops.add(at.rect, kTileRadius, kRingOutset, Action::OpenCatalogBook, BookOrbitHomeModel::shelfArg(index, 0));
@@ -181,25 +181,22 @@ void ShelfWidget::addStops(const BookOrbitHomePageContext& context, const BookOr
   }
 }
 
-// The cell draws a book row's cover, like the bands.
+// The plan lists the shelf for the syncs to fetch. The cell draws a book row's cover, like
+// the bands.
 void ShelfWidget::addCovers(const BookOrbitHomeLayout::Grid& grid, const BookOrbitHomeTile& at,
                             BookOrbitHomeStore::CoverPlan& covers) const {
+  if (at.shelf == nullptr) return;
+  const int shelf = covers.addShelf(*at.shelf);
   const Size size = at.size();
   const Rect cover = size == Size::S1x1
                          ? BookOrbitHomeLayout::rowCoverRect(BookOrbitHomeLayout::bookRowRect(grid, at.rect, 0))
                          : shelfCoverSlot(shelfBookRect(grid, at, 0), size);
-  covers.add(index == 0 ? BookOrbitHomeStore::CoverPlan::List::Shelf1 : BookOrbitHomeStore::CoverPlan::List::Shelf2,
-             shelfBookSlots(size), cover.width, cover.height);
+  covers.add(BookOrbitHomeStore::CoverPlan::List::Shelf, shelfBookSlots(size), cover.width, cover.height, shelf);
 }
 
 }  // namespace
 
-const BookOrbitHomeWidget& BookOrbitHomeWidgets::shelf1() {
-  static constexpr ShelfWidget kWidget(0);
-  return kWidget;
-}
-
-const BookOrbitHomeWidget& BookOrbitHomeWidgets::shelf2() {
-  static constexpr ShelfWidget kWidget(1);
+const BookOrbitHomeWidget& BookOrbitHomeWidgets::shelf() {
+  static constexpr ShelfWidget kWidget;
   return kWidget;
 }

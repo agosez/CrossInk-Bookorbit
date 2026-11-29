@@ -54,6 +54,14 @@ void BookOrbitHomeTiles::drawTitleRow(const char* title, const int pageCount, co
   }
 }
 
+void BookOrbitHomeTiles::drawTitleRow(const char* title, const char* counter) const {
+  const int y = kTitleRowTop + UITheme::getTopStatusBarInset(renderer);
+  const int right = renderer.getScreenWidth() - kMargin;
+  const int counterWidth = renderer.getTextWidth(UI_12_FONT_ID, counter);
+  drawFitted(UI_12_FONT_ID, kMargin, y, title, right - counterWidth - 12 - kMargin, true);
+  drawRightAligned(UI_12_FONT_ID, right, y, counter, false);
+}
+
 void BookOrbitHomeTiles::drawFitted(const int fontId, const int x, const int y, const char* text, const int maxWidth,
                                     const bool bold, const bool black) const {
   const auto style = bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;

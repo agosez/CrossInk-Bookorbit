@@ -40,6 +40,7 @@
 #include "SavedItemsHomeActivity.h"
 #include "SilentRestart.h"
 #include "activities/browser/bookorbit/BookOrbitCatalogLink.h"
+#include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 #include "components/themes/bookorbit/BookOrbitHomeText.h"
 #include "components/themes/dashboard/DashboardTheme.h"
@@ -1145,6 +1146,14 @@ void HomeActivity::openMinimalMenu() {
 
 void HomeActivity::loopBookOrbitHome() {
   if (waitingForInitialFrontRelease()) return;
+  if (pendingEditorPopup != EditorPopup::None) {
+    showPendingEditorPopup();
+    return;
+  }
+  if (bookOrbitUi->drawing()) {
+    loopBookOrbitDrawing();
+    return;
+  }
   if (bookOrbitUi->editing()) {
     loopBookOrbitEditor();
     return;
@@ -1213,60 +1222,108 @@ void HomeActivity::loopBookOrbitHome() {
 
 namespace {
 // The Customize popup's choices, those that apply to the page on screen.
-enum class CustomizeChoice : uint8_t { Edit, Reset, Hide, ShowHidden };
+enum class CustomizeChoice : uint8_t { Edit, Rename, Reset, Add, Delete, Layouts };
 
-// The widget list's order: reading, then statistics, then the library.
-constexpr BookOrbitHomePages::Widget kPickerWidgets[] = {
-    BookOrbitHomePages::Widget::None,        BookOrbitHomePages::Widget::CurrentBook,
-    BookOrbitHomePages::Widget::AlsoReading, BookOrbitHomePages::Widget::Forecast,
-    BookOrbitHomePages::Widget::Highlight,   BookOrbitHomePages::Widget::Streak,
-    BookOrbitHomePages::Widget::Week,        BookOrbitHomePages::Widget::Goal,
-    BookOrbitHomePages::Widget::Year,        BookOrbitHomePages::Widget::TimeOfDay,
-    BookOrbitHomePages::Widget::Weekdays,    BookOrbitHomePages::Widget::Records,
-    BookOrbitHomePages::Widget::Activity,    BookOrbitHomePages::Widget::Badge,
-    BookOrbitHomePages::Widget::Shelf1,      BookOrbitHomePages::Widget::Shelf2,
-    BookOrbitHomePages::Widget::Catalog,     BookOrbitHomePages::Widget::Authors,
-    BookOrbitHomePages::Widget::Series,      BookOrbitHomePages::Widget::Card,
-    BookOrbitHomePages::Widget::BookOrbit,
+// A row of the widget list: a widget, or a shelf of that kind.
+struct PickerRow {
+  BookOrbitHomePages::Widget widget;
+  BookOrbitHomeShelfKind shelf;
 };
-constexpr int kPickerCount = static_cast<int>(sizeof(kPickerWidgets) / sizeof(kPickerWidgets[0]));
-static_assert(kPickerCount == static_cast<int>(BookOrbitHomePages::Widget::Count), "Every widget, and Empty");
+
+// The widget list's order: reading, then statistics, then the library, its shelves first.
+// Collection and SmartScope open the list of those the last refresh saved.
+constexpr PickerRow kPickerRows[] = {
+    {BookOrbitHomePages::Widget::None, {}},
+    {BookOrbitHomePages::Widget::CurrentBook, {}},
+    {BookOrbitHomePages::Widget::AlsoReading, {}},
+    {BookOrbitHomePages::Widget::Forecast, {}},
+    {BookOrbitHomePages::Widget::Highlight, {}},
+    {BookOrbitHomePages::Widget::Streak, {}},
+    {BookOrbitHomePages::Widget::Week, {}},
+    {BookOrbitHomePages::Widget::Goal, {}},
+    {BookOrbitHomePages::Widget::Year, {}},
+    {BookOrbitHomePages::Widget::TimeOfDay, {}},
+    {BookOrbitHomePages::Widget::Weekdays, {}},
+    {BookOrbitHomePages::Widget::Records, {}},
+    {BookOrbitHomePages::Widget::Activity, {}},
+    {BookOrbitHomePages::Widget::Badge, {}},
+    {BookOrbitHomePages::Widget::Shelf, BookOrbitHomeShelfKind::DISCOVER},
+    {BookOrbitHomePages::Widget::Shelf, BookOrbitHomeShelfKind::RECENTLY_ADDED},
+    {BookOrbitHomePages::Widget::Shelf, BookOrbitHomeShelfKind::WANT_TO_READ},
+    {BookOrbitHomePages::Widget::Shelf, BookOrbitHomeShelfKind::COLLECTION},
+    {BookOrbitHomePages::Widget::Shelf, BookOrbitHomeShelfKind::SMART_SCOPE},
+    {BookOrbitHomePages::Widget::Catalog, {}},
+    {BookOrbitHomePages::Widget::Authors, {}},
+    {BookOrbitHomePages::Widget::Series, {}},
+    {BookOrbitHomePages::Widget::Card, {}},
+    {BookOrbitHomePages::Widget::BookOrbit, {}},
+};
+constexpr int kPickerCount = static_cast<int>(sizeof(kPickerRows) / sizeof(kPickerRows[0]));
+static_assert(kPickerCount == static_cast<int>(BookOrbitHomePages::Widget::Count) - 1 + BOOKORBIT_HOME_SHELF_KIND_COUNT,
+              "Every widget, each kind of shelf, and Empty");
+
+// What a new page starts from, in the order the list offers them.
+constexpr BookOrbitHomePages::Template kNewPageTemplates[] = {
+    BookOrbitHomePages::Template::Empty, BookOrbitHomePages::Template::Library, BookOrbitHomePages::Template::Stats};
+constexpr int kNewPageTemplateCount = static_cast<int>(sizeof(kNewPageTemplates) / sizeof(kNewPageTemplates[0]));
+
+// The tile sizes a layout's cell takes, as the widgets draw them.
+struct TileSize {
+  uint8_t columns;
+  uint8_t rows;
+};
+constexpr TileSize kTileSizes[] = {{1, 1}, {2, 1}, {4, 1}, {2, 2}, {4, 2}};
+constexpr int kTileSizeCount = static_cast<int>(sizeof(kTileSizes) / sizeof(kTileSizes[0]));
 }  // namespace
 
-// Opens over the menu, which closes once a choice is made.
+// Opens over the menu, which closes once a choice is made. Every choice but Edit and
+// Reset opens a list or the keyboard once the popup has closed.
 void HomeActivity::openBookOrbitCustomize() {
   if (!bookOrbitUi) return;
-  std::array<CustomizeChoice, 4> choices{};
-  std::array<const char*, 4> labels{};
+  std::array<CustomizeChoice, 6> choices{};
+  std::array<const char*, 6> labels{};
   int count = 0;
   const auto offer = [&](const CustomizeChoice choice, const StrId label) {
     choices[static_cast<size_t>(count)] = choice;
     labels[static_cast<size_t>(count++)] = I18N.get(label);
   };
   offer(CustomizeChoice::Edit, StrId::STR_HOME_EDIT_PAGE);
+  if (!bookOrbitUi->isHomePage()) offer(CustomizeChoice::Rename, StrId::STR_HOME_RENAME_PAGE);
   if (bookOrbitUi->pageCustomised()) offer(CustomizeChoice::Reset, StrId::STR_HOME_RESET_PAGE);
-  if (bookOrbitUi->canHidePage()) offer(CustomizeChoice::Hide, StrId::STR_HOME_HIDE_PAGE);
-  if (bookOrbitUi->hasHiddenPages()) offer(CustomizeChoice::ShowHidden, StrId::STR_HOME_SHOW_HIDDEN_PAGES);
+  if (bookOrbitUi->canAddPage()) offer(CustomizeChoice::Add, StrId::STR_HOME_ADD_PAGE);
+  if (!bookOrbitUi->isHomePage()) offer(CustomizeChoice::Delete, StrId::STR_HOME_DELETE_PAGE);
+  offer(CustomizeChoice::Layouts, StrId::STR_HOME_LAYOUTS);
   quickActionsPopup.show(tr(STR_HOME_CUSTOMIZE), labels.data(), count, 0, [this, choices](const int index) {
     minimalMenuOpen = false;
     minimalHomeNavIndex = -1;
-    {
-      RenderLock lock;
-      switch (choices[static_cast<size_t>(index)]) {
-        case CustomizeChoice::Edit:
-          bookOrbitUi->startEditing();
-          break;
-        case CustomizeChoice::Reset:
-          bookOrbitUi->resetPage();
-          break;
-        case CustomizeChoice::Hide:
-          bookOrbitUi->hidePage();
-          break;
-        case CustomizeChoice::ShowHidden:
-          bookOrbitUi->showHiddenPages();
-          break;
+    switch (choices[static_cast<size_t>(index)]) {
+      case CustomizeChoice::Edit: {
+        RenderLock lock;
+        bookOrbitUi->startEditing();
+        break;
       }
-      if (!bookOrbitUi->editing()) reloadBookOrbitPages();
+      case CustomizeChoice::Reset: {
+        {
+          RenderLock lock;
+          bookOrbitUi->resetPage();
+          reloadBookOrbitPages();
+        }
+        // A page reset to the settings' shelves can list one not fetched.
+        if (syncNewBookOrbitShelves()) return;
+        break;
+      }
+      case CustomizeChoice::Rename:
+        pendingEditorPopup = EditorPopup::RenamePage;
+        break;
+      case CustomizeChoice::Add:
+        pendingEditorPopup = EditorPopup::NewPage;
+        break;
+      case CustomizeChoice::Delete:
+        pendingEditorPopup = EditorPopup::DeletePage;
+        break;
+      case CustomizeChoice::Layouts:
+        pendingEditorPopup = EditorPopup::Layouts;
+        break;
     }
     requestUpdate();
   });
@@ -1333,26 +1390,340 @@ void HomeActivity::openBookOrbitWidgetPicker(const int slot) {
   std::array<const char*, kPickerCount> labels{};
   int current = 0;
   const BookOrbitHomePages::Widget shown = bookOrbitUi->slotWidget(slot);
+  const BookOrbitHomeShelfSource* shelf = bookOrbitUi->slotShelf(slot);
   for (int i = 0; i < kPickerCount; i++) {
-    labels[static_cast<size_t>(i)] = I18N.get(BookOrbitHomeText::widgetName(kPickerWidgets[i]));
-    if (kPickerWidgets[i] == shown) current = i;
+    const PickerRow& row = kPickerRows[i];
+    const bool isShelf = row.widget == BookOrbitHomePages::Widget::Shelf;
+    labels[static_cast<size_t>(i)] =
+        I18N.get(isShelf ? BookOrbitHomeText::shelfKindName(row.shelf) : BookOrbitHomeText::widgetName(row.widget));
+    if (row.widget == shown && (!isShelf || (shelf != nullptr && shelf->kind == row.shelf))) current = i;
   }
   quickActionsPopup.show(tr(STR_HOME_WIDGET), labels.data(), kPickerCount, current, [this, slot](const int index) {
-    {
+    const PickerRow& row = kPickerRows[index];
+    if (row.widget != BookOrbitHomePages::Widget::Shelf) {
       RenderLock lock;
-      bookOrbitUi->setSlotWidget(slot, kPickerWidgets[index]);
+      bookOrbitUi->setSlotWidget(slot, row.widget);
+    } else if (isNamedHomeShelfKind(row.shelf)) {
+      pendingEditorPopup =
+          row.shelf == BookOrbitHomeShelfKind::COLLECTION ? EditorPopup::Collections : EditorPopup::SmartScopes;
+      pendingEditorSlot = slot;
+    } else {
+      BookOrbitHomeShelfSource source;
+      source.kind = row.shelf;
+      chooseBookOrbitShelf(slot, source);
     }
     requestUpdate();
   });
   requestUpdate();
 }
 
+// The collections or SmartScopes the last refresh saved, the slot's own selected, then
+// a refresh of the lists, which saves the page before its network boot.
+void HomeActivity::openBookOrbitShelfList(const int slot, const BookOrbitHomeShelfKind kind) {
+  BookOrbitHomeStore::loadShelfOptions(kind, shelfOptions);
+  const bool canRefresh = BOOKORBIT_STORE.hasCredentials();
+  // Pointers into shelfOptions and the translations, which the popup copies: 260 bytes of
+  // stack for the longest list, on the main loop.
+  std::array<const char*, BookOrbitHomeStore::MAX_SHELF_OPTIONS + 1> labels{};
+  const BookOrbitHomeShelfSource* shown = bookOrbitUi->slotShelf(slot);
+  int count = 0;
+  int current = 0;
+  for (const BookOrbitHomeShelfSource& option : shelfOptions) {
+    if (shown != nullptr && shown->sameAs(option)) current = count;
+    labels[static_cast<size_t>(count++)] = option.name[0] != '\0' ? option.name : option.id;
+  }
+  const int options = count;
+  if (canRefresh) labels[static_cast<size_t>(count++)] = tr(STR_HOME_REFRESH_LISTS);
+  const char* title = kind == BookOrbitHomeShelfKind::COLLECTION ? tr(STR_HOME_COLLECTION) : tr(STR_HOME_SMART_SCOPE);
+  quickActionsPopup.show(title, labels.data(), count, current, [this, slot, options](const int index) {
+    if (index < options) {
+      const BookOrbitHomeShelfSource source = shelfOptions[static_cast<size_t>(index)];
+      std::vector<BookOrbitHomeShelfSource>().swap(shelfOptions);
+      chooseBookOrbitShelf(slot, source);
+      requestUpdate();
+      return;
+    }
+    std::vector<BookOrbitHomeShelfSource>().swap(shelfOptions);
+    {
+      RenderLock lock;
+      bookOrbitUi->finishEditing();
+    }
+    LOG_INF("HOME", "Refreshing the shelf lists from Customize");
+    silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_SHELVES);
+  });
+  if (options > 0) quickActionsPopup.setDividerAfterOption(options - 1);
+  requestUpdate();
+}
+
+// Called from a popup's callback: a refusal opens its message once that popup has closed.
+void HomeActivity::chooseBookOrbitShelf(const int slot, const BookOrbitHomeShelfSource& source) {
+  bool chosen = false;
+  {
+    RenderLock lock;
+    chosen = bookOrbitUi->setSlotShelf(slot, source);
+  }
+  if (!chosen) pendingEditorPopup = EditorPopup::ShelfLimit;
+}
+
+void HomeActivity::showPendingEditorPopup() {
+  const EditorPopup popup = pendingEditorPopup;
+  pendingEditorPopup = EditorPopup::None;
+  switch (popup) {
+    case EditorPopup::Collections:
+      return openBookOrbitShelfList(pendingEditorSlot, BookOrbitHomeShelfKind::COLLECTION);
+    case EditorPopup::SmartScopes:
+      return openBookOrbitShelfList(pendingEditorSlot, BookOrbitHomeShelfKind::SMART_SCOPE);
+    case EditorPopup::ShelfLimit:
+      return showBookOrbitMessage(StrId::STR_HOME_SHELF_LIMIT);
+    case EditorPopup::NewPage:
+      return openBookOrbitNewPage();
+    case EditorPopup::NamePage:
+      return openBookOrbitPageName(false);
+    case EditorPopup::RenamePage:
+      return openBookOrbitPageName(true);
+    case EditorPopup::DeletePage:
+      return openBookOrbitPageDeletion();
+    case EditorPopup::Layouts:
+      return openBookOrbitLayouts();
+    case EditorPopup::LayoutActions:
+      return openBookOrbitLayoutActions(pendingEditorLayout);
+    case EditorPopup::LayoutInUse:
+      return showBookOrbitMessage(StrId::STR_HOME_LAYOUT_IN_USE);
+    case EditorPopup::TileLimit:
+      return showBookOrbitMessage(StrId::STR_HOME_TILE_LIMIT);
+    case EditorPopup::None:
+      break;
+  }
+}
+
+void HomeActivity::showBookOrbitMessage(const StrId message) {
+  const char* ok = tr(STR_OK);
+  quickActionsPopup.show(I18N.get(message), &ok, 1, 0, [](int) {});
+  requestUpdate();
+}
+
 // Saves a changed page, then lays the pages out again; the covers it draws at a new size
 // are prepared by the next render, Wi-Fi off.
 void HomeActivity::finishBookOrbitEdit() {
+  bool saved = false;
   {
     RenderLock lock;
-    if (bookOrbitUi->finishEditing()) reloadBookOrbitPages();
+    saved = bookOrbitUi->finishEditing();
+    if (saved) reloadBookOrbitPages();
+  }
+  if (saved && syncNewBookOrbitShelves()) return;
+  requestUpdate();
+}
+
+// A page now lists a shelf the snapshot lacks: the Home's sync fetches it at once, rather
+// than its title waiting alone until the next sleep. True when that restart is under way.
+bool HomeActivity::syncNewBookOrbitShelves() {
+  if (!BOOKORBIT_STORE.hasCredentials() || bookOrbitUi->shelvesSynced()) return false;
+  LOG_INF("HOME", "Home shelves changed: syncing the Home");
+  return silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH);
+}
+
+// What the new page starts from: the templates a page of which would show now.
+void HomeActivity::openBookOrbitNewPage() {
+  std::array<BookOrbitHomePages::Template, kNewPageTemplateCount> templates{};
+  std::array<const char*, kNewPageTemplateCount> labels{};
+  int count = 0;
+  for (const BookOrbitHomePages::Template origin : kNewPageTemplates) {
+    if (!bookOrbitUi->templateShown(origin)) continue;
+    templates[static_cast<size_t>(count)] = origin;
+    labels[static_cast<size_t>(count++)] = origin == BookOrbitHomePages::Template::Library ? tr(STR_LIBRARY)
+                                           : origin == BookOrbitHomePages::Template::Stats ? tr(STR_HOME_STATS)
+                                                                                           : tr(STR_HOME_EMPTY_PAGE);
+  }
+  quickActionsPopup.show(tr(STR_HOME_NEW_PAGE), labels.data(), count, 0, [this, templates](const int index) {
+    pendingPageTemplate = templates[static_cast<size_t>(index)];
+    pendingEditorPopup = EditorPopup::NamePage;
+    requestUpdate();
+  });
+  requestUpdate();
+}
+
+// The keyboard, from the page's name or the new page's. A new page is added once named,
+// after the one on screen, which it replaces there; one started empty opens in the
+// editor. Back on the keyboard adds nothing.
+void HomeActivity::openBookOrbitPageName(const bool renaming) {
+  char name[BookOrbitHomePages::kNameSize];
+  if (renaming) {
+    bookOrbitUi->pageName(bookOrbitUi->pageOnScreen(), name, sizeof(name));
+  } else {
+    bookOrbitUi->newPageName(pendingPageTemplate, name, sizeof(name));
+  }
+  const BookOrbitHomePages::Template origin = pendingPageTemplate;
+  startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_HOME_PAGE_NAME), name,
+                                                                 BookOrbitHomePages::kNameSize - 1, InputType::Text),
+                         [this, renaming, origin](const ActivityResult& result) {
+                           if (result.isCancelled || !bookOrbitUi) return;
+                           const std::string& text = std::get<KeyboardResult>(result.data).text;
+                           bool added = false;
+                           {
+                             RenderLock lock;
+                             if (renaming) {
+                               bookOrbitUi->renamePage(text.c_str());
+                             } else {
+                               const int page = bookOrbitUi->addPage(origin, text.c_str());
+                               added = page >= 0;
+                               if (added) {
+                                 reloadBookOrbitPages();
+                                 bookOrbitUi->showPage(page);
+                                 if (origin == BookOrbitHomePages::Template::Empty) bookOrbitUi->startEditing();
+                               }
+                             }
+                           }
+                           // A Library page lists the settings' shelves, which can be new to the snapshot.
+                           if (added && !bookOrbitUi->editing() && syncNewBookOrbitShelves()) return;
+                           requestUpdate();
+                         });
+}
+
+// Asked first, Cancel selected: the page's widgets go with it.
+void HomeActivity::openBookOrbitPageDeletion() {
+  char name[BookOrbitHomePages::kNameSize];
+  bookOrbitUi->pageName(bookOrbitUi->pageOnScreen(), name, sizeof(name));
+  const std::array<const char*, 2> labels{tr(STR_HOME_DELETE_PAGE), tr(STR_CANCEL)};
+  quickActionsPopup.show(name, labels.data(), static_cast<int>(labels.size()), 1, [this](const int index) {
+    if (index == 0) {
+      RenderLock lock;
+      bookOrbitUi->deletePage();
+      reloadBookOrbitPages();
+    }
+    requestUpdate();
+  });
+  requestUpdate();
+}
+
+// The layouts drawn so far, then a new one while there is room.
+void HomeActivity::openBookOrbitLayouts() {
+  constexpr int kLayouts = BookOrbitHomePages::kMaxCustomLayouts;
+  std::array<std::array<char, 24>, kLayouts> names{};
+  std::array<int, kLayouts + 1> indices{};
+  std::array<const char*, kLayouts + 1> labels{};
+  int count = 0;
+  for (int i = 0; i < kLayouts; i++) {
+    if (!bookOrbitUi->customLayoutExists(i)) continue;
+    BookOrbitHomeUi::customLayoutName(i, names[static_cast<size_t>(count)].data(), names[0].size());
+    indices[static_cast<size_t>(count)] = i;
+    labels[static_cast<size_t>(count)] = names[static_cast<size_t>(count)].data();
+    count++;
+  }
+  const int drawn = count;
+  if (bookOrbitUi->canAddLayout()) {
+    indices[static_cast<size_t>(count)] = -1;
+    labels[static_cast<size_t>(count++)] = tr(STR_HOME_NEW_LAYOUT);
+  }
+  quickActionsPopup.show(tr(STR_HOME_LAYOUTS), labels.data(), count, 0, [this, indices, drawn](const int index) {
+    const int layout = indices[static_cast<size_t>(index)];
+    if (index < drawn) {
+      pendingEditorLayout = layout;
+      pendingEditorPopup = EditorPopup::LayoutActions;
+      requestUpdate();
+      return;
+    }
+    startBookOrbitDrawing(-1);
+  });
+  if (drawn > 0 && count > drawn) quickActionsPopup.setDividerAfterOption(drawn - 1);
+  requestUpdate();
+}
+
+void HomeActivity::openBookOrbitLayoutActions(const int index) {
+  char title[24];
+  BookOrbitHomeUi::customLayoutName(index, title, sizeof(title));
+  const std::array<const char*, 2> labels{tr(STR_HOME_EDIT_TILES), tr(STR_HOME_DELETE_LAYOUT)};
+  quickActionsPopup.show(title, labels.data(), static_cast<int>(labels.size()), 0, [this, index](const int choice) {
+    if (choice == 0) return startBookOrbitDrawing(index);
+    if (bookOrbitUi->layoutInUse(index)) {
+      pendingEditorPopup = EditorPopup::LayoutInUse;
+    } else {
+      RenderLock lock;
+      bookOrbitUi->deleteLayout(index);
+    }
+    requestUpdate();
+  });
+  requestUpdate();
+}
+
+void HomeActivity::startBookOrbitDrawing(const int index) {
+  {
+    RenderLock lock;
+    if (!bookOrbitUi->startDrawing(index)) LOG_ERR("HOME", "Cannot draw custom layout %d", index + 1);
+  }
+  requestUpdate();
+}
+
+// The four buttons move over the cells; Confirm or a tap on a cell chooses the tile
+// there, and Back or the footer's middle ends the drawing.
+void HomeActivity::loopBookOrbitDrawing() {
+  int tapped = -1;
+  if (mappedInput.wasItemTapped(tapped)) {
+    if (tapped == BookOrbitHomeUi::TAP_DONE) {
+      finishBookOrbitDrawing();
+    } else if (const auto* stop = bookOrbitUi->stopAt(tapped)) {
+      openBookOrbitTileSizes(stop->arg);
+    }
+    return;
+  }
+  if (mappedInput.wasPressed(MappedInputManager::Button::Back)) backPressSeen = true;
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back) && backPressSeen) {
+    finishBookOrbitDrawing();
+    return;
+  }
+  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    if (const auto* stop = bookOrbitUi->selectedStop()) openBookOrbitTileSizes(stop->arg);
+    return;
+  }
+  const auto moveCell = [this](const int columns, const int rows) {
+    {
+      RenderLock lock;
+      bookOrbitUi->moveCell(columns, rows);
+    }
+    requestUpdate();
+  };
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [&] { moveCell(-1, 0); });
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [&] { moveCell(1, 0); });
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [&] { moveCell(0, -1); });
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [&] { moveCell(0, 1); });
+}
+
+// The sizes, the cell's tile's selected, then its removal.
+void HomeActivity::openBookOrbitTileSizes(const int cell) {
+  const BookOrbitHomePages::Slot tile = bookOrbitUi->cellTile(cell);
+  std::array<std::array<char, 8>, kTileSizeCount> sizes{};
+  std::array<const char*, kTileSizeCount + 1> labels{};
+  int current = 0;
+  for (int i = 0; i < kTileSizeCount; i++) {
+    const TileSize& size = kTileSizes[i];
+    BookOrbitHomeText::formatTileSize(size.columns, size.rows, sizes[static_cast<size_t>(i)].data(), sizes[0].size());
+    labels[static_cast<size_t>(i)] = sizes[static_cast<size_t>(i)].data();
+    if (size.columns == tile.columns && size.rows == tile.rows) current = i;
+  }
+  int count = kTileSizeCount;
+  if (tile.columns > 0) labels[static_cast<size_t>(count++)] = tr(STR_HOME_REMOVE_TILE);
+  quickActionsPopup.show(tr(STR_HOME_TILE_SIZE), labels.data(), count, current, [this, cell](const int index) {
+    bool placed = true;
+    {
+      RenderLock lock;
+      if (index < kTileSizeCount) {
+        placed = bookOrbitUi->placeTile(cell, kTileSizes[index].columns, kTileSizes[index].rows);
+      } else {
+        bookOrbitUi->removeTile(cell);
+      }
+    }
+    if (!placed) pendingEditorPopup = EditorPopup::TileLimit;
+    requestUpdate();
+  });
+  if (count > kTileSizeCount) quickActionsPopup.setDividerAfterOption(kTileSizeCount - 1);
+  requestUpdate();
+}
+
+// Saves a changed layout; the pages it lays out draw their covers at their new sizes.
+void HomeActivity::finishBookOrbitDrawing() {
+  {
+    RenderLock lock;
+    if (bookOrbitUi->finishDrawing()) reloadBookOrbitPages();
   }
   requestUpdate();
 }
@@ -1427,7 +1798,16 @@ void HomeActivity::loadBookOrbitThumbnails() {
     renderer.displayBuffer();
   };
   using CoverPlan = BookOrbitHomeStore::CoverPlan;
-  const CoverPlan plan = bookOrbitUi->coverPlan();
+  // About 600 bytes, beside the EPUB loads below on the loop task's stack.
+  const auto planned = makeUniqueNoThrow<CoverPlan>();
+  if (!planned) {
+    LOG_ERR("HOME", "Cannot allocate the cover plan (%u bytes)", static_cast<unsigned>(sizeof(CoverPlan)));
+    recentsLoaded = true;
+    recentsLoading = false;
+    return;
+  }
+  bookOrbitUi->coverPlan(*planned);
+  const CoverPlan& plan = *planned;
   const int count = std::min(static_cast<int>(recentBooks.size()), BookOrbitHomeUi::MAX_BOOKS);
   // The recent books a planned size draws: the first at the current book's sizes, the
   // others at the rows'. The shelves are the server's.

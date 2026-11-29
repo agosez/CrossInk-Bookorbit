@@ -23,11 +23,13 @@ struct BookOrbitHomePageContext {
 // The five tile sizes a layout gives, in columns by rows of the grid.
 enum class BookOrbitHomeSize : uint8_t { S1x1, S2x1, S2x2, S4x1, S4x2 };
 
-// Where a widget goes: its rect on screen and its size in grid cells.
+// Where a widget goes: its rect on screen, its size in grid cells, and for a shelf the
+// source its slot lists.
 struct BookOrbitHomeTile {
   Rect rect;
   uint8_t columns;
   uint8_t rows;
+  const BookOrbitHomeShelfSource* shelf = nullptr;
 
   BookOrbitHomeSize size() const {
     if (columns >= 4) return rows >= 2 ? BookOrbitHomeSize::S4x2 : BookOrbitHomeSize::S4x1;

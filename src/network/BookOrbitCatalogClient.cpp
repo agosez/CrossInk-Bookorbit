@@ -413,7 +413,8 @@ bool BookOrbitCatalogClient::fetchHomeDashboard(BookOrbitHomeSnapshot& out, HalF
   out.badgeProgress = nextBadge["currentProgress"] | 0;
   out.continueCount = static_cast<uint8_t>(readBooks(doc["continueReading"].as<JsonArrayConst>(), out.continueReading,
                                                      BookOrbitHomeSnapshot::CONTINUE_COUNT));
-  for (BookOrbitHomeShelf& shelf : out.shelves) {
+  for (int i = 0; i < out.shelfCount && i < BookOrbitHomeSnapshot::SHELVES; i++) {
+    BookOrbitHomeShelf& shelf = out.shelves[i];
     if (shelf.source.kind != BookOrbitHomeShelfKind::DISCOVER) continue;
     shelf.count = static_cast<uint8_t>(
         readBooks(doc["discover"].as<JsonArrayConst>(), shelf.books, BookOrbitHomeShelf::BOOK_COUNT));

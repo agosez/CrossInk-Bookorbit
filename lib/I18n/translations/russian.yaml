@@ -1176,8 +1176,6 @@ STR_SENDING_HIGHLIGHTS: "Отправка выделений на сервер..
 STR_HIGHLIGHTS_SYNCED: "Выделения синхронизированы"
 STR_HIGHLIGHTS_RECEIVED_FORMAT: "Получено: добавлено %d, удалено %d"
 STR_HIGHLIGHTS_SENT_FORMAT: "Отправлено: добавлено %d, удалено %d"
-STR_HOME_TOP_SHELF: "Верхняя полка"
-STR_HOME_BOTTOM_SHELF: "Нижняя полка"
 STR_HOME_REFRESH_LISTS: "Обновить списки"
 STR_HOME_SHELF_OPTIONS_FORMAT: "Коллекций: %u, scopes: %u"
 STR_ABOUT_UID: "UID"

@@ -6,19 +6,20 @@
 
 #include "components/themes/BaseTheme.h"
 
-void BookOrbitHomeStops::reset(const bool hasLibrary, const bool hasStats) {
+void BookOrbitHomeStops::reset(const std::array<bool, MAX_PAGES>& shown) {
   availablePages = 0;
-  pages[availablePages++] = Page::Home;
-  if (hasLibrary) pages[availablePages++] = Page::Library;
-  if (hasStats) pages[availablePages++] = Page::Stats;
+  pages[static_cast<size_t>(availablePages++)] = 0;
+  for (int page = 1; page < MAX_PAGES; page++) {
+    if (shown[static_cast<size_t>(page)]) pages[static_cast<size_t>(availablePages++)] = static_cast<uint8_t>(page);
+  }
 
   stopCount = 0;
   currentPage = std::min(currentPage, availablePages - 1);
   selection = 0;
 }
 
-void BookOrbitHomeStops::startPage(const Page page) {
-  pageFirstStop[static_cast<size_t>(page)] = static_cast<uint8_t>(stopCount);
+void BookOrbitHomeStops::startPage(const int page) {
+  pageFirstStop[static_cast<size_t>(std::clamp(page, 0, MAX_PAGES))] = static_cast<uint8_t>(stopCount);
 }
 
 void BookOrbitHomeStops::add(const Rect& rect, const int radius, const int ringOutset, const Action action,
@@ -38,8 +39,16 @@ void BookOrbitHomeStops::add(const Rect& rect, const int radius, const int ringO
   stop.arg = static_cast<uint8_t>(arg);
 }
 
-BookOrbitHomeStops::Page BookOrbitHomeStops::pageAt(const int index) const {
+int BookOrbitHomeStops::pageAt(const int index) const {
   return pages[static_cast<size_t>(std::clamp(index, 0, availablePages - 1))];
+}
+
+void BookOrbitHomeStops::showPage(const int page) {
+  const auto end = pages.cbegin() + availablePages;
+  const auto found = std::find(pages.cbegin(), end, page);
+  if (found == end) return;
+  currentPage = static_cast<int>(found - pages.cbegin());
+  selection = 0;
 }
 
 int BookOrbitHomeStops::pageFirstStopIndex(const int pageIndex) const {
@@ -47,7 +56,7 @@ int BookOrbitHomeStops::pageFirstStopIndex(const int pageIndex) const {
 }
 
 int BookOrbitHomeStops::pageStopCount(const int pageIndex) const {
-  const size_t id = static_cast<size_t>(pageAt(pageIndex));
+  const auto id = static_cast<size_t>(pageAt(pageIndex));
   return pageFirstStop[id + 1] - pageFirstStop[id];
 }
 

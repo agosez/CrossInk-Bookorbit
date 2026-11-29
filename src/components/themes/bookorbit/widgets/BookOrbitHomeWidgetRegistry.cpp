@@ -34,10 +34,8 @@ const BookOrbitHomeWidget* find(const BookOrbitHomePages::Widget widget) {
       return &highlight();
     case Widget::Badge:
       return &badge();
-    case Widget::Shelf1:
-      return &shelf1();
-    case Widget::Shelf2:
-      return &shelf2();
+    case Widget::Shelf:
+      return &shelf();
     case Widget::Catalog:
       return &catalog();
     case Widget::Authors:

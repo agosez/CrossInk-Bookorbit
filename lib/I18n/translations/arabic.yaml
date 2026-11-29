@@ -1176,8 +1176,6 @@ STR_SENDING_HIGHLIGHTS: "جارٍ إرسال التمييزات إلى الخا�
 STR_HIGHLIGHTS_SYNCED: "تمت مزامنة التمييزات"
 STR_HIGHLIGHTS_RECEIVED_FORMAT: "المستلَم: أُضيف %d، حُذف %d"
 STR_HIGHLIGHTS_SENT_FORMAT: "المرسَل: أُضيف %d، حُذف %d"
-STR_HOME_TOP_SHELF: "الرف العلوي"
-STR_HOME_BOTTOM_SHELF: "الرف السفلي"
 STR_HOME_REFRESH_LISTS: "تحديث القوائم"
 STR_HOME_SHELF_OPTIONS_FORMAT: "المجموعات: %u، scopes: %u"
 STR_ABOUT_UID: "UID"

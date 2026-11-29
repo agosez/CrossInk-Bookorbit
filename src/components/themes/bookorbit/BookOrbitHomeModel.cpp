@@ -117,8 +117,9 @@ void BookOrbitHomeModel::computeRows() {
   const int continueCount = std::min<int>(snapshot->continueCount, OnCard::CONTINUE);
   for (int i = 0; i < continueCount; i++) onCard.ids[onCard.count++] = snapshot->continueReading[i].id;
   onCard.continueCount = onCard.count;
+  const int shelfCount = std::min<int>(snapshot->shelfCount, BookOrbitHomeSnapshot::SHELVES);
   std::array<size_t, BookOrbitHomeSnapshot::SHELVES> shelfStart{};
-  for (int s = 0; s < BookOrbitHomeSnapshot::SHELVES; s++) {
+  for (int s = 0; s < shelfCount; s++) {
     shelfStart[s] = onCard.count;
     const int books = std::min<int>(snapshot->shelves[s].count, OnCard::SHELF_BOOKS);
     for (int b = 0; b < books; b++) onCard.ids[onCard.count++] = snapshot->shelves[s].books[b].id;
@@ -141,7 +142,7 @@ void BookOrbitHomeModel::computeRows() {
     row.progress = book.progress != BookOrbitHomeBook::NO_PROGRESS ? static_cast<float>(book.progress) : -1.0f;
     row.onCard = onCard.has(static_cast<size_t>(i));
   }
-  for (int s = 0; s < BookOrbitHomeSnapshot::SHELVES; s++) {
+  for (int s = 0; s < shelfCount; s++) {
     uint8_t mask = 0;
     const int books = std::min<int>(snapshot->shelves[s].count, OnCard::SHELF_BOOKS);
     for (int b = 0; b < books; b++) {
@@ -165,6 +166,12 @@ const BookOrbitHomeBook* BookOrbitHomeModel::catalogBook(const int arg) const {
   if (!snapshot || arg < 0) return nullptr;
   if (arg < kShelfArgBase) return &snapshot->continueReading[arg];
   const int shelf = (arg - kShelfArgBase) / BookOrbitHomeShelf::BOOK_COUNT;
-  if (shelf >= BookOrbitHomeSnapshot::SHELVES) return nullptr;
+  if (shelf >= snapshot->shelfCount || shelf >= BookOrbitHomeSnapshot::SHELVES) return nullptr;
   return &snapshot->shelves[shelf].books[(arg - kShelfArgBase) % BookOrbitHomeShelf::BOOK_COUNT];
+}
+
+int BookOrbitHomeModel::shelfIndex(const BookOrbitHomeShelfSource& source) const {
+  if (!snapshot) return -1;
+  const BookOrbitHomeShelf* shelf = BookOrbitHomeStore::findShelf(*snapshot, source);
+  return shelf != nullptr ? static_cast<int>(shelf - snapshot->shelves) : -1;
 }

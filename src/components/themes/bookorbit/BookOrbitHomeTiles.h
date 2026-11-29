@@ -24,6 +24,8 @@ class BookOrbitHomeTiles {
 
   // The page's title, then a dot per page with the current one filled.
   void drawTitleRow(const char* title, int pageCount, int currentPage) const;
+  // The same row with a counter at the right, such as "2 / 11", in place of the dots.
+  void drawTitleRow(const char* title, const char* counter) const;
 
   void drawFitted(int fontId, int x, int y, const char* text, int maxWidth, bool bold = false, bool black = true) const;
   void drawRightAligned(int fontId, int right, int y, const char* text, bool bold = false) const;
