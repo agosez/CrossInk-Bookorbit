@@ -103,7 +103,9 @@ class I18nTest(unittest.TestCase):
 
     def test_all_firmware_strings(self):
         languages, names, keys, translations, inherited = gen_i18n.load_translations(str(ROOT / "lib/I18n/translations"))
-        self.assertFalse(any(inherited))
+        # Fork-only English keys fall back to English in every other language by design.
+        english_only = fork_english_only_keys()
+        self.assertFalse(any(keys_ - english_only for keys_ in inherited))
         self.check_runtime(languages, names, keys, translations)
 
     def test_large_blobs_and_english_fallback(self):
