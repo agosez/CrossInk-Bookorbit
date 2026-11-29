@@ -16,6 +16,8 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 ### Changed
 
 - Check for Updates now reads only this repository's releases, never agosez/CrossInk-Bookorbit or upstream CrossInk.
+- The reader is now **Little Library**: the boot screen and the plain built-in sleep screen show that name with an open-book logo instead of CrossInk and its drop. Your own boot and sleep pictures are untouched.
+- The web page is titled Little Library, shows the open-book logo, and answers at **http://library.local/** instead of crosspoint.local. Routers list the reader as **LittleLibrary-&lt;MAC&gt;**. The hotspot name stays CrossPoint-Reader.
 
 ### Removed
 

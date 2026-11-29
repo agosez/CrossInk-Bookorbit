@@ -28,7 +28,7 @@ This document shows common issues and possible solutions while using the device 
 2. Double-check the IP address
    - Make sure you typed it correctly
    - Include `http://` at the beginning
-   - If `http://crosspoint.local/` does not work, type the numeric address shown on the reader instead
+   - If `http://library.local/` does not work, type the numeric address shown on the reader instead
 3. Try disabling VPN if you're using one
 4. Some networks have "client isolation" enabled, which stops devices on the same Wi-Fi from talking to each other. Use **Create Hotspot** mode or ask your network administrator
 
