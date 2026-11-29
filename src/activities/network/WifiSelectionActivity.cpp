@@ -25,6 +25,7 @@
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
+#include "network/WifiUtils.h"
 
 namespace fui = freeink::ui;
 
@@ -721,7 +722,7 @@ void WifiSelectionActivity::attemptConnection() {
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
 
-  // Set hostname so routers show "CrossPoint-Reader-AABBCCDDEEFF" instead of "esp32-XXXXXXXXXXXX"
+  // Set hostname so routers show "LittleLibrary-AABBCCDDEEFF" instead of "esp32-XXXXXXXXXXXX"
   // The station is stopped after disconnect(true, true), so read the hardware
   // address directly rather than depending on an active WiFi interface.
   uint8_t mac[6] = {};
@@ -732,9 +733,8 @@ void WifiSelectionActivity::attemptConnection() {
   const bool macRead = true;
 #endif
   if (macRead) {
-    char hostname[sizeof("CrossPoint-Reader-") + 12];
-    snprintf(hostname, sizeof(hostname), "CrossPoint-Reader-%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3],
-             mac[4], mac[5]);
+    char hostname[ROUTER_HOSTNAME_SIZE];
+    formatRouterHostname(hostname, mac);
     WiFi.setHostname(hostname);
   } else {
     LOG_ERR("WIFI", "Failed to read station MAC for hostname");
