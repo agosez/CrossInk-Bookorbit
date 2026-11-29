@@ -135,15 +135,17 @@ void ScreenshotUtil::takeScreenshot(GfxRenderer& renderer) {
   renderer.displayBuffer(HalDisplay::RefreshMode::HALF_REFRESH);
 }
 
-bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* framebuffer, int width, int height) {
-  std::lock_guard<std::mutex> lock(screenshotSaveMutex);
-  if (!framebuffer) {
-    return false;
-  }
+size_t ScreenshotUtil::framebufferBmpSize(const int width, const int height) {
+  // Turned upright: the BMP's rows run along the framebuffer's height.
+  const uint32_t rowSizePadded = (height + 31) / 32 * 4;
+  return sizeof(BmpHeader) + rowSizePadded * width;
+}
 
+bool ScreenshotUtil::writeFramebufferBmp(const uint8_t* framebuffer, const int width, const int height,
+                                         const BmpWrite write, void* context) {
   // Note: the width and height, we rotate the image 90d counter-clockwise to match the default display orientation
-  int phyWidth = height;
-  int phyHeight = width;
+  const int phyWidth = height;
+  const int phyHeight = width;
 
   // Runtime panel dimensions include A4's taller framebuffer. Allocate one
   // small row (72 bytes on A4), rather than a second framebuffer or a VLA.
@@ -151,6 +153,34 @@ bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* f
   auto rowBuffer = makeUniqueNoThrow<uint8_t[]>(rowSizePadded);
   if (!rowBuffer) {
     LOG_ERR("SCR", "Failed to allocate %u-byte screenshot row", rowSizePadded);
+    return false;
+  }
+  memset(rowBuffer.get(), 0, rowSizePadded);
+
+  BmpHeader header;
+  createBmpHeader(&header, phyWidth, phyHeight, BmpRowOrder::BottomUp);
+  if (!write(context, reinterpret_cast<const uint8_t*>(&header), sizeof(header))) return false;
+
+  // Rotate 90 degrees counter-clockwise while writing, using one row.
+  for (int outY = 0; outY < phyHeight; outY++) {
+    for (int outX = 0; outX < phyWidth; outX++) {
+      // 90d counter-clockwise: source (srcX, srcY)
+      // BMP rows are bottom-to-top, so outY=0 is the bottom of the displayed image
+      int srcX = width - 1 - outY;     // phyHeight == width
+      int srcY = phyWidth - 1 - outX;  // phyWidth == height
+      int fbIndex = srcY * (width / 8) + (srcX / 8);
+      uint8_t pixel = (framebuffer[fbIndex] >> (7 - (srcX % 8))) & 0x01;
+      rowBuffer[outX / 8] |= pixel << (7 - (outX % 8));
+    }
+    if (!write(context, rowBuffer.get(), rowSizePadded)) return false;
+    memset(rowBuffer.get(), 0, rowSizePadded);  // Clear the buffer for the next row
+  }
+  return true;
+}
+
+bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* framebuffer, int width, int height) {
+  std::lock_guard<std::mutex> lock(screenshotSaveMutex);
+  if (!framebuffer) {
     return false;
   }
 
@@ -170,45 +200,18 @@ bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* f
     return false;
   }
 
-  BmpHeader header;
-
-  createBmpHeader(&header, phyWidth, phyHeight, BmpRowOrder::BottomUp);
-
-  bool write_error = false;
-  if (file.write(reinterpret_cast<uint8_t*>(&header), sizeof(header)) != sizeof(header)) {
-    write_error = true;
-  }
-
-  if (write_error) {
-    // Explicitly close() file before calling Storage.remove()
-    file.close();
-    Storage.remove(stagedPath.c_str());
-    return false;
-  }
-
-  // Rotate 90 degrees counter-clockwise while writing, using one row.
-  for (int outY = 0; outY < phyHeight; outY++) {
-    for (int outX = 0; outX < phyWidth; outX++) {
-      // 90d counter-clockwise: source (srcX, srcY)
-      // BMP rows are bottom-to-top, so outY=0 is the bottom of the displayed image
-      int srcX = width - 1 - outY;     // phyHeight == width
-      int srcY = phyWidth - 1 - outX;  // phyWidth == height
-      int fbIndex = srcY * (width / 8) + (srcX / 8);
-      uint8_t pixel = (framebuffer[fbIndex] >> (7 - (srcX % 8))) & 0x01;
-      rowBuffer[outX / 8] |= pixel << (7 - (outX % 8));
-    }
-    if (file.write(rowBuffer.get(), rowSizePadded) != rowSizePadded) {
-      write_error = true;
-      break;
-    }
-    memset(rowBuffer.get(), 0, rowSizePadded);  // Clear the buffer for the next row
-  }
+  const bool written = writeFramebufferBmp(
+      framebuffer, width, height,
+      [](void* context, const uint8_t* bytes, const size_t size) {
+        return static_cast<HalFile*>(context)->write(bytes, size) == size;
+      },
+      &file);
 
   // Explicitly close() file before calling Storage.remove()
-  const bool synced = !write_error && file.sync();
+  const bool synced = written && file.sync();
   const bool closed = file.close();
 
-  if (!synced || !closed || write_error) {
+  if (!synced || !closed || !written) {
     Storage.remove(stagedPath.c_str());
     return false;
   }

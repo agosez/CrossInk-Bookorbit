@@ -51,6 +51,19 @@ BookOrbitHomeUi::BookOrbitHomeUi(GfxRenderer& renderer, const MappedInputManager
     : renderer(renderer), mappedInput(mappedInput) {}
 
 void BookOrbitHomeUi::begin(const Source& source) {
+  BookOrbitHomePages::load(config);
+  layOut(source);
+}
+
+void BookOrbitHomeUi::drawPreview(const Source& source, const BookOrbitHomePages::Config& shown, const int page) {
+  config = shown;
+  layOut(source);
+  stops.showPage(page);
+  paintPage(page);
+  if (auto* fontCache = renderer.getFontCacheManager()) fontCache->clearCache();
+}
+
+void BookOrbitHomeUi::layOut(const Source& source) {
   showRing = !mappedInput.hasTouch();
   // SETTINGS is read here and in render(), never in the model: GCC inlines a store's
   // getInstance(), static constructor and all, into a file that calls it only once,
@@ -58,7 +71,6 @@ void BookOrbitHomeUi::begin(const Source& source) {
   model.load(source, SETTINGS.shouldTrackReadingStats());
   layout = BookOrbitHomeLayout::grid(renderer);
 
-  BookOrbitHomePages::load(config);
   editedPage = -1;
   drawnLayout = -1;
   const BookOrbitHomeSnapshot* snapshot = model.snapshot.get();

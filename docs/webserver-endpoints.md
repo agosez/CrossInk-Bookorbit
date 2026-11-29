@@ -19,6 +19,7 @@ the IP address shown on the device screen.
 | `GET` | `/files` | File manager page |
 | `GET` | `/settings` | Web settings page |
 | `GET` | `/fonts` | SD-card font manager page |
+| `GET` | `/home-pages` | BookOrbit Home pages and layouts editor |
 | `GET` | `/js/jszip.min.js` | JavaScript asset used by the file manager |
 
 ## Device Status
@@ -314,6 +315,73 @@ Successful response:
 ```json
 {"ok":true}
 ```
+
+## BookOrbit Home API
+
+The pages of the BookOrbit theme's Home screen and the layouts drawn on the device,
+as `/.crosspoint/bookorbit_home_pages.bin` holds them (see
+[file formats](./file-formats.md)). Every name comes from the firmware, in the
+reader's language.
+
+### `GET /api/home-pages`
+
+The pages, each as Home shows it now: its template (0 Home, 1 Library,
+2 Statistics, 3 empty), whether it is customised, its own name (empty for the
+template's), its layout (0 to 10 built in, 128 to 132 custom) and the widget of
+each of the layout's slots, with its source for a shelf. Then each template's
+screen (`defaults`), the built-in layouts' names and tiles, the five custom layouts'
+tiles (none when free), the widgets, the kinds of shelves, the collections and
+SmartScopes the last refresh of the lists saved, and the limits.
+
+```json
+{
+  "theme": true,
+  "preview": true,
+  "limits": {"pages": 5, "slots": 16, "name": 23},
+  "shelfWidget": 14,
+  "pages": [
+    {"template": 0, "custom": false, "name": "", "layout": 0,
+     "slots": [{"w": 1}, {"w": 3}, {"w": 4}, {"w": 5}, {"w": 19}, {"w": 2}]},
+    {"template": 3, "custom": true, "name": "Weekend", "layout": 128,
+     "slots": [{"w": 3}, {"w": 14, "s": {"k": 3, "i": "12", "n": "Holidays"}}]}
+  ],
+  "defaults": [{"layout": 0, "slots": []}],
+  "builtIn": [{"name": "Home", "tiles": [[0, 0, 4, 2], [0, 2, 2, 1]]}],
+  "layouts": [[[0, 0, 4, 2], [0, 2, 4, 2]], [], [], [], []],
+  "widgets": [{"id": 0, "name": "Empty"}, {"id": 1, "name": "Current book"}],
+  "shelfKinds": ["Discover", "Recently added", "Want to Read", "Collection", "SmartScope"],
+  "options": [{"k": 3, "i": "12", "n": "Holidays"}],
+  "templates": ["Home", "Library", "Statistics", "Empty page"],
+  "pageFormat": "Page %d",
+  "customFormat": "Custom %d"
+}
+```
+
+A tile is `[column, row, columns, rows]` on the 4 × 6 grid. `preview` is false where
+the server cannot draw one (Calibre Wireless).
+
+### `POST /api/home-pages`
+
+Saves the pages and custom layouts whole, in the shape above: each page with
+`template`, `custom`, `name`, and for a customised page `layout` and `slots`; then
+`layouts`. The reader checks them by its own rules first and answers `400` with
+the rule broken: one to five pages with Home first, tiles of the five sizes on
+their column grid without overlap, 16 tiles at most, known layouts and widgets,
+and six different shelves at most. Shelves new to the Home are fetched the next
+time Home opens.
+
+```bash
+curl -X POST -H "Content-Type: application/json" \
+  -d '{"pages":[{"template":0,"custom":false,"name":""}],"layouts":[]}' \
+  http://crosspoint.local/api/home-pages
+```
+
+### `POST /api/home-pages/preview?page=N`
+
+Draws page `N` of the pages in the body, which takes the same shape and is not
+saved, with the reader's own code and data, and answers it as a 1-bit BMP of the
+panel. The screen keeps showing the transfer screen. `503` when the reader lacks
+the memory for it, `423` during a WebSocket upload.
 
 ## OPDS Server API
 

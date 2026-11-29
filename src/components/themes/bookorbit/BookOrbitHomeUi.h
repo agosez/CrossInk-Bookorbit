@@ -43,6 +43,10 @@ class BookOrbitHomeUi final {
   // the next render() repaints the page.
   void begin(const Source& source);
 
+  // The portal's preview: that page of those pages, painted into the framebuffer only.
+  // The caller holds the render lock and sends the framebuffer.
+  void drawPreview(const Source& source, const BookOrbitHomePages::Config& shown, int page);
+
   // Paints the current page, or only moves the ring when that is all that changed.
   void render(HalDisplay::RefreshMode refreshMode);
 
@@ -124,6 +128,7 @@ class BookOrbitHomeUi final {
   static std::string coverPath(const RecentBook& book, int width, int height);
 
  private:
+  void layOut(const Source& source);
   BookOrbitHomePageContext pageContext() const;
   bool pageShown(int page) const;
   BookOrbitHomeTile tileAt(int page, int slot) const;

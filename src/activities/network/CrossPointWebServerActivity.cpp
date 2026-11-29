@@ -381,6 +381,11 @@ void CrossPointWebServerActivity::startWebServer() {
   webServer->setUploadCancelCheck(
       [](void* context) { return static_cast<CrossPointWebServerActivity*>(context)->checkUploadCancellation(); },
       this);
+  // The Home Screen page's preview draws into the framebuffer; this screen is drawn again
+  // after it.
+  webServer->setHomePreview(
+      &renderer, &mappedInput,
+      [](void* context) { static_cast<CrossPointWebServerActivity*>(context)->requestUpdate(); }, this);
   webServer->begin();
 
   if (webServer->isRunning()) {

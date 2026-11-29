@@ -47,6 +47,8 @@
 #include "components/themes/lyra/LyraCarouselTheme.h"
 #include "components/themes/minimal/MinimalTheme.h"
 #include "fontIds.h"
+#include "network/BookOrbitHomePagesApi.h"
+#include "util/RecentBookData.h"
 
 namespace {
 constexpr uint32_t CAROUSEL_CACHE_MAGIC = 0x43434152;  // "CCAR"
@@ -143,64 +145,6 @@ bool hasAnyGlobalStats(const GlobalReadingStats& stats) {
 bool hasHeapForCarouselFrameCache() {
   return ESP.getFreeHeap() >= CAROUSEL_FRAME_MIN_FREE_AFTER_ALLOC &&
          ESP.getMaxAllocHeap() >= CAROUSEL_FRAME_MIN_MAX_ALLOC_AFTER_ALLOC;
-}
-
-std::string getRecentBookCachePath(const RecentBook& book) {
-  if (FsHelpers::hasEpubExtension(book.path)) {
-    return Epub::resolveCachePathForFilePath(book.path, "/.crosspoint");
-  }
-  if (FsHelpers::hasXtcExtension(book.path)) {
-    return "/.crosspoint/xtc_" + std::to_string(std::hash<std::string>{}(book.path));
-  }
-  if (FsHelpers::hasTxtExtension(book.path) || FsHelpers::hasMarkdownExtension(book.path)) {
-    return "/.crosspoint/txt_" + std::to_string(std::hash<std::string>{}(book.path));
-  }
-  return "";
-}
-
-BookReadingStats visibleRecentBookStats(const RecentBook& book, BookReadingStats stats) {
-  const std::string cachePath = getRecentBookCachePath(book);
-  if (!BookStatsTracking::isEnabled(cachePath)) {
-    BookReadingStats paceOnly;
-    paceOnly.setAverageForwardPageMillis(stats.averageForwardPageMillis());
-    paceOnly.paceSampleCount = stats.paceSampleCount;
-    paceOnly.estimatedTimeLeftSeconds = stats.estimatedTimeLeftSeconds;
-    return paceOnly;
-  }
-  return stats;
-}
-
-BookReadingStats loadRecentBookStats(const RecentBook& book) {
-  if (!FsHelpers::hasEpubExtension(book.path) && !FsHelpers::hasXtcExtension(book.path)) {
-    return BookReadingStats{};
-  }
-
-  return visibleRecentBookStats(book, BookReadingStats::load(getRecentBookCachePath(book)));
-}
-
-float loadRecentBookProgress(const RecentBook& book) {
-  return FsHelpers::hasEpubExtension(book.path) ? RecentBookProgress::loadCachedEpubPercent(book)
-                                                : RecentBookProgress::loadPercent(book);
-}
-
-std::string loadEpubHighlightedChapterTitle(const RecentBook& book) {
-  const std::string cachePath = getRecentBookCachePath(book);
-  EpubReaderUtils::Progress progress;
-  if (!EpubReaderUtils::loadProgressPath(cachePath + "/progress.bin", progress, "HOME")) {
-    return {};
-  }
-
-  // This metadata owner contains several strings and file handles. Keep it off
-  // the small activity stack, and never parse/index a book just to paint Home.
-  auto metadata = makeUniqueNoThrow<BookMetadataCache>(cachePath);
-  if (!metadata) {
-    LOG_ERR("HOME", "Cannot allocate chapter metadata");
-    return {};
-  }
-  if (!metadata->load() || progress.spineIndex >= metadata->getSpineCount()) return {};
-  const int tocIndex = metadata->getSpineEntry(progress.spineIndex).tocIndex;
-  if (tocIndex < 0 || tocIndex >= metadata->getTocCount()) return {};
-  return metadata->getTocEntry(tocIndex).title;
 }
 
 void updateRecentBookCover(const RecentBook& book) {
@@ -648,8 +592,8 @@ void HomeActivity::loadAllBookStats() {
   const auto start = millis();
   const int count = std::min(static_cast<int>(recentBooks.size()), kMaxCachedBooks);
   for (int i = 0; i < count; ++i) {
-    cachedBookStats[i] = loadRecentBookStats(recentBooks[i]);
-    cachedBookProgress[i] = loadRecentBookProgress(recentBooks[i]);
+    cachedBookStats[i] = RecentBookData::loadStats(recentBooks[i]);
+    cachedBookProgress[i] = RecentBookData::loadProgress(recentBooks[i]);
   }
   bookStatsCached = true;
   LOG_DBG("HOME", "carousel: cached stats/progress for %d book(s) in %lums", count, millis() - start);
@@ -929,7 +873,7 @@ void HomeActivity::onEnter() {
     const int tabPosition = CoverGridHomeUi::tabPosition(initialTab, hasPlugins, hasBookOrbit);
     if (tabPosition >= 0) selectorIndex = static_cast<int>(recentBooks.size()) + tabPosition;
     coverGridUi->begin(recentBooks, hasPlugins, hasBookOrbit, gridHasContinueReading,
-                       gridHasContinueReading ? loadRecentBookProgress(recentBooks.front()) : -1.0f);
+                       gridHasContinueReading ? RecentBookData::loadProgress(recentBooks.front()) : -1.0f);
   } else if (initialMenuItem != HomeMenuItem::NONE && !bookOrbitUi) {
     const bool includeContinueReading = metrics.homeContinueReadingInMenu && !recentBooks.empty();
     const auto menuItems =
@@ -1084,16 +1028,16 @@ void HomeActivity::updateHighlightedBookContext(const bool allowChapterTitleRead
     const bool isEpub = FsHelpers::hasEpubExtension(book.path);
     const bool loadChapterTitle = isDashboardTheme() || UITheme::hasBookOrbitHome();
     if (useCachedStats) {
-      currentBookStats = visibleRecentBookStats(book, cachedBookStats[idx]);
+      currentBookStats = RecentBookData::visibleStats(book, cachedBookStats[idx]);
       currentBookProgressPercent = cachedBookProgress[idx];
       if (allowChapterTitleRead && loadChapterTitle && isEpub) {
-        currentBookChapterTitle = loadEpubHighlightedChapterTitle(book);
+        currentBookChapterTitle = RecentBookData::loadEpubChapterTitle(book);
       }
     } else {
-      currentBookStats = loadRecentBookStats(book);
-      currentBookProgressPercent = loadRecentBookProgress(book);
+      currentBookStats = RecentBookData::loadStats(book);
+      currentBookProgressPercent = RecentBookData::loadProgress(book);
       if (isEpub && allowChapterTitleRead && loadChapterTitle) {
-        currentBookChapterTitle = loadEpubHighlightedChapterTitle(book);
+        currentBookChapterTitle = RecentBookData::loadEpubChapterTitle(book);
       }
     }
   }
@@ -1146,6 +1090,8 @@ void HomeActivity::openMinimalMenu() {
 
 void HomeActivity::loopBookOrbitHome() {
   if (waitingForInitialFrontRelease()) return;
+  // The portal saved pages: a shelf new to the snapshot is fetched now, as after Customize.
+  if (BookOrbitHomePagesApi::takeSavedFromPortal() && syncNewBookOrbitShelves()) return;
   if (pendingEditorPopup != EditorPopup::None) {
     showPendingEditorPopup();
     return;
@@ -3180,7 +3126,7 @@ void HomeActivity::onReadingStatsOpen() {
   const bool hasBookStats =
       highlightedBookIdx >= 0 && (FsHelpers::hasEpubExtension(recentBooks[highlightedBookIdx].path) ||
                                   FsHelpers::hasXtcExtension(recentBooks[highlightedBookIdx].path));
-  std::string cachePath = hasBookStats ? getRecentBookCachePath(recentBooks[highlightedBookIdx]) : std::string{};
+  std::string cachePath = hasBookStats ? RecentBookData::cachePath(recentBooks[highlightedBookIdx]) : std::string{};
   const bool showBookStats = !cachePath.empty() && BookStatsTracking::isBookEnabled(cachePath);
   if (!showBookStats) {
     cachePath.clear();
