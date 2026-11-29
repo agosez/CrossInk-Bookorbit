@@ -3,75 +3,104 @@
 
 #include <iostream>
 #include <limits>
+#include <string>
 
 namespace serialization {
+// Upper bound for any length-prefixed string read back from the SD card. Every
+// string the firmware serializes (paths, titles, SSIDs, passwords, anchors) is
+// far below this. A damaged file can hold any 32-bit length; resizing to it would
+// call operator new, which aborts on failure with exceptions disabled, so a
+// corrupt state file could crash the device on every boot.
+constexpr uint32_t MAX_SERIALIZED_STRING_LENGTH = 8192;
+
 template <typename T>
-static void writePod(std::ostream& os, const T& value) {
+inline void writePod(std::ostream& os, const T& value) {
   os.write(reinterpret_cast<const char*>(&value), sizeof(T));
 }
 
 template <typename T>
-static void writePod(FsFile& file, const T& value) {
+inline void writePod(FsFile& file, const T& value) {
   file.write(reinterpret_cast<const uint8_t*>(&value), sizeof(T));
 }
 
 template <typename T>
-static bool tryWritePod(FsFile& file, const T& value) {
+inline bool tryWritePod(FsFile& file, const T& value) {
   return file.write(reinterpret_cast<const uint8_t*>(&value), sizeof(T)) == sizeof(T);
 }
 
 template <typename T>
-static void readPod(std::istream& is, T& value) {
+inline void readPod(std::istream& is, T& value) {
   is.read(reinterpret_cast<char*>(&value), sizeof(T));
 }
 
 template <typename T>
-static void readPod(FsFile& file, T& value) {
+inline void readPod(FsFile& file, T& value) {
   file.read(reinterpret_cast<uint8_t*>(&value), sizeof(T));
 }
 
 template <typename T>
-static bool tryReadPod(FsFile& file, T& value) {
+inline bool tryReadPod(FsFile& file, T& value) {
   return file.read(reinterpret_cast<uint8_t*>(&value), sizeof(T)) == sizeof(T);
 }
 
-static void writeString(std::ostream& os, const std::string& s) {
+inline void writeString(std::ostream& os, const std::string& s) {
   const uint32_t len = s.size();
   writePod(os, len);
   os.write(s.data(), len);
 }
 
-static void writeString(FsFile& file, const std::string& s) {
+inline void writeString(FsFile& file, const std::string& s) {
   const uint32_t len = s.size();
   writePod(file, len);
   file.write(reinterpret_cast<const uint8_t*>(s.data()), len);
 }
 
-static bool tryWriteString(FsFile& file, const std::string& s) {
+inline bool tryWriteString(FsFile& file, const std::string& s) {
   const uint32_t len = s.size();
   return tryWritePod(file, len) && (len == 0 || file.write(reinterpret_cast<const uint8_t*>(s.data()), len) == len);
 }
 
-static void readString(std::istream& is, std::string& s) {
-  uint32_t len;
+// Returns false (leaving `s` empty) on a short read or an implausible length.
+inline bool readString(std::istream& is, std::string& s) {
+  uint32_t len = 0;
   readPod(is, len);
+  if (!is || len > MAX_SERIALIZED_STRING_LENGTH) {
+    s.clear();
+    is.setstate(std::ios::failbit);
+    return false;
+  }
   s.resize(len);
-  is.read(&s[0], len);
+  if (len > 0) {
+    is.read(&s[0], len);
+  }
+  if (!is) {
+    s.clear();
+    return false;
+  }
+  return true;
 }
 
-static void readString(FsFile& file, std::string& s) {
-  uint32_t len;
-  readPod(file, len);
+// Returns false (leaving `s` empty) on a short read or an implausible length.
+inline bool readString(FsFile& file, std::string& s) {
+  uint32_t len = 0;
+  if (!tryReadPod(file, len) || len > MAX_SERIALIZED_STRING_LENGTH) {
+    s.clear();
+    return false;
+  }
   s.resize(len);
-  file.read(&s[0], len);
+  if (len > 0 && file.read(&s[0], len) != static_cast<int>(len)) {
+    s.clear();
+    return false;
+  }
+  return true;
 }
 
-static bool tryReadString(FsFile& file, std::string& s) {
+inline bool tryReadString(FsFile& file, std::string& s) {
   uint32_t len = 0;
   if (!tryReadPod(file, len)) {
     return false;
   }
-  if (static_cast<size_t>(len) > s.max_size() || len > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+  if (len > MAX_SERIALIZED_STRING_LENGTH || static_cast<size_t>(len) > s.max_size()) {
     return false;
   }
   s.resize(len);
