@@ -16,15 +16,14 @@ from pathlib import Path
 
 from formats import book_listings, listings_by_key, read_progress_bin, write_progress_bin
 from server import DROP, load_seed, server_cutting_downloads, sim_device, stall, want_to_read_epubs
-from sim import (C3_SIM_ENVS, CATALOG_ROOT, RESTARTS_FOR_DOWNLOAD, TO_CATALOG, SimFs, needs, presses, run_simulator,
+from sim import (C3_SIM_ENVS, RESTARTS_FOR_DOWNLOAD, TO_ALL_BOOKS, TO_CATALOG, SimFs, needs, presses, run_simulator,
                  sd_card)
 
 BOOT_TARGET_BOOKORBIT_DOWNLOAD = 34  # NetworkBootTarget::BOOKORBIT_DOWNLOAD, src/SilentRestart.h
 
-# The catalog root's rows, from the top: Continue reading, Recently added, Libraries,
-# Collections, SmartScopes, ... and All books, the 8th.
-TO_COLLECTIONS = TO_CATALOG + presses(11000, "DOWN", 3) + ["12100:CONFIRM"]
-TO_ALL_BOOKS = TO_CATALOG + presses(11000, "DOWN", 7) + ["13450:CONFIRM"]
+# The catalog root's rows, from the top: Continue Reading, All Books, Series, Authors and
+# Want to Read (when the server has that shelf). Nothing else.
+ROOT_SECTIONS = ["continue-reading", "all-books", "series", "authors"]
 
 LISTING_PAGE_LOG = re.compile(r"Listing page (\d+) from (cache|server): (\d+) rows in memory from row (\d+)")
 QUEUED_LOG = re.compile(r"Queued book (\d+) for download")
@@ -44,137 +43,15 @@ def background_download(output: str, book_id: int | None = None) -> int:
     return queued_id
 
 
-def scenario_catalog_collections_browse() -> None:
-    """The catalog browser lists the server's Collections section and the books
-    inside one. Browse-only: nothing mutates server-side, so this is repeatable as-is."""
-    manifest, _ = load_seed()
-    collection = manifest["collection"]
-
-    with sd_card(manifest) as fs:  # no open book: boots to home
-        script = ";".join([*TO_COLLECTIONS, "14500:CONFIRM", "17500:QUIT"])  # the seeded collection
-        run_simulator(fs, input_script=script, choice="apply", timeout_s=60)
-
-        caches = fs.list_caches()
-        roots = [c for c in caches if "sections" in c]
-        assert roots and any(s["id"] == "collections" for s in roots[0]["sections"]), \
-            f"Collections missing from the cached root: {roots}"
-        facets = [c for c in caches if "hasNext" in c]
-        assert any(i["title"] == collection["name"] for c in facets for i in c["items"]), \
-            f"collection list never loaded: {facets}"
-        books = book_listings(caches)
-        assert books, "collection books were never listed"
-        listed = {b["title"] for b in books[0]["items"]}
-        expected = {Path(b["file"]).stem for b in collection["books"]}
-        assert listed == expected, f"collection books mismatch: {listed} != {expected}"
-
-
-def scenario_catalog_empty_listing_back() -> None:
-    """An empty listing (a collection with no books) shows the no-entries error,
-    and Back must climb out of it — the regression had the error screen's Back
-    reload the very listing it was showing, forever. Proven by navigating onward
-    after the error: Back lands on the row it left, the empty collection, and the
-    non-empty collection above it still opens with its books."""
-    manifest, _ = load_seed()
-    collection = manifest["collection"]
-
-    with sd_card(manifest) as fs:  # no open book: boots to home
-        script = ";".join([
-            *TO_COLLECTIONS,
-            "14500:DOWN", "14900:CONFIRM",                # Zero Shelf (empty) -> error screen
-            "17500:BACK",                                 # must climb back to the collection list,
-            "19100:UP",                                   #   on Zero Shelf's row
-            "19500:CONFIRM",                              # Integration Shelf -> its books
-            "22500:QUIT",
-        ])
-        run_simulator(fs, input_script=script, choice="apply", timeout_s=60)
-
-        books = book_listings(fs.list_caches())
-        assert any(c["total"] == 0 for c in books), "the empty collection was never opened"
-        expected = {Path(b["file"]).stem for b in collection["books"]}
-        assert any({i["title"] for i in c["items"]} == expected for c in books), \
-            "navigation after the empty-listing error never reached the collection's books"
-
-
-def scenario_catalog_libraries_browse() -> None:
-    """Libraries is a browsable root section, like BookOrbit's own KOReader
-    plugin: its listing carries each library's book count, and opening one lists
-    that library's books (the query carries the library id in its cache key).
-    Also proves the root's section counts: the dashboard fetch is cached with
-    the listings. The seed has a single library holding every book."""
-    manifest, books = load_seed()
-
-    with sd_card(manifest) as fs:  # no open book: boots to home
-        script = ";".join([
-            *TO_CATALOG,
-            *presses(11000, "DOWN", 2), "11700:CONFIRM",  # root -> Libraries (3rd row)
-            "14000:CONFIRM",                              # the seeded library -> its books
-            "17000:QUIT",
-        ])
-        run_simulator(fs, input_script=script, choice="apply", timeout_s=60)
-
-        caches = fs.list_caches()
-        counts = [c for c in caches if "totalBooks" in c]
-        assert counts and counts[0]["totalBooks"] == len(books), \
-            f"section counts never cached or wrong: {counts}"
-        assert counts[0]["collections"] == 2, f"collections count wrong: {counts[0]}"
-        facets = [c for c in caches if "hasNext" in c]
-        library_rows = [i for c in facets for i in c["items"] if i["title"] == "Integration"]
-        assert library_rows, f"the libraries listing never loaded: {facets}"
-        # The per-library count comes from the server and covers every format, so
-        # it includes the seeded audiobook-only book the listing itself hides.
-        assert library_rows[0]["count"] == len(books) + 1, \
-            f"library book count wrong: {library_rows[0]['count']} != {len(books) + 1}"
-        scoped = [c for c in caches if c.get("key", "").split("|")[-1] != "" and "total" in c]
-        assert scoped, "no book listing was fetched with a libraryId"
-        assert scoped[0]["total"] == len(books), \
-            f"library books total wrong: {scoped[0]['total']} != {len(books)}"
-
-
-def scenario_catalog_smart_scopes_browse() -> None:
-    """SmartScopes is a browsable root section, like BookOrbit's own KOReader
-    plugin: its listing names each scope, and opening one lists the books the
-    scope resolves to (the query carries the scope id in its cache key). The
-    seeded scope selects the Integration Shelf's members, so its books are the
-    collection's -- reached through a saved server-side filter rather than
-    through collection membership."""
-    manifest, _ = load_seed()
-    scope = manifest["smart_scope"]
-
-    with sd_card(manifest) as fs:  # no open book: boots to home
-        script = ";".join([
-            *TO_CATALOG,
-            *presses(11000, "DOWN", 4), "12400:CONFIRM",  # root -> SmartScopes (5th row)
-            "14500:CONFIRM",                              # the seeded scope -> its books
-            "17500:QUIT",
-        ])
-        run_simulator(fs, input_script=script, choice="apply", timeout_s=60)
-
-        caches = fs.list_caches()
-        roots = [c for c in caches if "sections" in c]
-        assert roots and any(s["id"] == "smart-scopes" for s in roots[0]["sections"]), \
-            f"SmartScopes missing from the cached root: {roots}"
-        counts = [c for c in caches if "totalBooks" in c]
-        assert counts and counts[0]["smartScopes"] == 1, \
-            f"the root's SmartScopes count is wrong: {counts}"
-        facets = [c for c in caches if "hasNext" in c]
-        assert any(i["title"] == scope["name"] for c in facets for i in c["items"]), \
-            f"the SmartScopes listing never loaded: {facets}"
-        books = book_listings(caches)
-        assert books, "the scope's books were never listed"
-        listed = {b["title"] for b in books[0]["items"]}
-        expected = {Path(b["file"]).stem for b in scope["books"]}
-        assert listed == expected, f"SmartScope books mismatch: {listed} != {expected}"
-
-
 def scenario_catalog_hides_non_epub() -> None:
     """The catalog lists only books it can download: the audiobook-only record,
     which shares an EPUB's title and author, is absent, while the book holding
-    both an EPUB and an audio file stays. The seed uploads the audiobook after
-    the library and marks it as being read, so an unfiltered listing would show
-    it first in Recently added and among Continue reading. The root's two book
-    counts must match those EPUB listings, not the dashboard's all-format
-    totals, and Continue reading lists only the books being read. Expected
-    numbers come from the server's own filtered listings."""
+    both an EPUB and an audio file stays. The seed marks the audiobook as being
+    read, so an unfiltered listing would show it among Continue reading and count
+    it in All books. The root's two book counts must match those EPUB listings,
+    not the dashboard's all-format totals, and Continue reading lists only the
+    books being read. Expected numbers come from the server's own filtered
+    listings."""
     manifest, _ = load_seed()
     non_epub = manifest["non_epub"]
     server = sim_device(manifest)
@@ -191,7 +68,7 @@ def scenario_catalog_hides_non_epub() -> None:
             *TO_CATALOG,
             "11000:CONFIRM",                           # root -> Continue reading (1st row)
             "14000:BACK",                              # back to the root
-            "16000:DOWN", "16350:CONFIRM",             # Recently added (2nd row)
+            "16000:DOWN", "16350:CONFIRM",             # All books (2nd row)
             "19500:QUIT",
         ])
         run_simulator(fs, input_script=script, choice="apply", timeout_s=60)
@@ -206,16 +83,16 @@ def scenario_catalog_hides_non_epub() -> None:
 
         listings = listings_by_key(caches, 2, 4)  # (sort, readStatus)
         reading = listings.get(("recently_read", "reading"))
-        recent = listings.get(("recently_added", ""))
+        every = listings.get(("title", ""))
         assert reading, f"Continue reading never listed with readStatus=reading: {sorted(listings)}"
-        assert recent, f"Recently added was never listed: {sorted(listings)}"
+        assert every, f"All books was never listed: {sorted(listings)}"
         assert reading["total"] == reading_total, \
             f"Continue reading total {reading['total']} != {reading_total}"
-        assert recent["total"] == epub_total, f"Recently added total {recent['total']} != {epub_total}"
+        assert every["total"] == epub_total, f"All books total {every['total']} != {epub_total}"
 
         reading_ids = {i["id"] for i in reading["items"]}
-        recent_ids = {i["id"] for i in recent["items"]}
-        assert non_epub["audiobook_id"] not in reading_ids | recent_ids, \
+        every_ids = {i["id"] for i in every["items"]}
+        assert non_epub["audiobook_id"] not in reading_ids | every_ids, \
             f"the audiobook-only {non_epub['audiobook_title']!r} is listed"
         assert non_epub["mixed_id"] in reading_ids, \
             f"the EPUB+audio {non_epub['mixed_title']!r} is missing from Continue reading"
@@ -229,11 +106,10 @@ def scenario_catalog_download_naming() -> None:
     recomputed here: the test proves the firmware honours the answer. The download
     index records the book, read back in the layout docs/file-formats.md documents.
 
-    Three runs on one card. On the C3 the download restarts into a network boot of its
+    Two runs on one card. On the C3 the download restarts into a network boot of its
     own first, which ran the transfer and left no resume file behind; the S3 boards queue it
-    and download it behind the listing. A second run proves that "On
-    device" still counts the book, which it can only do from the download index. A
-    third replaces the index with 135 other books, as if the file had been copied there:
+    and download it behind the listing. The second replaces the index with 135 other books,
+    as if the file had been copied there:
     Confirm on the same row takes the copy without downloading it (and on the C3 opens it),
     and the index records it after the others."""
     manifest, _ = load_seed()
@@ -284,14 +160,7 @@ def scenario_catalog_download_naming() -> None:
         assert index == [(first["id"], f"/Downloads/{device_path}", expected.stat().st_size)], \
             f"download index does not record the download: {index}"
 
-        # Second run on the same card: the offline "On device" category must still
-        # find the book now that the template filed it two folders deep. The catalog
-        # root counts it on entry, which is where the scan reports what it found.
-        output = run_simulator(fs, input_script=CATALOG_ROOT, choice="apply", timeout_s=60)
-        assert "Local scan: kind=on-device count=1" in output, \
-            "'On device' did not find the downloaded book inside the template's folders"
-
-        # Third run: the same file, as another app or a copy over USB would leave it at the
+        # Second run: the same file, as another app or a copy over USB would leave it at the
         # template's path, unknown to the index (here a full one of other books), so its row
         # is not marked. Confirm finds it through the book's details and opens it rather than
         # downloading it again, and the index records it after the books it already held.
@@ -643,12 +512,13 @@ WANT_TO_READ_BOOKS = (60, 61)  # library indices outside every seeded range
 
 
 def scenario_catalog_sections_and_shelf() -> None:
-    """The data behind the catalog's list sections and its Want to Read shelf. All
-    books (sorted by title) keeps, with its first page, where each letter starts, as
-    the server ranks it; Recently added keeps each book's date added for its day
-    headings. Two books marked want to read put a Want to Read row after the server's
-    sections, which lists the server's own shelf. The headings themselves are drawn
-    from this data and are checked on screen, not here."""
+    """The trimmed root and the data behind the catalog's list sections and its Want to
+    Read shelf. The root holds only Continue Reading, All Books, Series and Authors of
+    the server's sections, All Books second, and the Want to Read row fifth. All books
+    (sorted by title) keeps, with its first page, where each letter starts, as the server
+    ranks it. Two books marked want to read put a Want to Read row after the server's
+    sections, which lists the server's own shelf. The headings themselves are drawn from
+    this data and are checked on screen, not here."""
     manifest, books = load_seed()
     server = sim_device(manifest)
     # Searching finds nothing by a filename stem, which is all the seeded books are titled.
@@ -668,16 +538,17 @@ def scenario_catalog_sections_and_shelf() -> None:
     with sd_card(manifest) as fs:  # no open book: boots to home
         script = ";".join([
             *TO_CATALOG,
-            "13000:DOWN", "13400:CONFIRM",                # Recently added (2nd row)
+            "13000:DOWN", "13400:CONFIRM",                # root -> All books (2nd row)
             "16500:BACK",
-            *presses(18500, "DOWN", 7), "20950:CONFIRM",  # root -> All books (8th row)
-            "24000:BACK",
-            *presses(26000, "DOWN", 8), "28800:CONFIRM",  # root -> Want to Read (9th row)
-            "32000:QUIT",
+            *presses(18500, "DOWN", 4), "20000:CONFIRM",  # root -> Want to Read (5th row)
+            "23500:QUIT",
         ])
         run_simulator(fs, input_script=script, choice="apply", timeout_s=60)
 
         caches = fs.list_caches()
+        roots = [c for c in caches if "sections" in c]
+        assert roots and [s["id"] for s in roots[0]["sections"]] == ROOT_SECTIONS, \
+            f"the root is not Continue Reading, All Books, Series, Authors: {roots}"
         counts = [c for c in caches if "totalBooks" in c]
         assert counts and counts[0]["wantToRead"] == len(shelf_ids), \
             f"Want to Read count {counts and counts[0].get('wantToRead')} != {len(shelf_ids)} shelved EPUBs"
@@ -686,9 +557,6 @@ def scenario_catalog_sections_and_shelf() -> None:
         assert by_title, f"All books was never listed: {sorted(listings)}"
         assert [[b["key"], b["index"]] for b in letters] == by_title.get("letters"), \
             f"letters {by_title.get('letters')} != the server's {letters}"
-        recent = listings.get(("1", "recently_added", "", "", ""))
-        assert recent and all(i.get("addedAt", 0) > 0 for i in recent["items"]), \
-            "Recently added rows carry no date added"
         listed = listings.get(("1", "", "", "", "want-to-read"))
         assert listed, f"the Want to Read shelf was never listed: {sorted(listings)}"
         assert [i["id"] for i in listed["items"]] == shelf_ids, \

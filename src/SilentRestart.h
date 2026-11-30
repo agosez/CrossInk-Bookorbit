@@ -66,6 +66,13 @@ constexpr uint32_t BOOKORBIT_SLEEP_SYNC_PAYLOAD_LIBRARY_CURRENT = 1u << 2;
 // would otherwise rebuild a Library index that still matches the card.
 constexpr uint32_t BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT = 1u << 0;
 
+// Every target's payload: bits 24-27 carry the Home menu entry to return to
+// (ActivityManager::setHomeMenuReturn(), HomeMenuItem as a number, 0 for none), so Back still
+// lands on the Home menu after the restarts the catalog, Plugins and the network screens make
+// on the way in or out. Above every target's own bits; setup() strips them before routing.
+constexpr uint32_t SILENT_RESTART_HOME_MENU_SHIFT = 24u;
+constexpr uint32_t SILENT_RESTART_HOME_MENU_MASK = 0xFu << SILENT_RESTART_HOME_MENU_SHIFT;
+
 constexpr bool isNetworkBootTargetValue(const uint32_t value) {
   switch (static_cast<NetworkBootTarget>(value)) {
     case NetworkBootTarget::OTA:

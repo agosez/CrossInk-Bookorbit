@@ -155,17 +155,14 @@ bool fetchJson(const std::string& url, const JsonDocument& filter, JsonDocument&
   return !error && !wrongShape;
 }
 
-// Sections we can browse: direct book listings plus the
-// authors/series/collections/libraries/smart-scopes drill-down facets.
-constexpr const char* SUPPORTED_SECTIONS[] = {
-    "recent", "continue-reading", "all-books", "authors", "series", "collections", "libraries", "smart-scopes",
-};
-
-bool isSupportedSection(const std::string& sectionId) {
-  for (const char* id : SUPPORTED_SECTIONS) {
-    if (sectionId == id) return true;
+// A root section's place in ROOT_SECTIONS, -1 for a section the root leaves out.
+int rootSectionRank(const std::string& sectionId) {
+  int rank = 0;
+  for (const char* id : BookOrbitCatalogClient::ROOT_SECTIONS) {
+    if (sectionId == id) return rank;
+    rank++;
   }
-  return false;
+  return -1;
 }
 }  // namespace
 
@@ -182,12 +179,17 @@ bool BookOrbitCatalogClient::fetchRootSections(std::vector<BookOrbitCatalogSecti
 
   for (JsonObjectConst section : doc["sections"].as<JsonArrayConst>()) {
     const char* id = section["section"] | "";
-    if (!isSupportedSection(id)) continue;  // skip sections we don't support browsing
+    if (rootSectionRank(id) < 0) continue;  // the root shows only ROOT_SECTIONS
     BookOrbitCatalogSection entry;
     entry.id = id;
     entry.title = std::string(section["title"] | id);
     outSections.push_back(std::move(entry));
   }
+  // In the root's order, whatever order the server lists them in.
+  std::stable_sort(outSections.begin(), outSections.end(),
+                   [](const BookOrbitCatalogSection& a, const BookOrbitCatalogSection& b) {
+                     return rootSectionRank(a.id) < rootSectionRank(b.id);
+                   });
   return true;
 }
 
@@ -305,16 +307,13 @@ bool BookOrbitCatalogClient::fetchCatalogCounts(BookOrbitCatalogCounts& outCount
   const std::string url =
       BOOKORBIT_STORE.getBaseUrl() + "/plugin/catalog/dashboard?section=" + std::string(WANT_TO_READ_SHELF);
   JsonDocument filter;
-  bookOrbitSetFilter(filter, R"({"browseCounts":{"libraries":true,"authors":true,"series":true,"collections":true,)"
-                             R"("smartScopes":true},"section":{"books":[{"formats":true}]}})");
+  bookOrbitSetFilter(filter,
+                     R"({"browseCounts":{"authors":true,"series":true},"section":{"books":[{"formats":true}]}})");
   JsonDocument doc;
   if (!fetchJson(url, filter, doc)) return false;
 
-  outCounts.libraries = doc["browseCounts"]["libraries"] | -1;
   outCounts.authors = doc["browseCounts"]["authors"] | -1;
   outCounts.series = doc["browseCounts"]["series"] | -1;
-  outCounts.collections = doc["browseCounts"]["collections"] | -1;
-  outCounts.smartScopes = doc["browseCounts"]["smartScopes"] | -1;
   JsonArrayConst shelf = doc["section"]["books"].as<JsonArrayConst>();
   if (!shelf.isNull()) {
     outCounts.wantToRead = 0;
@@ -325,7 +324,6 @@ bool BookOrbitCatalogClient::fetchCatalogCounts(BookOrbitCatalogCounts& outCount
   // Free the dashboard document before the next two requests' TLS sessions.
   doc.clear();
 
-  // "Recently added" lists the same books as "All books", in another order.
   outCounts.totalBooks = fetchBookTotal(sectionBookQuery("all-books"));
   outCounts.inProgress = fetchBookTotal(sectionBookQuery("continue-reading"));
   return true;

@@ -1,18 +1,16 @@
-"""Books on the card: the download index (BOD2, and the BOD1 of earlier releases), the
-catalog's "On device" list of a large card, the card scan that files books copied there
-by other means, and moves through the file transfer portal that take a book's state along."""
+"""Books on the card: the download index (BOD2, and the BOD1 of earlier releases), the card
+scan that files books copied there by other means, and moves through the file transfer
+portal that take a book's state along."""
 
 from __future__ import annotations
 
 import json
-import re
-import shutil
 import urllib.parse
 
 from formats import read_progress_bin, write_progress_bin
 from server import load_seed, sim_device
-from sim import (CATALOG_ROOT, HOME_TILE_SYNC, LIBRARY, TO_CATALOG, UI_THEME_BOOKORBIT, SimFs, file_transfer_portal,
-                 portal_request, presses, run_simulator, sd_card, sleep_sync)
+from sim import (HOME_TILE_SYNC, LIBRARY, TO_ALL_BOOKS, UI_THEME_BOOKORBIT, SimFs, file_transfer_portal,
+                 portal_request, run_simulator, sd_card, sleep_sync)
 
 
 def seed_nested_books(fs: SimFs, count: int) -> list[tuple[int, str, int]]:
@@ -27,19 +25,22 @@ def seed_nested_books(fs: SimFs, count: int) -> list[tuple[int, str, int]]:
     return entries
 
 
+# All Books, left once its first page is listed: the page's books are looked up in the index.
+ALL_BOOKS_PAGE = ";".join(TO_ALL_BOOKS + ["17000:QUIT"])
+
+
 def scenario_catalog_download_index_migration() -> None:
-    """An index written by an earlier release (BOD1) is converted on the first catalog
-    visit: the books it lists, filed in series folders the flat scan never visits, are
-    still counted under "On device", and the card now holds the same entries as BOD2
-    with no temporary or backup file left behind."""
+    """An index written by an earlier release (BOD1) is converted the first time the catalog
+    reads it, here to mark the books of All Books' first page: the card then holds the same
+    entries as BOD2, books filed in series folders included, with no temporary or backup
+    file left behind."""
     manifest, _ = load_seed()
     with sd_card(manifest, download_folder="/Downloads") as fs:
         entries = seed_nested_books(fs, 3)
         fs.write_download_index(entries, version=1)
 
-        output = run_simulator(fs, input_script=CATALOG_ROOT, choice="apply", timeout_s=60)
-        assert "Local scan: kind=on-device count=3" in output, \
-            "'On device' lost the books listed by the BOD1 index"
+        output = run_simulator(fs, input_script=ALL_BOOKS_PAGE, choice="apply", timeout_s=60)
+        assert "Listing page 1" in output, "All Books was never listed"
         assert fs.read_download_index() == entries, \
             "the migrated index does not hold the BOD1 entries"
         leftovers = sorted(p.name for p in fs.crosspoint.glob("bookorbit_downloads.*")
@@ -47,79 +48,20 @@ def scenario_catalog_download_index_migration() -> None:
         assert not leftovers, f"the index rewrite left files behind: {leftovers}"
 
 
-def scenario_catalog_download_index_beyond_legacy_cap() -> None:
-    """The index now keeps more than the 128 downloads BOD1 was capped at: 150 books
-    in series folders, known only through the index, are all counted under "On
-    device". Before the compact index, the oldest 22 were evicted and went missing."""
-    manifest, _ = load_seed()
-    with sd_card(manifest, download_folder="/Downloads") as fs:
-        fs.write_download_index(seed_nested_books(fs, 150), version=2)
-
-        output = run_simulator(fs, input_script=CATALOG_ROOT, choice="apply", timeout_s=60)
-        assert "Local scan: kind=on-device count=150" in output, \
-            "'On device' did not count every book the index lists"
-
-
 def scenario_catalog_download_index_beyond_ram_cap() -> None:
     """The index no longer stops at the 512 downloads a device without PSRAM kept in RAM
-    (the simulator has none): 520 books in series folders, known only through the index,
-    are all counted under "On device", and the visit leaves all 520 entries on the card.
-    Before, the oldest 8 were dropped when the index was loaded and saved."""
+    (the simulator has none), nor at the 128 BOD1 was capped at: 520 books in series
+    folders, known only through the index, all stay on the card after the catalog looked a
+    page of books up in it. Before, the oldest were dropped when the index was loaded and
+    saved."""
     manifest, _ = load_seed()
     with sd_card(manifest, download_folder="/Downloads") as fs:
         entries = seed_nested_books(fs, 520)
         fs.write_download_index(entries, version=2)
 
-        output = run_simulator(fs, input_script=CATALOG_ROOT, choice="apply", timeout_s=90)
-        assert "Local scan: kind=on-device count=520" in output, \
-            "'On device' did not count every book the index lists"
+        output = run_simulator(fs, input_script=ALL_BOOKS_PAGE, choice="apply", timeout_s=90)
+        assert "Listing page 1" in output, "All Books was never listed"
         assert fs.read_download_index() == entries, "the visit dropped index entries"
-
-
-def scenario_catalog_large_local_list() -> None:
-    """"On device" lists a card past the 200 rows it used to stop at: 135 books in a series
-    folder known only through the download index, one indexed book in the download folder
-    itself (listed once), and the rest copied flat into the download folder, /Read and the
-    SD root, 210 in all. The root counts them; the list opens on its first page, Up from the
-    top wraps to the last row by opening the last page, Down wraps back to the first, and the
-    row window never holds more than three pages. Confirm on the last row opens Book 210,
-    which only a natural sort puts there, after Book 21; its list files are gone with it."""
-    manifest, library = load_seed()
-    with sd_card(manifest, download_folder="/Downloads") as fs:
-        indexed = []
-        for number in range(210, 0, -1):
-            folder = "Downloads/Series" if number <= 135 else ("Read", "Downloads", "")[number % 3]
-            book = fs.fs / folder / f"Book {number}.epub"
-            book.parent.mkdir(parents=True, exist_ok=True)
-            if number == 210:  # the one the run opens
-                shutil.copyfile(LIBRARY / library[0]["file"], book)
-            else:
-                book.write_bytes(b"EPUB placeholder")
-            if number <= 136:
-                indexed.append((number, "/" + book.relative_to(fs.fs).as_posix(), book.stat().st_size))
-        fs.write_download_index(indexed, version=2)
-
-        script = ";".join([
-            *TO_CATALOG,
-            *presses(11500, "UP", 3, step_ms=400), "12700:CONFIRM",  # root, from its first row -> On device
-            "15500:UP",                                              # wrap to the last row
-            "16000:DOWN",                                            # wrap back to the first
-            "16500:UP", "17000:CONFIRM",                             # last row -> open it
-            "24000:QUIT",                                            # only reached if it did not open
-        ])
-        output = run_simulator(fs, input_script=script, choice="apply", timeout_s=60,
-                               after_reboot_script="6000:QUIT")
-        assert "Local scan: kind=on-device count=210" in output, "the root did not count all 210 books once"
-        pages = [(int(page), int(rows)) for page, rows in
-                 re.findall(r"On device page (\d+): (\d+) rows in memory", output)]
-        # Page 10 may come in front of the last page, which holds less than a screen.
-        assert [page for page, _ in pages if page != 10] == [1, 11, 1, 11], f"unexpected page loads: {pages}"
-        assert max(rows for _, rows in pages) <= 60, f"the row window grew past three pages: {pages}"
-        state = json.loads((fs.crosspoint / "state.json").read_text())
-        assert state.get("openEpubPath") == "/Read/Book 210.epub", \
-            f"the last row is not Book 210: {state.get('openEpubPath')}"
-        leftovers = sorted(p.name for p in fs.crosspoint.glob("bookorbit_local.*"))
-        assert not leftovers, f"the list's files outlived it: {leftovers}"
 
 
 def scenario_sleep_sync_device_scan() -> None:

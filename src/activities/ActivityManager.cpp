@@ -1235,6 +1235,8 @@ bool ActivityManager::goToOpdsServer(const uint32_t serverIndex, const bool netw
 
 void ActivityManager::goToReader(std::string path, const bool suppressBackRelease, const bool allowFastInitialRefresh,
                                  const bool cleanImageBaseOnEntry, const bool keepWakeFrame) {
+  // Leaving a book goes Home, not back to the menu entry it may have been found through.
+  homeMenuReturn = HomeMenuItem::NONE;
 #if CROSSINK_APP_CAP_OPDS
   // OPDS credentials are unrelated to local reading and may contain several
   // heap-backed strings. Home reloads them lazily when it becomes active.
@@ -1258,6 +1260,8 @@ void ActivityManager::goToReaderAndRunMenuAction(std::string path, const uint8_t
 }
 
 bool ActivityManager::goToSleep(bool fromTimeout, bool recordForRedraw) {
+  // A wake starts on Home or in the book, never on a menu left open before the sleep.
+  homeMenuReturn = HomeMenuItem::NONE;
   // Hold the visible page steady from the first sleep indication through reader saves.
   RenderLock lock;
   const bool readerPage = canSnapshotForSleepOverlay();

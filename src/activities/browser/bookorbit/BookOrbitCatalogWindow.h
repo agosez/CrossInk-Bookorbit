@@ -8,9 +8,8 @@
 #include "BookOrbitCatalogRows.h"
 
 /**
- * The rows the BookOrbit catalog holds in memory for the listing on screen: a whole root
- * or In progress list, or a window of a few consecutive pages of a book or facet listing,
- * or of the On device list.
+ * The rows the BookOrbit catalog holds in memory for the listing on screen: the whole root,
+ * or a window of a few consecutive pages of a book or facet listing.
  *
  * Rows are numbered from the start of the listing, so a page dropped from the window
  * changes no row number: rows()[0] is row start(). A listing used to keep every page it
@@ -33,7 +32,7 @@ class BookOrbitCatalogWindow {
 
   // Empties the rows for a new listing that will hold about `rows`, its first row in
   // memory numbered `firstRow`, and forgets its letters. Gives back a larger block a
-  // previous In progress listing left behind.
+  // previous listing left behind.
   void reset(size_t rows, int firstRow = 0);
   // Frees the rows and their block: a download needs every KB of contiguous heap.
   void release();
@@ -44,8 +43,7 @@ class BookOrbitCatalogWindow {
   // The row at a listing row number, nullptr when it is not in memory.
   const Entry* at(int row) const;
   Entry* at(int row);
-  // The rows in memory: a whole listing's builder (the root, In progress) fills them
-  // straight after reset().
+  // The rows in memory: the root's builder fills them straight after reset().
   std::vector<Entry>& rows() { return entries; }
   const std::vector<Entry>& rows() const { return entries; }
   // The page the first row in memory came from; 0 when the window is empty or whole.

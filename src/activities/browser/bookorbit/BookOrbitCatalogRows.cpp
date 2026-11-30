@@ -1,16 +1,9 @@
 #include "BookOrbitCatalogRows.h"
 
-#include <Epub.h>
-#include <FsHelpers.h>
-#include <HalStorage.h>
 #include <I18n.h>
-#include <Logging.h>
 
-#include <algorithm>
 #include <utility>
 
-#include "RecentBooksStore.h"
-#include "activities/reader/BookReadingStats.h"
 #include "components/HeaderDate.h"
 
 namespace BookOrbitCatalogRows {
@@ -26,46 +19,39 @@ void addCountBadge(Entry& entry, const int count) {
 // The root section's entry count, the way BookOrbit's own plugin badges its Browse tiles:
 // -1 for a section it has none for.
 int sectionCount(const BookOrbitCatalogCounts& counts, const std::string& id) {
-  if (id == "all-books" || id == "recent") return counts.totalBooks;
+  if (id == "all-books") return counts.totalBooks;
   if (id == "continue-reading") return counts.inProgress;
-  if (id == "libraries") return counts.libraries;
   if (id == "authors") return counts.authors;
   if (id == "series") return counts.series;
-  if (id == "collections") return counts.collections;
-  if (id == "smart-scopes") return counts.smartScopes;
   return -1;
-}
-
-std::string bookTitleFromPath(const std::string& path) {
-  const size_t slash = path.find_last_of('/');
-  const size_t start = slash == std::string::npos ? 0 : slash + 1;
-  const size_t end = path.size() > start + 5 ? path.size() - 5 : path.size();  // strip ".epub"
-  return path.substr(start, end - start);
 }
 }  // namespace
 
-bool isFacetSection(const std::string& sectionId) {
-  return sectionId == "authors" || sectionId == "series" || sectionId == "collections" || sectionId == "libraries" ||
-         sectionId == "smart-scopes";
-}
+bool isFacetSection(const std::string& sectionId) { return sectionId == "authors" || sectionId == "series"; }
 
 std::string titleWithoutBadge(const Entry& entry) {
   return entry.badgeAt > 0 ? entry.title.substr(0, entry.badgeAt) : entry.title;
 }
 
 void appendRoot(std::vector<Entry>& rows, const std::vector<BookOrbitCatalogSection>& sections,
-                const BookOrbitCatalogCounts& counts, const int onDeviceCount, const size_t inProgressCount) {
-  for (const auto& section : sections) {
-    Entry entry;
-    entry.type = isFacetSection(section.id) ? Entry::Type::FACET_SECTION : Entry::Type::SECTION;
-    entry.title = section.title;
-    const int count = sectionCount(counts, section.id);
-    if (count >= 0) addCountBadge(entry, count);
-    entry.sectionId = section.id;
-    rows.push_back(std::move(entry));
+                const BookOrbitCatalogCounts& counts) {
+  // In ROOT_SECTIONS order whatever order the server, or a root cached by an earlier
+  // release, lists them in; any other section stays off the root.
+  for (const char* id : BookOrbitCatalogClient::ROOT_SECTIONS) {
+    for (const auto& section : sections) {
+      if (section.id != id) continue;
+      Entry entry;
+      entry.type = isFacetSection(section.id) ? Entry::Type::FACET_SECTION : Entry::Type::SECTION;
+      entry.title = section.title;
+      const int count = sectionCount(counts, section.id);
+      if (count >= 0) addCountBadge(entry, count);
+      entry.sectionId = section.id;
+      rows.push_back(std::move(entry));
+      break;
+    }
   }
   // The want-to-read shelf BookOrbit's own plugin shows, which the server does not list
-  // among its sections. After them, so the rows above keep their places.
+  // among its sections.
   if (counts.wantToRead >= 0) {
     Entry wantToRead;
     wantToRead.type = Entry::Type::SECTION;
@@ -74,49 +60,6 @@ void appendRoot(std::vector<Entry>& rows, const std::vector<BookOrbitCatalogSect
     wantToRead.sectionId = BookOrbitCatalogClient::WANT_TO_READ_SHELF;
     rows.push_back(std::move(wantToRead));
   }
-  Entry onDevice;
-  onDevice.type = Entry::Type::LOCAL_SECTION;
-  onDevice.title = tr(STR_BOOKORBIT_ON_DEVICE);
-  addCountBadge(onDevice, onDeviceCount);
-  onDevice.sectionId = "on-device";
-  rows.push_back(std::move(onDevice));
-  Entry inProgress;
-  inProgress.type = Entry::Type::LOCAL_SECTION;
-  inProgress.title = tr(STR_BOOKORBIT_IN_PROGRESS);
-  addCountBadge(inProgress, static_cast<int>(inProgressCount));
-  inProgress.sectionId = "in-progress";
-  rows.push_back(std::move(inProgress));
-  Entry search;
-  search.type = Entry::Type::SEARCH;
-  search.title = tr(STR_SEARCH);
-  rows.push_back(std::move(search));
-}
-
-size_t collectInProgress(std::vector<Entry>* sink) {
-  size_t count = 0;
-  for (const auto& book : RECENT_BOOKS.getBooks()) {
-    if (!FsHelpers::hasEpubExtension(book.path) || !Storage.exists(book.path.c_str())) continue;
-    const BookReadingStats stats = BookReadingStats::load(Epub::cachePathForFilePath(book.path, "/.crosspoint"));
-    if (stats.isCompleted) continue;
-    count++;
-    if (!sink) continue;
-    Entry entry;
-    entry.type = Entry::Type::LOCAL_BOOK;
-    entry.title = book.title.empty() ? book.path : book.title;
-    entry.subtitle = book.author;
-    entry.path = book.path;
-    sink->push_back(std::move(entry));
-  }
-  LOG_DBG("BookOrbit", "Local scan: kind=in-progress count=%u", static_cast<unsigned>(count));
-  return count;
-}
-
-void sortByTitle(std::vector<Entry>& rows) {
-  std::sort(rows.begin(), rows.end(), [](const Entry& a, const Entry& b) {
-    if (FsHelpers::naturalLess(a.title, b.title)) return true;
-    if (FsHelpers::naturalLess(b.title, a.title)) return false;
-    return FsHelpers::naturalLess(a.subtitle, b.subtitle);
-  });
 }
 
 void setFacet(Entry& entry, BookOrbitFacetEntry&& facet) {
@@ -148,17 +91,9 @@ void setBook(Entry& entry, BookOrbitCatalogBook&& book, std::string&& devicePath
   }
 }
 
-void setLocalBook(Entry& entry, std::string&& path) {
-  entry.type = Entry::Type::LOCAL_BOOK;
-  entry.title = bookTitleFromPath(path);
-  entry.path = std::move(path);
-}
-
 BookOrbitBookQuery facetBookQuery(const std::string& facetSectionId, const Entry& facet) {
   // Mirror BookOrbit's own plugin (paramsForEntry): author filters by the
-  // entry id; series prefers the numeric seriesId and sorts by series order;
-  // collections, libraries and SmartScopes filter by their numeric id and
-  // sort by title (the server's own booksHref for all three).
+  // entry id; series prefers the numeric seriesId and sorts by series order.
   BookOrbitBookQuery query;
   if (facetSectionId == "series") {
     query.sort = "series";
@@ -167,15 +102,6 @@ BookOrbitBookQuery facetBookQuery(const std::string& facetSectionId, const Entry
     } else {
       query.series = facet.sectionId;
     }
-  } else if (facetSectionId == "collections") {
-    query.sort = "title";
-    query.collectionId = facet.sectionId;
-  } else if (facetSectionId == "libraries") {
-    query.sort = "title";
-    query.libraryId = facet.sectionId;
-  } else if (facetSectionId == "smart-scopes") {
-    query.sort = "title";
-    query.smartScopeId = facet.sectionId;
   } else {
     query.author = facet.sectionId;
   }

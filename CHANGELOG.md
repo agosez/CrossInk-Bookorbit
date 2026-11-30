@@ -49,12 +49,14 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - Joining your saved Wi-Fi is quicker: the reader remembers the channel and access point it last joined and goes straight to them, falling back to a full scan if that fails.
 - The card's used and free space shown on Home is remembered across sleep and only measured again when the card's books change.
 - Two speed-ups from CrossInk: page drawing does less work on the X4 Classic, and opening a book for the first time reuses the open EPUB file instead of reopening it for every part.
+- **Back returns to the Home menu.** With the BookOrbit Home, Back from a screen opened from the Home menu (Library, Browse Files, BookOrbit, Plugins, File Transfer or Settings) now lands on the menu with that entry still selected instead of on Home, also after the restart some of these screens make on the way out. Back again goes Home. Leaving a book still goes straight Home.
 
 ### Removed
 
 - The Include Release Candidates setting. This repository publishes no release candidates.
 - **Join a Network** and **Calibre Wireless** in File Transfer while Wi-Fi at Home is on: the web page and the Calibre plugin already work in the background.
 - The Sync Server rows (Sync Books, Reading Stats, Clippings) in File Transfer. A KOReader account saved before v2 used to bring them back.
+- The BookOrbit catalog's root now lists only **Continue Reading, All Books, Series, Authors and Want to Read**, in that order. On device, In progress, Search, Recently added, Libraries, Collections and SmartScopes are gone from it, and opening the catalog no longer counts the books on the card first. Search from the BookOrbit Home, and the Home shelves for collections and SmartScopes, stay.
 
 ### Fixed
 

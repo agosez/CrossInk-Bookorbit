@@ -1591,13 +1591,10 @@ A file whose magic or length does not match reads as an empty list.
 Remembers where BookOrbit catalog downloads landed on the SD card, keyed by the
 server's book id, so the catalog can mark a book as already on the device even
 when the download folder setting has since changed or the file was renamed
-through a supported flow. It is also what the catalog's offline "On device"
-category lists, which is how a download stays reachable however deeply the
-server's file naming template filed it, without walking the card. It is a
-best-effort convenience cache: entries are verified on lookup (the file must
-still exist with its recorded size) and dropped when stale, and a missing or
-discarded index costs the marker and the listing entry, leaving the filename
-heuristic and a flat directory scan as fallbacks.
+through a supported flow. It is a best-effort convenience cache: entries are
+verified on lookup (the file must still exist with its recorded size) and
+dropped when stale, and a missing or discarded index costs the marker, leaving
+the filename heuristic as the fallback.
 
 Nothing of the index stays in RAM. Each call reads the fixed-size records in one
 pass, a few at a time, and reads a path back at its recorded offset only for a
@@ -1605,8 +1602,7 @@ record that matches; the stored path hash lets a path match skip the SD read
 for every other entry. A catalog page, Home's shelves and each batch of the
 card scan are asked about in one pass for all their books. Capped at 2048
 entries on every device, oldest evicted first: the cap bounds the length of a
-pass (45 KB of records) and of the "On device" listing, which opens every
-recorded book. A file holding more records than the cap is read from its
+pass (45 KB of records). A file holding more records than the cap is read from its
 newest ones, and the next rewrite drops the rest.
 
 Book ids are only meaningful on the server that issued them, so the header

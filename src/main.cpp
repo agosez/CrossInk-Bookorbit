@@ -476,7 +476,9 @@ static bool restartWithSilentToken(const uint32_t target, const uint32_t payload
 #endif
   silentRebootTarget = target | SILENT_REBOOT_FRONTLIGHT_VALID;
   if (Frontlight.isOn()) silentRebootTarget |= SILENT_REBOOT_FRONTLIGHT_ON;
-  silentRebootPayload = payload;
+  // The simulator's intercepted network boots above stay in this process, entry and all.
+  silentRebootPayload = (payload & ~SILENT_RESTART_HOME_MENU_MASK) |
+                        (static_cast<uint32_t>(activityManager.homeMenuReturnItem()) << SILENT_RESTART_HOME_MENU_SHIFT);
   silentRebootMagic = SILENT_REBOOT_MAGIC;
 #ifdef SIMULATOR
   SimulatorLifecycle::setSilentRebootToken(silentRebootMagic, silentRebootTarget, silentRebootPayload);
@@ -1873,7 +1875,12 @@ void setup() {
   const bool isValidSilentTarget =
       silentRebootTarget <= SILENT_REBOOT_TARGET_READER || isNetworkBootTargetValue(silentRebootTarget);
   const uint32_t snapshotTarget = (isSilentReboot && isValidSilentTarget) ? silentRebootTarget : 0;
-  const uint32_t snapshotPayload = (isSilentReboot && isValidSilentTarget) ? silentRebootPayload : 0;
+  const uint32_t rawSnapshotPayload = (isSilentReboot && isValidSilentTarget) ? silentRebootPayload : 0;
+  // The Home menu entry the restart was made from (SILENT_RESTART_HOME_MENU_*), which no
+  // target reads as its own payload.
+  activityManager.setHomeMenuReturn(
+      homeMenuItemFromValue((rawSnapshotPayload & SILENT_RESTART_HOME_MENU_MASK) >> SILENT_RESTART_HOME_MENU_SHIFT));
+  const uint32_t snapshotPayload = rawSnapshotPayload & ~SILENT_RESTART_HOME_MENU_MASK;
   const bool cleanImageBaseOnEntry =
       snapshotTarget == SILENT_REBOOT_TARGET_READER && (snapshotPayload & SILENT_REBOOT_READER_CLEAN_IMAGE_BASE) != 0;
   const bool isNetworkResume = snapshotTarget >= static_cast<uint32_t>(NetworkBootTarget::OTA);
