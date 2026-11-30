@@ -117,8 +117,8 @@ Outcome syncBook(GfxRenderer& renderer, const std::string& path, const bool allo
 
   // This device's side, read without loading the book.
   EpubReaderUtils::Progress progress;
-  const bool hasLocal = EpubReaderUtils::loadProgress(
-      path, Epub::resolveCachePathForFilePath(path, "/.crosspoint"), progress, "BookOrbit");
+  const bool hasLocal = EpubReaderUtils::loadProgress(path, Epub::resolveCachePathForFilePath(path, "/.crosspoint"),
+                                                      progress, "BookOrbit");
   BookOrbitSmartSync::Position local{0, 0, 1};
   if (hasLocal) {
     local = {progress.spineIndex, progress.pageNumber, progress.hasPageCount ? std::max(1, progress.pageCount) : 1};
