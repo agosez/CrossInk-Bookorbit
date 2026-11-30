@@ -53,6 +53,7 @@ FRESH_BOOK = {
     "library_search": 55,
     "series_first": 58,
     "series_second": 59,
+    "instant_wake": 70,
 }
 
 

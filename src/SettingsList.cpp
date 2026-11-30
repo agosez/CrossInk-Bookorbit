@@ -317,6 +317,11 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
       StrId::STR_TIME_TO_SLEEP, &CrossPointSettings::sleepTimeoutMinutes,
       {CrossPointSettings::MIN_SLEEP_TIMEOUT_MINUTES, CrossPointSettings::MAX_SLEEP_TIMEOUT_MINUTES, 1},
       "sleepTimeoutMinutes", StrId::STR_CAT_SYSTEM));
+#if CROSSINK_APP_INSTANT_WAKE
+  add(SettingInfo::Value(StrId::STR_INSTANT_WAKE, &CrossPointSettings::instantWakeMinutes,
+                         {0, InstantWakePolicy::MAX_MINUTES, InstantWakePolicy::STEP_MINUTES}, "instantWakeMinutes",
+                         StrId::STR_CAT_SYSTEM));
+#endif
   add(SettingInfo::Toggle(StrId::STR_CUSTOM_BOOTSCREEN, &CrossPointSettings::customBootscreenEnabled,
                           "customBootscreenEnabled", StrId::STR_CAT_SYSTEM));
   add(SettingInfo::Toggle(StrId::STR_SHOW_HIDDEN_FILES, &CrossPointSettings::showHiddenFiles, "showHiddenFiles",

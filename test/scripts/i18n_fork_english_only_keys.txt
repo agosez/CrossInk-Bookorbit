@@ -5,6 +5,7 @@
 STR_BRAND_NAME  # Little Library brand name on the boot and sleep screens
 STR_WIFI_AT_HOME  # Settings > System toggle for background Wi-Fi outside a book
 STR_PERFORMANCE_MODE  # Settings > System toggle: no low-power clock while idle
+STR_INSTANT_WAKE  # Settings > System > Device: minutes of light sleep before deep sleep
 STR_RECAP_AFTER_TIME_AWAY  # Settings > Reader: days away before the "Previously..." card
 STR_RECAP_ONE_DAY  # Recap After Time Away value, one day
 STR_RECAP_DAYS_FORMAT  # Recap After Time Away value, several days

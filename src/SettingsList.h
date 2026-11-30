@@ -28,6 +28,7 @@
 #include "util/DictionaryRegistry.h"
 #include "util/FontFamilyLabel.h"
 #include "util/FrontlightSchedule.h"
+#include "util/InstantWakePolicy.h"
 
 inline std::string fontSizePointLabel(const uint8_t pointSize) { return std::to_string(pointSize) + " pt"; }
 
@@ -625,7 +626,8 @@ inline SettingInfo buildSideButtonActionSetting(const StrId nameId, uint8_t Cros
 // toggle. Publisher Fonts is compiled only on
 // scalable-font builds; Wi-Fi at Home only on the PSRAM boards; ten entries (nine two-finger and edge gestures, and
 // Word Hold Action) only for touch devices; the eight Sync Server account entries only with its build switch; Two-tone
-// Text AA only on the EEGO A4. getBaseSettingsCapacity() adds the four persisted IMU entries and the slide switch.
+// Text AA only on the EEGO A4; Instant Wake only on the X4 Classic. getBaseSettingsCapacity() adds the four persisted
+// IMU entries and the slide switch.
 #if CROSSINK_APP_CAP_KOREADER_SYNC
 inline constexpr size_t BASE_SETTINGS_KOREADER_ENTRIES = 8;
 #else
@@ -642,9 +644,10 @@ inline constexpr size_t BASE_SETTINGS_EEGO_ENTRIES = 1;
 inline constexpr size_t BASE_SETTINGS_EEGO_ENTRIES = 0;
 #endif
 inline constexpr size_t BASE_SETTINGS_HOME_WIFI_ENTRIES = CROSSINK_APP_HOME_WIFI ? 1 : 0;
-inline constexpr size_t BASE_SETTINGS_CAPACITY = 107 + BASE_SETTINGS_SCALABLE_FONT_ENTRIES +
-                                                 (CROSSINK_APP_CAP_TOUCH ? 10 : 0) + BASE_SETTINGS_KOREADER_ENTRIES +
-                                                 BASE_SETTINGS_EEGO_ENTRIES + BASE_SETTINGS_HOME_WIFI_ENTRIES;
+inline constexpr size_t BASE_SETTINGS_INSTANT_WAKE_ENTRIES = CROSSINK_APP_INSTANT_WAKE ? 1 : 0;
+inline constexpr size_t BASE_SETTINGS_CAPACITY =
+    107 + BASE_SETTINGS_SCALABLE_FONT_ENTRIES + (CROSSINK_APP_CAP_TOUCH ? 10 : 0) + BASE_SETTINGS_KOREADER_ENTRIES +
+    BASE_SETTINGS_EEGO_ENTRIES + BASE_SETTINGS_HOME_WIFI_ENTRIES + BASE_SETTINGS_INSTANT_WAKE_ENTRIES;
 
 #if FREEINK_DEVICE_PICCO
 inline constexpr size_t SLIDE_SWITCH_SETTINGS_COUNT = 1;
@@ -1203,7 +1206,7 @@ inline std::vector<SettingInfo> buildSystemAdvancedSettingsList(const std::vecto
 
 inline std::vector<SettingInfo> buildSystemDeviceSettingsList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> settings;
-  settings.reserve(13);
+  settings.reserve(16);
   addSettingByName(settings, allSettings, StrId::STR_DEVICE_NAME);
 #if !CROSSINK_APP_CAP_TOUCH
   // Button boards only: the PIN prompt has no touch number pad.
@@ -1211,6 +1214,9 @@ inline std::vector<SettingInfo> buildSystemDeviceSettingsList(const std::vector<
 #endif
   settings.push_back(SettingInfo::Action(StrId::STR_BATTERY_USE, SettingAction::BatteryUse));
   addSettingByName(settings, allSettings, StrId::STR_TIME_TO_SLEEP);
+#if CROSSINK_APP_INSTANT_WAKE
+  addSettingByName(settings, allSettings, StrId::STR_INSTANT_WAKE);
+#endif
   addSettingByName(settings, allSettings, StrId::STR_CUSTOM_BOOTSCREEN);
   settings.push_back(SettingInfo::Action(StrId::STR_LANGUAGE, SettingAction::Language));
   settings.push_back(SettingInfo::Action(StrId::STR_DOWNLOAD_LANGUAGES, SettingAction::DownloadLanguages));

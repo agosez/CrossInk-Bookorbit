@@ -10,7 +10,7 @@ import importlib
 from typing import Callable
 
 AREAS = ("progress", "highlights", "bookmarks", "home", "home_wifi", "recent_sync", "catalog", "local_books", "book_update",
-         "reading", "downloads", "device")
+         "reading", "downloads", "device", "instant_wake")
 
 
 def collect() -> dict[str, tuple[str, Callable[[], None]]]:

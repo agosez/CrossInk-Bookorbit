@@ -141,6 +141,10 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "network/UsbSerialFileTransfer.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "util/BatteryUsage.h"
+#if CROSSINK_APP_INSTANT_WAKE
+#include "platform/LightSleep.h"
+#include "util/InstantWakePolicy.h"
+#endif
 #include "util/PluginBundle.h"
 #ifdef SIMULATOR
 #include <SimulatorLifecycle.h>
@@ -394,8 +398,9 @@ constexpr uint32_t SILENT_REBOOT_TARGET_READER = 1;
 constexpr uint32_t SILENT_REBOOT_FRONTLIGHT_VALID = 1U << 31;
 constexpr uint32_t SILENT_REBOOT_FRONTLIGHT_ON = 1U << 30;
 constexpr uint32_t SILENT_REBOOT_READER_CLEAN_IMAGE_BASE = 1U << 0;
-// Written in place of SILENT_REBOOT_MAGIC by wakeFromSleepSync(): the next boot is the
-// power-button wake the sleep sync gave way to, not a silent restart.
+// Written in place of SILENT_REBOOT_MAGIC by wakeFromSleepSync(), and by an Instant Wake
+// that could not resume in place: the next boot is the power-button wake the sleep sync or
+// the light sleep gave way to, not a silent restart.
 constexpr uint32_t SLEEP_SYNC_WAKE_MAGIC = 0xC1EAB027;
 constexpr uint32_t SILENT_READER_PAGE_BUILD_MAGIC = 0xC1EAB017;
 constexpr uint32_t SILENT_READER_PAGE_BUILD_AUTO_TURN = 1U << 0;
@@ -429,6 +434,27 @@ static bool sleepSyncAfterQuickResumeSleep = false;
 static void powerDownForDeepSleep(bool monochromeSleepFrame);
 static bool shouldSyncBookOrbitBeforeSleep();
 static void restartIntoSleepSync(bool powerHeldAtSleep, bool isQuickResumeSleep);
+
+// What the first half of a sleep (prepareForSleep()) leaves for the second (finishSleep()),
+// which Instant Wake can put off until its light sleep runs out.
+struct SleepStart {
+  bool powerHeldAtSleep = false;
+  bool isQuickResumeSleep = false;
+  bool syncBeforeSleep = false;
+  bool monochromeSleepFrame = false;
+};
+static SleepStart prepareForSleep(bool fromTimeout);
+static void finishSleep(const SleepStart& start);
+static void sleepNow(bool fromTimeout);
+#if CROSSINK_APP_INSTANT_WAKE
+// A sleep asked for through enterDeepSleep(), run at the top of the next loop() pass.
+struct DeferredSleep {
+  bool pending = false;
+  bool fromTimeout = false;
+};
+static DeferredSleep deferredSleep;
+static void runInstantWakeSleep(const SleepStart& start);
+#endif
 
 static void clearSilentRestartReaderPageBuild();
 static std::atomic<bool> storageTransitionAborted{false};
@@ -1448,24 +1474,52 @@ static bool holdSleepWhileUsbPowered(bool monochrome = false) {
 #endif
 
 void enterDeepSleep(bool fromTimeout) {
+#if CROSSINK_APP_INSTANT_WAKE
+  // Instant Wake comes back from this sleep into the running device, where the screen that
+  // asked for it no longer exists: goToSleep() destroys it. Let that screen's call return
+  // first; loop() sleeps at the top of its next pass.
+  if (!deferredSleep.pending) {
+    deferredSleep.pending = true;
+    deferredSleep.fromTimeout = fromTimeout;
+  }
+#else
+  sleepNow(fromTimeout);
+#endif
+}
+
+static void sleepNow(const bool fromTimeout) {
+  HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
+  const SleepStart start = prepareForSleep(fromTimeout);
+#if CROSSINK_APP_INSTANT_WAKE
+  if (InstantWakePolicy::sanitizeMinutes(SETTINGS.instantWakeMinutes) != 0 && LightSleep::available()) {
+    runInstantWakeSleep(start);
+    return;
+  }
+#endif
+  finishSleep(start);
+}
+
+// The sleep up to its screen and the files the wake needs: the place saved, the sleep
+// screen drawn, Wi-Fi off.
+static SleepStart prepareForSleep(const bool fromTimeout) {
 #ifndef SIMULATOR
   gpio.stopButtonCapture();
 #endif
-  HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
+  SleepStart start;
   // The PIN prompt stands in for where the wake was going: keep that.
   if (!activityManager.isDeviceLock()) APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
   BatteryUsage::record(BatteryUsage::Event::Sleep);
   // A long-press sleep fires while Power is still down (see BOOKORBIT_SLEEP_SYNC_PAYLOAD_POWER_HELD).
-  const bool powerHeldAtSleep = gpio.isPressed(HalGPIO::BTN_POWER);
+  start.powerHeldAtSleep = gpio.isPressed(HalGPIO::BTN_POWER);
 
-  const bool isQuickResumeSleep = SETTINGS.usesQuickResumeSleep(fromTimeout);
+  start.isQuickResumeSleep = SETTINGS.usesQuickResumeSleep(fromTimeout);
   // Every sleep mode leaves a complete retained frame on the e-ink panel. Keep
   // it visible until the first useful reader or Home paint replaces it.
   APP_STATE.showBootScreen = false;
 
   // Decided before the sleep screen is drawn: the sleep sync draws it again once over,
   // and this first pass records what that second one needs (see SleepScreenPass).
-  const bool syncBeforeSleep = shouldSyncBookOrbitBeforeSleep();
+  start.syncBeforeSleep = shouldSyncBookOrbitBeforeSleep();
 
   // Commit to sleeping before goToSleep() runs the outgoing activity's onExit():
   // a WiFi activity would otherwise silentRestart() here and reboot instead.
@@ -1478,7 +1532,7 @@ void enterDeepSleep(bool fromTimeout) {
   // open (goToSleep() closes them), and before a sleep sync restarts the chip.
   HalScalableFont::saveGlyphCache();
 #endif
-  const bool monochromeSleepFrame = activityManager.goToSleep(fromTimeout, syncBeforeSleep);
+  start.monochromeSleepFrame = activityManager.goToSleep(fromTimeout, start.syncBeforeSleep);
   trustedtime::note();
   // Reader exit may already have saved this state. Save after the sleep screen
   // appears, skipping an unchanged snapshot while still retrying failed saves.
@@ -1491,7 +1545,7 @@ void enterDeepSleep(bool fromTimeout) {
 
   // Refreshes are synchronous; display.deepSleep() also finishes pending
   // display work and power-off, so an extra settle delay serves no purpose.
-  if (isQuickResumeSleep) {
+  if (start.isQuickResumeSleep) {
     saveSleepFrameBuffer();
   } else {
     if (Storage.exists(SLEEP_FRAME_FILE)) {
@@ -1507,14 +1561,18 @@ void enterDeepSleep(bool fromTimeout) {
     }
   }
 
-  // With Sync on Sleep on, the sleep screen is up and the frame and files the wake needs
-  // are written: the device now syncs behind that screen, then comes back to sleep
-  // through completeSleepAfterSleepSync().
-  if (syncBeforeSleep) {
-    restartIntoSleepSync(powerHeldAtSleep, isQuickResumeSleep);
+  return start;
+}
+
+// The rest of the sleep, once its screen is up and the files the wake needs are written.
+static void finishSleep(const SleepStart& start) {
+  // With Sync on Sleep on, the device now syncs behind the sleep screen, then comes back
+  // to sleep through completeSleepAfterSleepSync().
+  if (start.syncBeforeSleep) {
+    restartIntoSleepSync(start.powerHeldAtSleep, start.isQuickResumeSleep);
   }
 
-  powerDownForDeepSleep(monochromeSleepFrame);
+  powerDownForDeepSleep(start.monochromeSleepFrame);
 }
 
 // Everything that follows the sleep screen and the files written for it. Shared by an
@@ -1804,6 +1862,164 @@ void finishBootRoute() {
   activityManager.goToReader(path, false, pendingBootRoute.allowFastInitialReaderRefresh, false,
                              pendingBootRoute.quickResumeFrameVisible);
 }
+
+// An ordinary boot or wake resumes the book it went to sleep in, unless no book is open, the
+// last sleep was not from the reader, Back is held, or the reader crashed on its last open
+// (readerActivityLoadCount > 0).
+static bool bootOpensReader() {
+  return !APP_STATE.openEpubPath.empty() && APP_STATE.lastSleepFromReader &&
+         !mappedInputManager.isPressed(MappedInputManager::Button::Back) && APP_STATE.readerActivityLoadCount == 0;
+}
+
+// An ordinary boot or wake, with pendingBootRoute filled in: the Device PIN comes first when
+// one is set.
+static void startBootRoute() {
+  if (!deviceLockApplies()) {
+    finishBootRoute();
+    return;
+  }
+  auto lock = makeUniqueNoThrow<DevicePinActivity>(renderer, mappedInputManager, DevicePinActivity::Mode::Unlock);
+  if (!lock) {
+    LOG_ERR("MAIN", "OOM: Device PIN prompt; opening without it");
+    finishBootRoute();
+    return;
+  }
+  // The prompt repaints the panel, so the retained sleep frame is no baseline for the
+  // first page after it.
+  pendingBootRoute.allowFastInitialReaderRefresh = false;
+  pendingBootRoute.quickResumeFrameVisible = false;
+  pendingBootRoute.homeRefreshMode = HalDisplay::FAST_REFRESH;
+  activityManager.replaceActivity(std::move(lock));
+}
+
+#if CROSSINK_APP_INSTANT_WAKE
+// Keeps a held Power press from waking the chip the moment it sleeps: the press that put
+// it to sleep, or one that did not qualify as a wake.
+constexpr uint32_t INSTANT_WAKE_RELEASE_WAIT_MS = 5000;
+
+// The restart an Instant Wake falls back on when the device cannot resume in place: the
+// next boot is an ordinary power-button wake.
+static void restartAsPowerButtonWake() {
+  clearSilentRestartReaderPageBuild();
+  silentRebootTarget = 0;
+  silentRebootPayload = 0;
+  silentRebootMagic = SLEEP_SYNC_WAKE_MAGIC;
+  // A wake the user asked for: restart even if the card would not flush.
+  restartForSleepSync(false);
+}
+
+static uint32_t instantWakeWindowMs() {
+  uint32_t windowMs = InstantWakePolicy::windowMs(SETTINGS.instantWakeMinutes);
+#ifdef SIMULATOR
+  // Scenarios cannot wait out real minutes.
+  if (const char* simMs = std::getenv("CROSSINK_SIM_INSTANT_WAKE_MS")) {
+    windowMs = static_cast<uint32_t>(std::strtoul(simMs, nullptr, 10));
+  }
+#endif
+  return windowMs;
+}
+
+// A Power press in the light sleep: the device comes back as a power-button boot would
+// (Battery Use, Quick Lock, Device PIN, then the book or Home), without the boot. The
+// screens were closed by goToSleep() as for any sleep, and the panel still shows the sleep
+// screen.
+static void wakeFromLightSleep(const SleepStart& start) {
+  deepSleepInProgress = false;
+  // Nothing was released, but a card pulled out meanwhile has to be mounted again.
+  if (!Storage.ready() || !Storage.exists("/.crosspoint")) {
+    LOG_ERR("SLP", "Instant Wake: SD card not answering; restarting as a power-button wake");
+    restartAsPowerButtonWake();
+    return;
+  }
+  LOG_INF("SLP", "Instant Wake: woken in place");
+  BatteryUsage::record(BatteryUsage::Event::Wake);
+  // As a power-button boot does: a later ordinary boot shows the splash again.
+  APP_STATE.showBootScreen = true;
+  // A wake starts unlocked, as one from deep sleep does.
+  APP_STATE.quickLockResumePending = false;
+  APP_STATE.quickLockRestoreFrontlight = false;
+  APP_STATE.saveToFile();
+  if (buttonShortcutController.isQuickLocked()) {
+    buttonShortcutController.toggleQuickLock(millis(), buttonShortcutController.quickLockTrigger());
+    x4ProHomeKeyTapPending = false;
+    mappedInputManager.clearInjectedReleases();
+    activityManager.notifyInputLockChanged(false);
+  }
+  {
+    // The sleep screen can leave its own colours and the reader's turn on the renderer.
+    // A boot starts from portrait and the saved Night Mode (setupDisplayAndFonts()).
+    RenderLock lock;
+    renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+    display.setInverted(SETTINGS.screenInverted != 0);
+  }
+#ifndef SIMULATOR
+  gpio.startButtonCapture();
+#endif
+  // The wake press, as after a boot: its release is no short-press action.
+  wakePowerReleasePending = true;
+  powerButtonReleasedSinceWake = false;
+  mappedInputManager.suppressNextPowerRelease();
+  mappedInputManager.suppressNextPowerConfirmRelease();
+  allowSleepAt = millis() + 2000;
+#if CROSSINK_APP_HOME_WIFI
+  // Counts as a press, so Wi-Fi at Home does not take the hours asleep for idle time.
+  HomeWifi::onUserInput();
+#endif
+
+  // The panel holds the sleep screen, and its controller the same frame: a black and white
+  // one is a baseline the first paint can change quickly.
+  pendingBootRoute = PendingBootRoute{};
+  if (bootOpensReader()) {
+    pendingBootRoute.reader = true;
+    pendingBootRoute.allowFastInitialReaderRefresh = start.monochromeSleepFrame;
+    pendingBootRoute.quickResumeFrameVisible = start.isQuickResumeSleep;
+  } else {
+    pendingBootRoute.homeRefreshMode = start.monochromeSleepFrame ? HalDisplay::FAST_REFRESH : HalDisplay::HALF_REFRESH;
+  }
+  startBootRoute();
+}
+
+// The end of a sleep under Instant Wake (see InstantWakePolicy.h): light sleep for the
+// chosen minutes, then either a wake in place or the rest of the ordinary sleep.
+static void runInstantWakeSleep(const SleepStart& start) {
+  // Everything the sleep writes is written; flush it, so a wake that never comes loses
+  // nothing. A card that cannot flush gets the ordinary sleep, which handles that.
+  if (!syncStorageBeforeTransition()) {
+    LOG_ERR("SLP", "Instant Wake: SD card not flushed; sleeping the ordinary way");
+    finishSleep(start);
+    return;
+  }
+  putTiltSensorToSleepForDeepSleep();
+  uint32_t remainingMs = instantWakeWindowMs();
+  LOG_INF("SLP", "Instant Wake: light sleep for up to %lu s", static_cast<unsigned long>(remainingMs / 1000));
+  const bool shortPressWakes = SETTINGS.shortPowerPressWakes();
+  uint8_t falseWakes = 0;
+  auto next = InstantWakePolicy::Next::SleepAgain;
+  while (next == InstantWakePolicy::Next::SleepAgain) {
+    LightSleep::waitForPowerRelease(INSTANT_WAKE_RELEASE_WAIT_MS);
+    const unsigned long sleptAt = millis();
+    const auto wake = LightSleep::sleepFor(remainingMs);
+    const unsigned long sleptMs = millis() - sleptAt;
+    remainingMs = sleptMs >= remainingMs ? 0 : remainingMs - static_cast<uint32_t>(sleptMs);
+    const bool qualified = wake == InstantWakePolicy::Wake::PowerButton &&
+                           LightSleep::pressQualifies(shortPressWakes, SETTINGS.getPowerButtonLongPressDuration());
+    if (wake != InstantWakePolicy::Wake::Timer && !qualified) ++falseWakes;
+    next = InstantWakePolicy::afterWake(wake, qualified, remainingMs, falseWakes);
+  }
+  if (next == InstantWakePolicy::Next::WakeUp) {
+    wakeFromLightSleep(start);
+    return;
+  }
+  LOG_INF("SLP", "Instant Wake: window over (%u false wakes); finishing the sleep", static_cast<unsigned>(falseWakes));
+  // The sleep goes on from here: the clock checkpoint has to hold this moment (see
+  // WallClock), and the sleep sync's wake watcher has to know about a press still down.
+  trustedtime::note();
+  WallClock::checkpoint();
+  SleepStart rest = start;
+  rest.powerHeldAtSleep = LightSleep::powerHeld();
+  finishSleep(rest);
+}
+#endif
 
 void setup() {
 #ifdef SIMULATOR
@@ -2387,10 +2603,7 @@ void setup() {
     const auto homeRefreshMode = gpio.deviceIsX3() ? HalDisplay::FULL_REFRESH : HalDisplay::HALF_REFRESH;
     activityManager.goHome(HomeMenuItem::NONE, homeRefreshMode);
   } else {
-    if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader ||
-        mappedInputManager.isPressed(MappedInputManager::Button::Back) || APP_STATE.readerActivityLoadCount > 0) {
-      // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader
-      // activity crashed (indicated by readerActivityLoadCount > 0)
+    if (!bootOpensReader()) {
       // Use the first Home paint to clean any retained sleep image without a restored baseline.
       pendingBootRoute.reader = false;
       pendingBootRoute.homeRefreshMode = x3WakeNeedsRefresh || (resume == BootResume::SplashlessWake &&
@@ -2402,24 +2615,8 @@ void setup() {
       pendingBootRoute.allowFastInitialReaderRefresh = allowFastInitialReaderRefresh;
       pendingBootRoute.quickResumeFrameVisible = quickResumeFrameVisible;
     }
-    // An ordinary boot or wake: the Device PIN comes first when one is set. The silent
-    // and network restarts above, the crash report and the sleep sync never lock.
-    if (deviceLockApplies()) {
-      auto lock = makeUniqueNoThrow<DevicePinActivity>(renderer, mappedInputManager, DevicePinActivity::Mode::Unlock);
-      if (lock) {
-        // The prompt repaints the panel, so the retained sleep frame is no baseline for
-        // the first page after it.
-        pendingBootRoute.allowFastInitialReaderRefresh = false;
-        pendingBootRoute.quickResumeFrameVisible = false;
-        pendingBootRoute.homeRefreshMode = HalDisplay::FAST_REFRESH;
-        activityManager.replaceActivity(std::move(lock));
-      } else {
-        LOG_ERR("MAIN", "OOM: Device PIN prompt; opening without it");
-        finishBootRoute();
-      }
-    } else {
-      finishBootRoute();
-    }
+    // The silent and network restarts above, the crash report and the sleep sync never lock.
+    startBootRoute();
   }
 
   // The sleep sync paints nothing: the sleep screen stays on the panel.
@@ -2498,6 +2695,17 @@ void loop() {
     activityManager.loop();
     return;
   }
+  static unsigned long lastActivityTime = millis();
+#if CROSSINK_APP_INSTANT_WAKE
+  // A sleep a screen asked for (enterDeepSleep()). Under Instant Wake it can come back
+  // here awake, on a new screen.
+  if (deferredSleep.pending) {
+    deferredSleep.pending = false;
+    sleepNow(deferredSleep.fromTimeout);
+    lastActivityTime = millis();
+    return;
+  }
+#endif
 #ifndef SIMULATOR
   // The main task owns calibration. Exclude render-task battery/clock reads
   // during each short SDK step without blocking input behind a busy renderer.
@@ -2587,7 +2795,6 @@ void loop() {
   idleDisplayWhileAwake();
 
   // Check for any user activity (button press or release) or active background work
-  static unsigned long lastActivityTime = millis();
   const bool transitionWasAborted = storageTransitionAborted.exchange(false, std::memory_order_relaxed);
   if (userInputReceived || activityManager.preventAutoSleep() || transitionWasAborted ||
       usbResult == UsbSerialFileTransfer::ProcessResult::SyncActivity) {
@@ -2703,7 +2910,7 @@ void loop() {
     if (sleepTimeoutMs > 0 && buttonShortcutController.shouldQuickLockSleep(millis(), sleepTimeoutMs)) {
       LOG_DBG("SLP", "Quick Lock timeout triggered after %lu ms", sleepTimeoutMs);
       APP_STATE.quickLockResumePending = true;
-      enterDeepSleep(true);
+      sleepNow(true);
       // The simulator's deep sleep returns, unlike hardware. Keep its next
       // test loop from treating the marker as a real reboot resume.
 #ifdef SIMULATOR
@@ -2721,7 +2928,7 @@ void loop() {
 
 #ifdef SIMULATOR
   if (gpio.consumeSimulatorSleepRequest()) {
-    enterDeepSleep();
+    sleepNow(false);
     lastActivityTime = millis();
     return;
   }
@@ -2737,10 +2944,9 @@ void loop() {
   const unsigned long sleepTimeoutMs = SETTINGS.getSleepTimeoutMs();
   if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
-    enterDeepSleep(true);
-    // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
-    // In the simulator, deep sleep is a no-op and returns — reset the timer so
-    // the main loop does not immediately re-trigger auto-sleep.
+    sleepNow(true);
+    // Reached after an Instant Wake, and in the simulator, whose deep sleep returns:
+    // reset the timer so the main loop does not immediately re-trigger auto-sleep.
     lastActivityTime = millis();
     return;
   }
