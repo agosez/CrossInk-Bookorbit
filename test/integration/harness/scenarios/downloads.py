@@ -136,7 +136,10 @@ def scenario_catalog_background_downloads() -> None:
         for book_id in first_three:
             device_path = next(f for f in server.catalog_book_detail(book_id)["files"]
                                if f["format"].lower() == "epub")["devicePath"]
-            assert index.get(book_id) == f"/Downloads/{device_path}", \
+            # As the firmware sanitizes it: a book with no author leaves an empty folder name
+            # ("Catalog// - title.epub"), which it drops, trimming the spaces around each part.
+            expected = "/Downloads/" + "/".join(part.strip() for part in device_path.split("/") if part.strip())
+            assert index.get(book_id) == expected, \
                 f"book {book_id} is at {index.get(book_id)}, not at the template's {device_path}"
             assert fs.path(index[book_id]).exists(), f"book {book_id} is not on the card"
 
