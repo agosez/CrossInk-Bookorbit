@@ -99,6 +99,8 @@ class WifiSelectionActivity final : public Activity {
 
   // Whether we are attempting to auto-connect or auto-scan saved networks.
   bool autoConnecting = false;
+  // The station was already connected on entry; loop() completes with it at once.
+  bool reusingConnection = false;
   bool tearDownWifiOnExit = false;
 
   // True when the user stopped auto-connect and asked to see the scan result.

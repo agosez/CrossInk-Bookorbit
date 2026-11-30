@@ -34,8 +34,8 @@ LIBRARY = INTEGRATION / "library"
 # x4-classic-simulator built into its own PLATFORMIO_BUILD_DIR.
 PROGRAM = Path(os.environ.get("CROSSINK_SIM_PROGRAM", ROOT / ".pio" / "build" / "simulator" / "program")).resolve()
 
-# The simulator profile the scenarios run on, as its PlatformIO env name. CI runs the
-# plain `simulator` (an X4); set CROSSINK_SIM_ENV with CROSSINK_SIM_PROGRAM for another.
+# The simulator profile the scenarios run on, as its PlatformIO env name. CI runs
+# x4-classic-simulator, Joy's device; set CROSSINK_SIM_ENV with CROSSINK_SIM_PROGRAM.
 SIM_ENV = os.environ.get("CROSSINK_SIM_ENV", "simulator")
 # The ESP32-C3 profiles restart into a network boot of their own for a catalog download
 # (BookOrbitCatalogBrowserActivity::restartForDownload, FREEINK_MCU_C3 only). The S3

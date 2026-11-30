@@ -53,3 +53,9 @@
 
 // Every button-only reader uses the full-screen menu and its bounded sample preview.
 #define CROSSINK_APP_READER_SAMPLE_PREVIEW (!CROSSINK_APP_CAP_TOUCH)
+
+// Wi-Fi at Home: the radio joins a saved network in the background on Home and the other
+// non-reading screens, and the web page answers there (src/network/HomeWifi.*). The PSRAM
+// boards only: the C3 cannot hold the Wi-Fi driver and the web server beside the app.
+#include <BoardConfig.h>
+#define CROSSINK_APP_HOME_WIFI (!FREEINK_MCU_C3)

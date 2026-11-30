@@ -167,8 +167,12 @@ order.
 ### 3.5 File Transfer Screen
 
 The File Transfer screen allows you to upload and manage files on the device.
-Choose **Join a Network**, **Calibre Wireless**, or **Create Hotspot** to start
-the web server for the selected mode.
+With **Wi-Fi at Home** on (Settings > System, the default), the web page already
+answers at **http://library.local/** whenever the Wi-Fi icon shows next to the
+battery, so File Transfer offers **Create Hotspot** and the nearby and USB
+options. With it off, choose **Join a Network**, **Calibre Wireless**, or
+**Create Hotspot** to start the web server for the selected mode. **OPDS
+Browser** appears once an OPDS server is saved in Settings > System > OPDS Servers.
 
 See the [File Transfer guide](./webserver.md) for connection and upload details.
 
@@ -180,13 +184,7 @@ Download links for files already on the device are available in the web interfac
 
 A **Wi-Fi signal strength indicator** is displayed on-screen during joined-network web server sessions.
 
-The **Sync Server** section syncs with your sync server account (set up in
-**Settings > System > Sync Server**): **Sync Books** syncs progress, reading
-stats, and clippings for every book, while **Sync Reading Stats** and **Sync
-Clippings** upload only that data. The last two appear when that data is turned
-on under **What to Sync**. See [Reading Stats Sync](./reading-stats-sync.md#ways-to-sync).
-
-Below it, the **Nearby Device** section has **Receive File**, which receives a supported
+The **Nearby Device** section has **Receive File**, which receives a supported
 book or image directly from another nearby CrossInk reader without joining a
 Wi-Fi network. See [Nearby File Transfer](./nearby-file-transfer.md) for the
 complete sender and receiver workflow.
@@ -379,6 +377,7 @@ Which entries you see depends on your device. Button devices show **Front Button
 - **Reading Stats**: Turn device-wide stats tracking on or off with **Track Reading Stats**. When tracking is on, you also get **Idle Time Threshold** and **All-time Stats** (**Automatic Backups** on devices with a clock, **Backup Now**, and **Reset All-time Stats**). Turning tracking off pauses new per-book and all-time stats but keeps the history and Time Left pace estimates already saved on the device. Stats entries and recorded-stat displays in menus and themes are hidden while tracking is off; the Dashboard can still show a saved Time Left estimate. Turn tracking back on to see the saved history and resume recording. Time and pages from the off period are not added later. See [Reader Features](./reader-features.md#turn-tracking-on-or-off) for per-book controls.
 
 - **WiFi Networks**: Save the Wi-Fi networks the device uses for file transfers and firmware updates.
+- **Wi-Fi at Home**: On by default. Outside a book (Home, Library, Browse Files, File Transfer and Settings) the reader joins a saved network in the background, shows a Wi-Fi icon next to the battery, and serves the web page at http://library.local/. Wi-Fi turns off when you open a book, when the reader sleeps, and after 10 minutes without a button press; any press brings it back. A network joined by hand in WiFi Networks stays connected while this is on.
 
 - **Sync Server**: Account and options for syncing book progress with CrossPoint Sync or a KOReader-compatible server, plus reading stats and clippings on CrossPoint Sync. The sync actions themselves are in [File Transfer](#35-file-transfer-screen). See [Reading Stats Sync](reading-stats-sync.md). **Smart sync** is the default for new setups and settles simple cases for you. Setups migrated from older versions keep **Ask on conflicts**; you can switch **Sync Behavior** at any time.
 

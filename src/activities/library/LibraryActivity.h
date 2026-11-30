@@ -20,6 +20,7 @@
 class LibraryActivity final : public Activity {
  public:
   LibraryActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  bool allowsHomeWifi() const override { return true; }
   void onEnter() override;
   void onExit() override;
   void loop() override;

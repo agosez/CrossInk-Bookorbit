@@ -137,6 +137,7 @@ class FileBrowserActivity final : public Activity {
                                Mode mode = Mode::Books);
   bool handleFrontlightPanelResult(const FrontlightPanelResult& result) override;
   void onFrontlightPanelClosed() override;
+  bool allowsHomeWifi() const override { return true; }
   void onEnter() override;
   void onExit() override;
   void loop() override;

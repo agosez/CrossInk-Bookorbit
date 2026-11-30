@@ -223,6 +223,8 @@ class ActivityManager {
   bool canSyncOpenEpubOverUsb() const;
   bool closeOpenEpubForUsbSync(std::string& path);
   bool isReaderActivity() const;
+  // The current screen opts in to Wi-Fi at Home and no book is open beneath it.
+  bool allowsHomeWifi() const;
   bool openReaderSettingsForTouchscreenEscapeHatch();
   bool handleHomeButtonBackOrHome();
   bool openReaderMenuFromShortcut();

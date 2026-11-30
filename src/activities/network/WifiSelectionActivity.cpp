@@ -251,6 +251,7 @@ void WifiSelectionActivity::onEnter() {
   manualNetworkListRequested = false;
   lowMemoryAbort = false;
   autoAttemptedSsids.clear();
+  reusingConnection = false;
   LOG_INF("WIFI", "loading credentials free=%u maxAlloc=%u", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
   const size_t savedCredentialCount = WIFI_STORE.getCredentialCount();
   LOG_INF("WIFI", "credentials loaded count=%u free=%u maxAlloc=%u stack=%u",
@@ -268,6 +269,16 @@ void WifiSelectionActivity::onEnter() {
   LOG_INF("WIFI", "MAC/theme initialized free=%u maxAlloc=%u", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
   app.on(ACTION_ROW, &WifiSelectionActivity::onRowEvent, this);
   app.setScreen(&WifiSelectionActivity::listScreen, this);
+
+  // Wi-Fi at Home (or a screen before this one) already joined a network: hand that
+  // connection to the caller from the first loop(), with no page of our own.
+  if (allowAutoConnect && hasActiveStationWifiConnection()) {
+    selectedSSID = WiFi.SSID().c_str();
+    connectedIP = WiFi.localIP().toString().c_str();
+    reusingConnection = true;
+    LOG_INF("WIFI", "Reusing the connection to %s (%s)", selectedSSID.c_str(), connectedIP.c_str());
+    return;
+  }
 
   // Trigger first update to show scanning message
   requestUpdate();
@@ -883,6 +894,11 @@ void WifiSelectionActivity::checkConnectionStatus() {
 }
 
 void WifiSelectionActivity::loop() {
+  if (reusingConnection) {
+    reusingConnection = false;
+    onComplete(true);
+    return;
+  }
   if (TouchHeaderBackButton::wasTapped(mappedInput, renderer)) {
     switch (state) {
       case WifiSelectionState::SCANNING:
@@ -1245,6 +1261,12 @@ void WifiSelectionActivity::render(RenderLock&&) {
   // Don't render if we're in a keyboard-entry state - we're just transitioning
   // from the keyboard subactivity back to the main activity
   if (state == WifiSelectionState::PASSWORD_ENTRY || state == WifiSelectionState::HIDDEN_SSID_ENTRY) {
+    return;
+  }
+  // No "connecting" page while a saved network joins on its own: the screen before this
+  // one stays up until the caller's next page, or the network list if no saved one joins.
+  if (reusingConnection || (allowAutoConnect && autoConnecting &&
+                            (state == WifiSelectionState::AUTO_CONNECTING || state == WifiSelectionState::SCANNING))) {
     return;
   }
 

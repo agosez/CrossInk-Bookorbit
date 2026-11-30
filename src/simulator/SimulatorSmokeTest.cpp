@@ -10819,21 +10819,17 @@ class SimulatorSmokeTest {
           break;
         }
         inputCompletionStep = SmokeStep::StatsUploadReturn;
-        // Sync actions live in File Transfer. With stats and clippings sync off,
-        // Sync Books is the last Sync Server row, just above the Nearby rows that
-        // end the list.
+        // Little Library keeps the Sync Server rows off File Transfer even with a
+        // KOReader account saved: the account still offers Sync Books, the screen
+        // no longer lists it, and Back leaves File Transfer for Home.
+        if (!NetworkModeSelectionActivity::offersMode(NetworkMode::SYNC_BOOKS)) {
+          fail("A saved Sync Server account no longer offers Sync Books");
+          break;
+        }
         activityManager.goToFileTransfer();
         inputScript.push_back(render("File Transfer", 10));
         inputScript.push_back(assertActivity("NetworkModeSelection"));
-        for (int i = 0; i < nearbyFileTransferRows() + 1; ++i) {
-          addTap(MappedInputManager::Button::Up);
-          inputScript.push_back(render("File Transfer row up", 5));
-        }
-        inputScript.push_back(render("Sync Books selected", 5));
-        addTap(MappedInputManager::Button::Confirm);
-        inputScript.push_back(assertActivity("StatsUpload"));
-        inputScript.push_back(render("Sync Books confirmation", 10));
-        addTap(MappedInputManager::Button::Back);  // Opening does not upload.
+        addTap(MappedInputManager::Button::Back);
         inputScript.push_back(assertActivity("Home"));
         step = SmokeStep::ReaderInput;
         break;
@@ -10999,7 +10995,7 @@ class SimulatorSmokeTest {
 
       case SmokeStep::StatsUploadReturn:
         KOREADER_STORE.setCredentials("", "");
-        LOG_INF("SMOKE", "Sync Books entry and cancellation passed");
+        LOG_INF("SMOKE", "Sync Books stays off File Transfer");
         activityManager.goToSettings();
         queueStep(mappedInputManager.hasHomeKey() ? "Settings landscape" : "Settings", SmokeStep::Settings);
         break;

@@ -12,16 +12,22 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 ### Added
 
 - Every change merged into this repository now publishes a numbered X4 Classic build, `v2.0.0+bookorbit.1.build.N`. Settings > System > Check for Updates installs it over the air, and only offers a build whose number is higher than the installed one. The first rebuilt firmware has to be installed by SD Card Firmware Update, because the reader's old firmware looks for updates in a repository that no longer exists.
+- **Wi-Fi at Home** (Settings > System, on by default). On Home, the Library, Browse Files, File Transfer and Settings, the reader joins your saved Wi-Fi in the background, with no connecting screen, and a Wi-Fi icon appears next to the battery. While it shows, the web page, the Calibre plugin and WebDAV answer at http://library.local/ and at the reader's address, and catalog downloads and other Wi-Fi features start straight away. Wi-Fi turns off when you open a book, when the reader sleeps, and after 10 minutes without a button press; any press brings it back. A file still uploading keeps the reader awake. If no network answers, it tries again after 30 seconds, then less and less often.
 
 ### Changed
 
 - Check for Updates now reads only this repository's releases, never agosez/CrossInk-Bookorbit or upstream CrossInk.
 - The reader is now **Little Library**: the boot screen and the plain built-in sleep screen show that name with an open-book logo instead of CrossInk and its drop. Your own boot and sleep pictures are untouched.
+- Screens that need Wi-Fi reuse a connection that is already up, and joining a saved network no longer shows a "connecting" page.
+- Joining a network by hand in Settings > System > WiFi Networks now leaves Wi-Fi on when Wi-Fi at Home is on.
+- File Transfer lists **OPDS Browser** only once an OPDS server is saved.
 - The web page is titled Little Library, shows the open-book logo, and answers at **http://library.local/** instead of crosspoint.local. Routers list the reader as **LittleLibrary-&lt;MAC&gt;**. The hotspot name stays CrossPoint-Reader.
 
 ### Removed
 
 - The Include Release Candidates setting. This repository publishes no release candidates.
+- **Join a Network** and **Calibre Wireless** in File Transfer while Wi-Fi at Home is on: the web page and the Calibre plugin already work in the background.
+- The Sync Server rows (Sync Books, Reading Stats, Clippings) in File Transfer. A KOReader account saved before v2 used to bring them back.
 
 ### Fixed
 

@@ -6,9 +6,14 @@ change settings, and add fonts. No cables or SD card swapping needed.
 
 ## Overview
 
-The web server runs while the reader is in **Join a Network**, **Create
-Hotspot**, or **Calibre Wireless** mode (all started from **File Transfer**).
-From a browser it can:
+On Little Library the web server runs on its own whenever **Wi-Fi at Home**
+(Settings > System, on by default) has joined your saved network: on Home, the
+Library, Browse Files, File Transfer and Settings, while the Wi-Fi icon shows
+next to the battery. Open **http://library.local/** or the reader's address.
+It stops when you open a book, when the reader sleeps, and after 10 minutes
+without a button press; any press brings it back. With Wi-Fi at Home off, it
+runs in **Join a Network**, **Create Hotspot**, or **Calibre Wireless** mode
+(all started from **File Transfer**). From a browser it can:
 
 - Upload, download, rename, move, and delete files on the SD card
 - Create folders
@@ -31,9 +36,11 @@ trust, or in hotspot mode when you control who is connected.
 | **Calibre Wireless** | You want to receive books from the CrossPoint Calibre plugin workflow. |
 | **Create Hotspot**   | You want the reader to create its own open Wi-Fi network.              |
 
-The File Transfer screen also lists **USB Drive** (X4 Classic and X4 Pro only),
-the **Sync Server** actions, and **Nearby Device** options. Those do not use the
-web server. See [Reading Stats Sync](./reading-stats-sync.md) and
+With Wi-Fi at Home on, File Transfer leaves out **Join a Network** and
+**Calibre Wireless**, which the background web page already covers.
+
+The File Transfer screen also lists **USB Drive** (X4 Classic and X4 Pro only)
+and **Nearby Device** options. Those do not use the web server. See
 [Nearby File Transfer](./nearby-file-transfer.md).
 
 ## Join a Network Mode

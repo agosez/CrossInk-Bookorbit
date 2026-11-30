@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "AppCapabilities.h"
 #include "BookOrbitHomePages.h"
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
@@ -15,6 +16,7 @@
 #include "components/UiAppHelpers.h"
 #include "components/icons/bookOrbitHomeIcons.h"
 #include "fontIds.h"
+#include "network/HomeWifi.h"
 
 namespace {
 using BookOrbitHomeLayout::kMargin;
@@ -81,12 +83,25 @@ void BookOrbitHomeUi::render(const HalDisplay::RefreshMode refreshMode) {
   const Page page = stops.pageAt(pageIndexNow);
   const int stop = showRing ? stops.selectedStopIndex(pageIndexNow) : -1;
 
+#if CROSSINK_APP_HOME_WIFI
+  const bool wifi = HomeWifi::isConnected();
+#else
+  constexpr bool wifi = false;
+#endif
   const bool samePage = painted && !repaintRequested && paintedPage == pageIndexNow;
   if (samePage && refreshMode == HalDisplay::FAST_REFRESH && framebufferHash() == paintedHash) {
     registerTouchTargets();
-    if (stop == paintedStop) return;
-    drawRing(paintedStop, false);
-    drawRing(stop, true);
+    if (stop == paintedStop && wifi == paintedWifi) return;
+    if (stop != paintedStop) {
+      drawRing(paintedStop, false);
+      drawRing(stop, true);
+    }
+    if (wifi != paintedWifi) {
+      // Wi-Fi at Home's icon came or went: blank the status row so a removed icon
+      // does not linger, then let the top bar draw it again.
+      renderer.fillRect(0, UITheme::getTopStatusBarY(renderer), renderer.getScreenWidth(),
+                        UITheme::getDisplayStatusBarTextHeight(renderer), false);
+    }
     drawTopBar();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   } else {
@@ -112,6 +127,7 @@ void BookOrbitHomeUi::render(const HalDisplay::RefreshMode refreshMode) {
   repaintRequested = false;
   paintedPage = pageIndexNow;
   paintedStop = stop;
+  paintedWifi = wifi;
   paintedHash = framebufferHash();
 }
 

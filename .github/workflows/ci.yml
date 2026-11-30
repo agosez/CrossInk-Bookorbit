@@ -179,8 +179,8 @@ jobs:
         # example file) and a few HAL shims it does not carry yet.
         run: |
           cp platformio.local.example.ini platformio.local.ini
-          pio pkg install -e simulator
-          python3 test/integration/ci/patch_simulator_package.py
+          pio pkg install -e x4-classic-simulator
+          python3 test/integration/ci/patch_simulator_package.py x4-classic-simulator
 
       - name: Build the simulator
         # Two things platformio.ini leaves to macOS. On Linux the simulator
@@ -192,7 +192,9 @@ jobs:
         # PlatformIO appends this variable to the environment's build_flags.
         env:
           PLATFORMIO_BUILD_FLAGS: -lcrypto -Wl,--allow-multiple-definition
-        run: pio run -e simulator
+        # Joy's X4 Classic profile: the scenarios cover the device the firmware ships for,
+        # Wi-Fi at Home included (an ESP32-S3 feature).
+        run: pio run -e x4-classic-simulator
 
       - name: Start the BookOrbit server
         # The book dock is a bind mount: the seeder fills it from the host and
@@ -209,6 +211,9 @@ jobs:
           python3 test/integration/seed/seed.py
 
       - name: Run the scenarios
+        env:
+          CROSSINK_SIM_PROGRAM: .pio/build/x4-classic-simulator/program
+          CROSSINK_SIM_ENV: x4-classic-simulator
         run: python3 test/integration/harness/run_scenarios.py
 
       - name: Dump server logs on failure

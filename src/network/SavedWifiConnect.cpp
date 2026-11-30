@@ -1,12 +1,14 @@
 #include "SavedWifiConnect.h"
 
 #include <Arduino.h>
+#include <HalPowerManager.h>
 #include <Logging.h>
 #include <WiFi.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -22,28 +24,8 @@ constexpr uint32_t MIN_MAX_ALLOC_TO_START_WIFI = 24U * 1024U;
 constexpr unsigned long SCAN_TIMEOUT_MS = 10000;
 constexpr unsigned long POLL_MS = 50;
 
-bool isJoinFailure(const wl_status_t status) {
-  if (status == WL_CONNECT_FAILED || status == WL_NO_SSID_AVAIL) return true;
-#ifndef SIMULATOR
-  return status == WL_CONNECTION_LOST;
-#else
-  return false;
-#endif
-}
-
 bool join(const WifiCredential& credential, const SavedWifiConnect::StopCheck shouldStop) {
-  LOG_INF("WIFI", "Joining saved network %s in the background", credential.ssid.c_str());
-  if (!WiFi.disconnect(false, false, 1000)) {
-    LOG_DBG("WIFI", "Disconnect before begin timed out; continuing with begin");
-  }
-  delay(100);
-  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
-  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
-  if (credential.password.empty()) {
-    WiFi.begin(credential.ssid.c_str());
-  } else {
-    WiFi.begin(credential.ssid.c_str(), credential.password.c_str());
-  }
+  SavedWifiConnect::beginJoin(credential);
 
   const unsigned long start = millis();
   wl_status_t status = WiFi.status();
@@ -55,7 +37,7 @@ bool join(const WifiCredential& credential, const SavedWifiConnect::StopCheck sh
       WIFI_STORE.setLastConnectedSsid(credential.ssid);
       return true;
     }
-    if (isJoinFailure(status)) break;
+    if (SavedWifiConnect::isJoinFailure(status)) break;
     delay(POLL_MS);
   }
   if (shouldStop()) {
@@ -68,14 +50,9 @@ bool join(const WifiCredential& credential, const SavedWifiConnect::StopCheck sh
   return false;
 }
 
-struct VisibleNetwork {
-  std::string ssid;
-  int32_t rssi;
-};
-
 // Saved networks the scan can see, strongest first, leaving out `skipSsid`.
 bool scanSavedNetworks(const std::string& skipSsid, const SavedWifiConnect::StopCheck shouldStop,
-                       std::vector<VisibleNetwork>& out) {
+                       std::vector<std::string>& out) {
   WiFi.disconnect();
   delay(100);
   if (WiFi.scanNetworks(true) != WIFI_SCAN_RUNNING) {
@@ -97,21 +74,7 @@ bool scanSavedNetworks(const std::string& skipSsid, const SavedWifiConnect::Stop
     return false;
   }
 
-  out.reserve(WIFI_STORE.getCredentialCount());
-  for (int i = 0; i < found; i++) {
-    char ssid[33];
-    strlcpy(ssid, WiFi.SSID(i).c_str(), sizeof(ssid));
-    if (ssid[0] == '\0' || skipSsid == ssid) continue;
-    const int32_t rssi = WiFi.RSSI(i);
-    const auto seen = std::find_if(out.begin(), out.end(), [&ssid](const VisibleNetwork& n) { return n.ssid == ssid; });
-    if (seen != out.end()) {
-      seen->rssi = std::max(seen->rssi, rssi);
-    } else if (WIFI_STORE.hasSavedCredential(ssid)) {
-      out.push_back({ssid, rssi});
-    }
-  }
-  WiFi.scanDelete();
-  std::sort(out.begin(), out.end(), [](const VisibleNetwork& a, const VisibleNetwork& b) { return a.rssi > b.rssi; });
+  SavedWifiConnect::savedNetworksFromScan(found, skipSsid, out);
   return true;
 }
 }  // namespace
@@ -122,24 +85,7 @@ bool SavedWifiConnect::connect(const StopCheck shouldStop) {
     LOG_INF("WIFI", "No saved network to join in the background");
     return false;
   }
-  if (WiFi.getMode() == WIFI_OFF &&
-      (ESP.getFreeHeap() < MIN_FREE_HEAP_TO_START_WIFI || ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_TO_START_WIFI)) {
-    LOG_ERR("WIFI", "Refusing to start WiFi on low memory: free=%u maxAlloc=%u", ESP.getFreeHeap(),
-            ESP.getMaxAllocHeap());
-    return false;
-  }
-
-  WiFi.persistent(false);  // WifiCredentialStore owns the credentials; keep the SDK's NVS copy out of it
-  if (!WiFi.mode(WIFI_STA)) {
-    LOG_ERR("WIFI", "Failed to set station mode for a background join");
-    return false;
-  }
-  // The name routers show, as WifiSelectionActivity sets it.
-  uint8_t mac[6] = {};
-  WiFi.macAddress(mac);
-  char hostname[ROUTER_HOSTNAME_SIZE];
-  formatRouterHostname(hostname, mac);
-  WiFi.setHostname(hostname);
+  if (!startStation()) return false;
 
   const std::string lastSsid = WIFI_STORE.getLastConnectedSsid();
   if (!lastSsid.empty()) {
@@ -148,11 +94,11 @@ bool SavedWifiConnect::connect(const StopCheck shouldStop) {
   }
   if (shouldStop()) return false;
 
-  std::vector<VisibleNetwork> visible;
+  std::vector<std::string> visible;
   if (!scanSavedNetworks(lastSsid, shouldStop, visible)) return false;
-  for (const VisibleNetwork& network : visible) {
+  for (const std::string& ssid : visible) {
     if (shouldStop()) return false;
-    const auto credential = WIFI_STORE.findCredential(network.ssid);
+    const auto credential = WIFI_STORE.findCredential(ssid);
     if (credential && join(*credential, shouldStop)) return true;
   }
   LOG_INF("WIFI", "No saved network joined in the background (%u visible)", static_cast<unsigned>(visible.size()));
@@ -165,4 +111,83 @@ void SavedWifiConnect::disconnect() {
   delay(100);
   WiFi.mode(WIFI_OFF);
   delay(100);
+}
+
+bool SavedWifiConnect::startStation() {
+  if (WiFi.getMode() == WIFI_OFF &&
+      (ESP.getFreeHeap() < MIN_FREE_HEAP_TO_START_WIFI || ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_TO_START_WIFI)) {
+    LOG_ERR("WIFI", "Refusing to start WiFi on low memory: free=%u maxAlloc=%u", ESP.getFreeHeap(),
+            ESP.getMaxAllocHeap());
+    return false;
+  }
+  // Full CPU speed before the radio starts: setPowerSaving() keeps it there from now on
+  // because Wi-Fi is up, but it cannot undo a radio already started slow.
+  powerManager.setPowerSaving(false);
+
+  WiFi.persistent(false);  // WifiCredentialStore owns the credentials; keep the SDK's NVS copy out of it
+  if (!WiFi.mode(WIFI_STA)) {
+    LOG_ERR("WIFI", "Failed to set station mode for a background join");
+    return false;
+  }
+  // The name routers show, as WifiSelectionActivity sets it.
+  uint8_t mac[6] = {};
+  WiFi.macAddress(mac);
+  char hostname[ROUTER_HOSTNAME_SIZE];
+  formatRouterHostname(hostname, mac);
+  WiFi.setHostname(hostname);
+  return true;
+}
+
+void SavedWifiConnect::beginJoin(const WifiCredential& credential) {
+  LOG_INF("WIFI", "Joining saved network %s in the background", credential.ssid.c_str());
+  if (!WiFi.disconnect(false, false, 1000)) {
+    LOG_DBG("WIFI", "Disconnect before begin timed out; continuing with begin");
+  }
+  delay(100);
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+  if (credential.password.empty()) {
+    WiFi.begin(credential.ssid.c_str());
+  } else {
+    WiFi.begin(credential.ssid.c_str(), credential.password.c_str());
+  }
+}
+
+bool SavedWifiConnect::isJoinFailure(const wl_status_t status) {
+  if (status == WL_CONNECT_FAILED || status == WL_NO_SSID_AVAIL) return true;
+#ifndef SIMULATOR
+  return status == WL_CONNECTION_LOST;
+#else
+  return false;
+#endif
+}
+
+void SavedWifiConnect::savedNetworksFromScan(const int found, const std::string& skipSsid,
+                                             std::vector<std::string>& out) {
+  struct VisibleNetwork {
+    std::string ssid;
+    int32_t rssi;
+  };
+  std::vector<VisibleNetwork> visible;
+  visible.reserve(WIFI_STORE.getCredentialCount());
+  for (int i = 0; i < found; i++) {
+    char ssid[33];
+    strlcpy(ssid, WiFi.SSID(i).c_str(), sizeof(ssid));
+    if (ssid[0] == '\0' || skipSsid == ssid) continue;
+    const int32_t rssi = WiFi.RSSI(i);
+    const auto seen =
+        std::find_if(visible.begin(), visible.end(), [&ssid](const VisibleNetwork& n) { return n.ssid == ssid; });
+    if (seen != visible.end()) {
+      seen->rssi = std::max(seen->rssi, rssi);
+    } else if (WIFI_STORE.hasSavedCredential(ssid)) {
+      visible.push_back({ssid, rssi});
+    }
+  }
+  WiFi.scanDelete();
+  std::sort(visible.begin(), visible.end(),
+            [](const VisibleNetwork& a, const VisibleNetwork& b) { return a.rssi > b.rssi; });
+  out.clear();
+  out.reserve(visible.size());
+  std::transform(visible.begin(), visible.end(), std::back_inserter(out),
+                 [](VisibleNetwork& network) { return std::move(network.ssid); });
 }

@@ -343,6 +343,10 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
                          "readingIdleTimeThresholdUnits", StrId::STR_CAT_SYSTEM));
   add(SettingInfo::Toggle(StrId::STR_TRACK_READING_STATS, &CrossPointSettings::trackReadingStats, "trackReadingStats",
                           StrId::STR_CAT_SYSTEM));
+#if CROSSINK_APP_HOME_WIFI
+  add(SettingInfo::Toggle(StrId::STR_WIFI_AT_HOME, &CrossPointSettings::wifiAtHome, "wifiAtHome",
+                          StrId::STR_CAT_SYSTEM));
+#endif
 
   // Frontlight quick-panel state: persisted + web-exposed, category-less so
   // it stays off the Settings screen (edited from the swipe-down panel).

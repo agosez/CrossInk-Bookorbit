@@ -133,6 +133,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "components/UITheme.h"
 #include "components/icons/tablerFilledIcons.h"
 #include "fontIds.h"
+#include "network/HomeWifi.h"
 #include "network/UsbSerialFileTransfer.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "util/PluginBundle.h"
@@ -1432,6 +1433,9 @@ void enterDeepSleep(bool fromTimeout) {
   // Commit to sleeping before goToSleep() runs the outgoing activity's onExit():
   // a WiFi activity would otherwise silentRestart() here and reboot instead.
   deepSleepInProgress = true;
+#if CROSSINK_APP_HOME_WIFI
+  HomeWifi::stop();
+#endif
   const bool monochromeSleepFrame = activityManager.goToSleep(fromTimeout, syncBeforeSleep);
   trustedtime::note();
   // Reader exit may already have saved this state. Save after the sleep screen
@@ -2481,6 +2485,9 @@ void loop() {
   }
   if (userInputReceived) {
     activityManager.notifyUserInput();
+#if CROSSINK_APP_HOME_WIFI
+    HomeWifi::onUserInput();
+#endif
   }
 
   // Let wake continue as soon as its hold has been verified. The release can
@@ -2700,6 +2707,10 @@ void loop() {
   const unsigned long activityDuration = millis() - activityStartTime;
   // A blocking activity (for example an OPDS download) is not idle time.
   lastActivityTime += activityDuration;
+#if CROSSINK_APP_HOME_WIFI
+  // After the activity's own work, so a screen change this pass is already applied.
+  HomeWifi::tick();
+#endif
 
 #ifdef SIMULATOR
   runSimulatorSmokeTestTick();

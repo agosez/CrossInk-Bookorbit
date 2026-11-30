@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <string>
 
+#include "AppCapabilities.h"
 #include "CrossPointSettings.h"
 #include "DeviceCapabilities.h"
 #include "I18n.h"
@@ -34,6 +35,7 @@
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "fontIds.h"
+#include "network/HomeWifi.h"
 
 // Internal constants
 namespace {
@@ -90,6 +92,25 @@ void BaseTheme::fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t
     }
   }
 }
+
+#if CROSSINK_APP_HOME_WIFI
+namespace {
+// Wi-Fi at Home's status-bar icon: two arcs over a dot, one row per entry, bit 14 leftmost.
+constexpr int WIFI_ICON_WIDTH = 15;
+constexpr int WIFI_ICON_HEIGHT = 11;
+constexpr int WIFI_ICON_GAP = 6;
+constexpr uint16_t WIFI_ICON_ROWS[WIFI_ICON_HEIGHT] = {0x07F0, 0x1FFC, 0x3006, 0x6003, 0x03E0, 0x0FF8,
+                                                       0x180C, 0x0000, 0x01C0, 0x01C0, 0x01C0};
+
+void drawWifiIcon(const GfxRenderer& renderer, const int x, const int y, const bool black) {
+  for (int row = 0; row < WIFI_ICON_HEIGHT; ++row) {
+    for (int col = 0; col < WIFI_ICON_WIDTH; ++col) {
+      if (WIFI_ICON_ROWS[row] & (1U << (WIFI_ICON_WIDTH - 1 - col))) renderer.drawPixel(x + col, y + row, black);
+    }
+  }
+}
+}  // namespace
+#endif
 
 void BaseTheme::drawBatteryLeft(const GfxRenderer& renderer, Rect rect, const uint16_t percentage,
                                 const bool showPercentage, const bool foregroundBlack, const int fontId) const {
@@ -973,7 +994,7 @@ void BaseTheme::drawReaderStatusBar(const GfxRenderer& renderer, const ReaderSta
         return nullptr;
     }
   };
-  const auto measureItem = [&](const ReaderStatusBarItem item, const int maxWidth) {
+  const auto measurePlainItem = [&](const ReaderStatusBarItem item, const int maxWidth) {
     if (item == ReaderStatusBarItem::Battery && batteryIcon) {
       int width = metrics.batteryWidth;
       if (batteryPercent) {
@@ -987,8 +1008,8 @@ void BaseTheme::drawReaderStatusBar(const GfxRenderer& renderer, const ReaderSta
     const char* value = itemText(item, scratch, sizeof(scratch));
     return value && value[0] ? std::min(maxWidth, renderer.getTextWidth(fontId, value)) : 0;
   };
-  const auto drawItem = [&](const ReaderStatusBarItem item, const int x, const int allowedWidth,
-                            const bool alignRight) {
+  const auto drawPlainItem = [&](const ReaderStatusBarItem item, const int x, const int allowedWidth,
+                                 const bool alignRight) {
     if (item == ReaderStatusBarItem::Battery && batteryIcon) {
       if (allowedWidth < metrics.batteryWidth) return;
       char percent[8];
@@ -1025,6 +1046,34 @@ void BaseTheme::drawReaderStatusBar(const GfxRenderer& renderer, const ReaderSta
       BatteryDiagnosticLog::noteDisplayPercent(batteryPercentage, textY + renderer.getLineHeight(fontId));
 #endif
   };
+
+#if CROSSINK_APP_HOME_WIFI
+  // Wi-Fi at Home's icon rides just left of the battery on the screens outside a book.
+  const bool wifiIcon = content.outsideReader && HomeWifi::isConnected();
+  constexpr int wifiSlotWidth = WIFI_ICON_WIDTH + WIFI_ICON_GAP;
+  const auto measureItem = [&](const ReaderStatusBarItem item, const int maxWidth) {
+    const int width = measurePlainItem(item, maxWidth);
+    return item == ReaderStatusBarItem::Battery && wifiIcon && width > 0 ? width + wifiSlotWidth : width;
+  };
+  const auto drawItem = [&](const ReaderStatusBarItem item, const int x, const int allowedWidth,
+                            const bool alignRight) {
+    const int batteryWidth =
+        item == ReaderStatusBarItem::Battery && wifiIcon ? measurePlainItem(item, allowedWidth) : 0;
+    if (batteryWidth <= 0 || allowedWidth < batteryWidth + wifiSlotWidth) {
+      drawPlainItem(item, x, allowedWidth, alignRight);
+      return;
+    }
+    const int groupX = alignRight ? x + allowedWidth - batteryWidth - wifiSlotWidth : x;
+    // Level with the battery outline (drawBatteryLeft/Right).
+    const int iconY = textY + 5 + (renderer.getLineHeight(fontId) - renderer.getLineHeight(SMALL_FONT_ID)) / 2 +
+                      (metrics.batteryHeight - WIFI_ICON_HEIGHT) / 2;
+    drawWifiIcon(renderer, groupX, iconY, foregroundBlack);
+    drawPlainItem(item, groupX + wifiSlotWidth, batteryWidth, alignRight);
+  };
+#else
+  const auto& measureItem = measurePlainItem;
+  const auto& drawItem = drawPlainItem;
+#endif
 
   constexpr int itemGap = 8;
   int leftEdge =

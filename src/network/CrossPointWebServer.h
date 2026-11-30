@@ -64,6 +64,10 @@ class CrossPointWebServer {
   // Check if server is running
   bool isRunning() const { return running; }
 
+  // A file is still arriving (HTTP, WebSocket, font or plugin upload). Stopping the
+  // server now would leave a partial file, so background owners keep the device awake.
+  bool isTransferInProgress() const;
+
   WsUploadStatus getWsUploadStatus() const;
 
   // Borrowed callback/context, owned by the activity that owns this server.
