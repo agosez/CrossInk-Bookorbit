@@ -76,7 +76,9 @@ void saveSeen(const std::vector<int64_t>& seen) {
   if (!ok) LOG_ERR("BOAD", "Short write on %s", SEEN_PATH);
 }
 
-bool isSeen(const std::vector<int64_t>& seen, const int64_t id) { return std::binary_search(seen.begin(), seen.end(), id); }
+bool isSeen(const std::vector<int64_t>& seen, const int64_t id) {
+  return std::binary_search(seen.begin(), seen.end(), id);
+}
 
 void markSeen(std::vector<int64_t>& seen, const int64_t id) {
   const auto at = std::lower_bound(seen.begin(), seen.end(), id);

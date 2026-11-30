@@ -26,8 +26,8 @@ namespace BookOrbitBackgroundDownloads {
 namespace {
 // The transfer's TLS handshake and the EPUB check after it run on this stack.
 constexpr uint32_t STACK_BYTES = 16 * 1024;
-// Under the main loop's: browsing stays responsive while a book downloads.
-// (unsigned rather than UBaseType_t: the simulator's FreeRTOS shim lacks that type)
+// Under the main loop's: browsing stays responsive while a book downloads. A plain unsigned,
+// as the simulator's FreeRTOS shim has no UBaseType_t.
 constexpr unsigned TASK_PRIORITY = 1;
 constexpr unsigned long IDLE_POLL_MS = 250;
 // A row's percentage redraws in steps of this much, not on every chunk.
@@ -157,8 +157,7 @@ Job* nextQueued() {
       snprintf(job->path, sizeof(job->path), "%s", path.c_str());
     }
     changes++;
-    LOG_INF("BOBG", "Background download of book %lld %s", static_cast<long long>(job->bookId),
-            ok ? "done" : "failed");
+    LOG_INF("BOBG", "Background download of book %lld %s", static_cast<long long>(job->bookId), ok ? "done" : "failed");
   }
 }
 
@@ -269,10 +268,13 @@ void finish(GfxRenderer& renderer, MappedInputManager& input) {
   LOG_INF("BOBG", "Finishing %d downloads", pending());
   uint32_t drawn = changeCount() - 1;
   bool cancelled = false;
+  // Only a press made on this screen cancels: the Back that left the catalog is often
+  // still being released when it opens.
+  bool backPressedHere = false;
   while (pending() > 0) {
     input.update();
-    if (!cancelled && (input.wasReleased(MappedInputManager::Button::Back) ||
-                       input.wasPressed(MappedInputManager::Button::Back))) {
+    if (input.wasPressed(MappedInputManager::Button::Back)) backPressedHere = true;
+    if (!cancelled && backPressedHere && input.wasReleased(MappedInputManager::Button::Back)) {
       cancelled = true;
       cancelAll();
     }

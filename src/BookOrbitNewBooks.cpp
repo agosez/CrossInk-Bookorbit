@@ -9,6 +9,18 @@ namespace BookOrbitNewBooks {
 namespace {
 constexpr char PATH[] = "/.crosspoint/bookorbit_new_books.bin";
 constexpr char MAGIC[4] = {'B', 'O', 'N', '1'};
+// On the card each entry is its id then its title, 50 bytes: Entry itself is padded to 52.
+constexpr size_t TITLE_BYTES = sizeof(Entry::title);
+
+bool readEntry(FsFile& file, Entry& entry) {
+  return file.read(&entry.id, sizeof(entry.id)) == static_cast<int>(sizeof(entry.id)) &&
+         file.read(entry.title, TITLE_BYTES) == static_cast<int>(TITLE_BYTES);
+}
+
+bool writeEntry(FsFile& file, const Entry& entry) {
+  return file.write(&entry.id, sizeof(entry.id)) == sizeof(entry.id) &&
+         file.write(entry.title, TITLE_BYTES) == TITLE_BYTES;
+}
 }  // namespace
 
 int load(Entry (&out)[MAX_BOOKS]) {
@@ -22,7 +34,7 @@ int load(Entry (&out)[MAX_BOOKS]) {
   int loaded = 0;
   while (header && loaded < count && loaded < MAX_BOOKS) {
     Entry& entry = out[loaded];
-    if (file.read(&entry, sizeof(entry)) != static_cast<int>(sizeof(entry))) break;
+    if (!readEntry(file, entry)) break;
     entry.title[sizeof(entry.title) - 1] = '\0';
     if (entry.id > 0) loaded++;
   }
@@ -47,8 +59,8 @@ void add(const int32_t bookId, const char* title) {
     return;
   }
   const uint8_t stored = static_cast<uint8_t>(kept);
-  const bool ok = file.write(MAGIC, sizeof(MAGIC)) == sizeof(MAGIC) && file.write(&stored, 1) == 1 &&
-                  file.write(next, sizeof(Entry) * kept) == sizeof(Entry) * kept;
+  bool ok = file.write(MAGIC, sizeof(MAGIC)) == sizeof(MAGIC) && file.write(&stored, 1) == 1;
+  for (int i = 0; ok && i < kept; i++) ok = writeEntry(file, next[i]);
   file.close();
   if (!ok) {
     LOG_ERR("BONB", "Short write on %s", PATH);

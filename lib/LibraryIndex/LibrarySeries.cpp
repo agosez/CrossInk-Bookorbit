@@ -76,8 +76,7 @@ bool findSeriesOf(LibraryIndexFile& index, const std::string& path, SeriesBook& 
   return ordinal != NONE && readBook(index, ordinal, out);
 }
 
-bool findNextInSeries(LibraryIndexFile& index, const std::string& series, const uint32_t position,
-                      SeriesBook& out) {
+bool findNextInSeries(LibraryIndexFile& index, const std::string& series, const uint32_t position, SeriesBook& out) {
   const uint16_t count = index.bookCount();
   std::string target;
   seriesKey(series, position, target);
