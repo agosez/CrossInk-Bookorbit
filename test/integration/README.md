@@ -85,6 +85,21 @@ python3 test/integration/harness/run_scenarios.py --area catalog
 python3 test/integration/harness/run_scenarios.py --list
 ```
 
+To run the scenarios on another simulator profile, such as the X4 Classic's, build it
+into its own directory and point the harness at it from a script file (the harness
+kills every process whose command line names the program, the calling shell included):
+
+```sh
+PLATFORMIO_BUILD_DIR=/tmp/simbuild pio run -e x4-classic-simulator
+CROSSINK_SIM_ENV=x4-classic-simulator \
+CROSSINK_SIM_PROGRAM=/tmp/simbuild/x4-classic-simulator/program \
+python3 test/integration/harness/run_scenarios.py
+```
+
+Scenarios that only apply to some profiles carry `@needs(...)` and print `SKIP` on
+the others: the catalog downloads that restart into a network boot of their own run on
+the ESP32-C3 profiles only (`C3_SIM_ENVS`).
+
 `docker compose ... down -v` resets the server completely; `seed.py` starts
 from a database it recognizes as already seeded without duplicating anything.
 

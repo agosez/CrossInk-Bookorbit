@@ -9,7 +9,8 @@ import struct
 
 from formats import listings_by_key
 from server import load_seed, server_with_failing_progress, sim_device, want_to_read_epubs
-from sim import BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, UI_THEME_BOOKORBIT, SimFs, run_simulator, sd_card, sleep_sync
+from sim import (BOOKORBIT_SYNC_FAILED, C3_SIM_ENVS, HOME_TILE_SYNC, UI_THEME_BOOKORBIT, SimFs, needs, run_simulator,
+                 sd_card, sleep_sync)
 
 # /.crosspoint/bookorbit_home.bin, BookOrbitHomeSnapshot.
 # BookOrbitHomeBook: int32 id, uint32 coverVersion, uint8 progress, bool hasCover, char[46].
@@ -66,6 +67,7 @@ def scenario_home_theme_refresh() -> None:
         assert not list(covers.glob("*.jpg")), "a cover stayed pending with Wi-Fi off"
 
 
+@needs(*C3_SIM_ENVS)  # downloads through restartForDownload's network boot
 def scenario_home_download_returns_home() -> None:
     """A book downloaded from a BookOrbit Home shelf ends on Home, not on a catalog listing."""
     manifest, _ = load_seed()

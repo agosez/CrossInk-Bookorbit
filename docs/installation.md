@@ -16,12 +16,16 @@ nav_order: 2
 ## Firmware Files
 
 Every path below starts from a `firmware-*.bin` downloaded from **this fork's**
-[releases page](https://github.com/agosez/CrossInk-Bookorbit/releases) — one file per
+[releases page](https://github.com/Ashaduzz/CrossInk-Bookorbit-custom/releases) — one file per
 device model. CrossInk's own web installer and update feeds only carry upstream builds,
 which have no BookOrbit support. Once this fork is installed,
-`Settings > System > Check for Updates` follows this fork's releases, so later versions
-arrive over the air. Turn on `Settings > System > Include Release Candidates` to be
-offered the test builds published ahead of each release as well.
+`Settings > System > Check for Updates` follows this repository's releases, so later
+versions arrive over the air. Every merge to `main` publishes one numbered build
+(`v2.0.0+bookorbit.1.build.N`, X4 Classic only), and the reader installs a release only
+when its build number is higher than its own. A `.bin` built by hand counts as build 0,
+so the first published build replaces it. A reader running another repository's
+firmware never sees these releases: install the first one with SD Card Firmware Update
+or over USB.
 
 ## Web Installation via USB
 
@@ -117,7 +121,7 @@ pip3 install esptool
 ```
 
 Download the `firmware-*.bin` file from the
-[releases page](https://github.com/agosez/CrossInk-Bookorbit/releases), then connect
+[releases page](https://github.com/Ashaduzz/CrossInk-Bookorbit-custom/releases), then connect
 your device with USB-C.
 
 Find the device port:

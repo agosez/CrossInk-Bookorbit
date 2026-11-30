@@ -620,8 +620,8 @@ inline SettingInfo buildSideButtonActionSetting(const StrId nameId, uint8_t Cros
 //
 // UI consumers own their descriptors; persistence visits and releases each entry.
 // The count is this fork's: upstream's 112 common entries less its five two-finger and
-// eight Sync Server account entries, plus the seven BookOrbit ones, the clock latch
-// toggle and the release-candidate update toggle. Publisher Fonts is compiled only on
+// eight Sync Server account entries, plus the seven BookOrbit ones and the clock latch
+// toggle. Publisher Fonts is compiled only on
 // scalable-font builds; ten entries (nine two-finger and edge gestures, and Word Hold
 // Action) only for touch devices; the eight Sync Server account entries only with its
 // build switch; Two-tone Text AA only on the EEGO A4.
@@ -641,7 +641,7 @@ inline constexpr size_t BASE_SETTINGS_EEGO_ENTRIES = 1;
 #else
 inline constexpr size_t BASE_SETTINGS_EEGO_ENTRIES = 0;
 #endif
-inline constexpr size_t BASE_SETTINGS_CAPACITY = 108 + BASE_SETTINGS_SCALABLE_FONT_ENTRIES +
+inline constexpr size_t BASE_SETTINGS_CAPACITY = 107 + BASE_SETTINGS_SCALABLE_FONT_ENTRIES +
                                                  (CROSSINK_APP_CAP_TOUCH ? 10 : 0) + BASE_SETTINGS_KOREADER_ENTRIES +
                                                  BASE_SETTINGS_EEGO_ENTRIES;
 
@@ -1178,7 +1178,6 @@ inline std::vector<SettingInfo> buildSystemSettingsParentList(const std::vector<
 #if !FREEINK_DEVICE_PICCO
   // Picco retains the vendor recovery slot and has no spare application slot.
   systemSettings.push_back(SettingInfo::Action(StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates));
-  addSettingByName(systemSettings, allSettings, StrId::STR_OTA_INCLUDE_PRERELEASES);
   systemSettings.push_back(SettingInfo::Action(StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate));
 #endif
   systemSettings.push_back(SettingInfo::Action(StrId::STR_RELEASE_NOTES, SettingAction::ReleaseNotes));

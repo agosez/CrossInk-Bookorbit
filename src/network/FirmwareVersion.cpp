@@ -7,6 +7,7 @@ namespace firmware_version {
 namespace {
 
 constexpr char sanitisedForkBuildMarker[] = "-bookorbit.";
+constexpr char personalBuildMarker[] = ".build.";
 constexpr size_t VERSION_SEGMENT_COUNT = 4;
 
 struct ParsedVersion {
@@ -115,10 +116,32 @@ ParsedVersion parseVersion(const char* version) {
 
 bool isComparable(const char* version) { return parseVersion(version).valid; }
 
+int parseBuildNumber(const char* version) {
+  if (version == nullptr) return 0;
+  const char* p = strstr(version, personalBuildMarker);
+  if (p == nullptr) return 0;
+  p += sizeof(personalBuildMarker) - 1;
+  int value = 0;
+  while (isDigit(*p)) {
+    value = value * 10 + (*p - '0');
+    ++p;
+  }
+  return value;
+}
+
 int compare(const char* latestVersion, const char* currentVersion) {
   const ParsedVersion latest = parseVersion(latestVersion);
   const ParsedVersion current = parseVersion(currentVersion);
   if (!latest.valid || !current.valid) return 0;
+
+  // A personal release is offered only for a higher build number. A hand-built .bin is
+  // build 0, so any published build replaces it.
+  const int latestBuild = parseBuildNumber(latestVersion);
+  const int currentBuild = parseBuildNumber(currentVersion);
+  if (latestBuild != 0 || currentBuild != 0) {
+    if (latestBuild == currentBuild) return 0;
+    return latestBuild > currentBuild ? 1 : -1;
+  }
 
   for (size_t i = 0; i < VERSION_SEGMENT_COUNT; ++i) {
     if (latest.segments[i] != current.segments[i]) {

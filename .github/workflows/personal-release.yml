@@ -1,0 +1,82 @@
+name: Personal Release
+
+# Every push to main publishes one numbered x4-classic build that
+# Settings > System > Check for Updates installs over the air
+# (CROSSINK_OTA_RELEASE_URL in platformio.ini reads /releases/latest of this repo).
+#
+#   tag:      v<version>.build.<N>         e.g. v2.0.0+bookorbit.1.build.3
+#   asset:    firmware-x4-classic-v<sanitised tag>.bin
+#   firmware: 2.0.0-bookorbit.1.build.3-x4-classic (its own About screen)
+#
+# The device offers a release only when its build number is higher than its own
+# (src/network/FirmwareVersion.cpp); a hand-built .bin is build 0.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+# One release at a time, in push order. Never cancel a running publish.
+concurrency:
+  group: personal-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Resolve the build number
+        id: version
+        run: |
+          BASE="$(sed -n '/^\[crossink\]$/,/^\[/s/^version = //p' platformio.ini)"
+          # run_number restarted at 1 in this repository, while the reader last ran
+          # build 2 of the old one. Starting at 3 keeps the numbers rising.
+          BUILD=$(( ${{ github.run_number }} + 2 ))
+          VERSION="${BASE}.build.${BUILD}"
+          # scripts/rename_firmware.py sanitises the version for the asset name:
+          # "+bookorbit.1" reaches the file name as "-bookorbit.1".
+          ASSET_VERSION="$(printf '%s' "$VERSION" | sed 's/[^A-Za-z0-9._-]\{1,\}/-/g')"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "asset_version=$ASSET_VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "Publishing v$VERSION"
+
+      - uses: ./.github/actions/setup-platformio
+        with:
+          cache-scope: x4-classic
+
+      - name: Configure the release version
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          sed -i "/^\[crossink\]$/,/^\[/s/^version = .*/version = $RELEASE_VERSION/" platformio.ini
+
+      - name: Build x4-classic
+        env:
+          CROSSINK_RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: pio run -j1 -e x4-classic
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
+          ASSET: .pio/build/x4-classic/firmware-x4-classic-v${{ steps.version.outputs.asset_version }}.bin
+        run: |
+          test -f "$ASSET"
+          sha256sum "$ASSET"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG already exists (a re-run); leaving it as it is"
+            exit 0
+          fi
+          gh release create "$TAG" "$ASSET" \
+            --target "$GITHUB_SHA" \
+            --title "Little Library build $BUILD" \
+            --notes "Build $BUILD from $GITHUB_SHA. Install with Settings > System > Check for Updates, or copy the .bin to the SD card for SD Card Firmware Update." \
+            --latest

@@ -50,6 +50,29 @@ TEST(FirmwareVersionTest, KeepsADevBuildEqualToItsRelease) {
   EXPECT_EQ(compare("v1.6.1+bookorbit.4", "1.6.1+bookorbit.4-dev+feat-bookorbit-catalog-sort-filter"), 0);
 }
 
+TEST(FirmwareVersionTest, ReadsThePersonalBuildNumber) {
+  EXPECT_EQ(firmware_version::parseBuildNumber("v2.0.0+bookorbit.1.build.7"), 7);
+  EXPECT_EQ(firmware_version::parseBuildNumber("2.0.0-bookorbit.1.build.12-x4-classic"), 12);
+  EXPECT_EQ(firmware_version::parseBuildNumber("2.0.0-bookorbit.1-x4-classic"), 0);
+  EXPECT_EQ(firmware_version::parseBuildNumber("2.0.0-bookorbit.1.build."), 0);
+  EXPECT_EQ(firmware_version::parseBuildNumber(nullptr), 0);
+}
+
+// Personal releases (personal-release.yml) order by build number alone.
+TEST(FirmwareVersionTest, OrdersPersonalReleasesByBuildNumber) {
+  EXPECT_EQ(compare("v2.0.0+bookorbit.1.build.4", "2.0.0-bookorbit.1.build.3-x4-classic"), 1);
+  EXPECT_EQ(compare("v2.0.0+bookorbit.1.build.3", "2.0.0-bookorbit.1.build.3-x4-classic"), 0);
+  EXPECT_EQ(compare("v2.0.0+bookorbit.1.build.2", "2.0.0-bookorbit.1.build.3-x4-classic"), -1);
+  // A rebase onto a newer upstream keeps counting builds.
+  EXPECT_EQ(compare("v2.1.0+bookorbit.1.build.10", "2.0.0-bookorbit.1.build.9-x4-classic"), 1);
+  EXPECT_EQ(compare("v2.0.0+bookorbit.2.build.8", "2.1.0-bookorbit.1.build.9-x4-classic"), -1);
+}
+
+TEST(FirmwareVersionTest, OffersAnyPersonalReleaseToAHandBuiltFirmware) {
+  EXPECT_EQ(compare("v2.0.0+bookorbit.1.build.1", "2.0.0-bookorbit.1-x4-classic"), 1);
+  EXPECT_EQ(compare("v2.0.0+bookorbit.1", "2.0.0-bookorbit.1.build.1-x4-classic"), -1);
+}
+
 TEST(FirmwareVersionTest, LeavesWorkflowCandidateTagsOutOfTheOrder) {
   EXPECT_FALSE(isComparable("rc-1.6.1-bookorbit.5-a2b44bd"));
   EXPECT_FALSE(isComparable(""));
