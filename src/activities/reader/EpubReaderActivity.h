@@ -715,6 +715,49 @@ class EpubReaderActivity final : public Activity {
   }
   bool backgroundSectionBuildHasHeap();
   void idlePrewarmNextPage();
+  // --- This fork's idle speed work (PSRAM devices only) ---
+  // Runs from the idle branch of loop(), after idlePrewarmNextPage(): any button press
+  // takes the other branches, so each step is one short slice at most.
+  void tickReaderIdleWork();
+  // H4: lay out the next three chapters a page at a time once the reader has rested on a
+  // page for a moment, so turning into them never shows "Indexing".
+  void tickIndexAhead();
+  void stopIndexAhead();
+  std::unique_ptr<Section> aheadBuild;
+  int aheadSpine = -1;
+  // Highest spine known ready (built or checked) for aheadLayoutKey.
+  int aheadReadySpine = -1;
+  uint32_t aheadLayoutKey = 0;
+  // H8: the next page's black-and-white frame, drawn into PSRAM while idle and copied in
+  // place of composing it when the reader turns forward onto that page.
+  void prepareNextPageFrame();
+  struct ReadyPageKey {
+    const Section* section = nullptr;
+    int spine = -1;
+    int page = -1;
+    int fontId = 0;
+    int margins[4] = {};
+    int orientation = -1;
+    bool operator==(const ReadyPageKey& other) const {
+      return section == other.section && spine == other.spine && page == other.page && fontId == other.fontId &&
+             margins[0] == other.margins[0] && margins[1] == other.margins[1] && margins[2] == other.margins[2] &&
+             margins[3] == other.margins[3] && orientation == other.orientation;
+    }
+  };
+  HeapByteBuffer readyPageFrame;
+  ReadyPageKey readyPageKey;
+  bool readyPageValid = false;
+  // Set only by a forward turn onto the prepared page; every renderContents() clears it.
+  bool readyPageArmed = false;
+  // The margins of the last full page render, reused for the prepared frame.
+  int lastPageMargins[4] = {};
+  bool lastPageMarginsKnown = false;
+  // H9: once per opening, after a longer rest, the Home thumbs this book still lacks.
+  void tickHomeCoverPrep();
+  bool homeCoverPrepDone = false;
+  // L (#980): close the section build file and stop index-ahead before an in-book sync
+  // saves and restarts, so no half-written cache file stays open.
+  void releaseOpenBuildFiles();
   bool skipLoopDelay() override {
     return backgroundBuildCanUsePageBuffer() && sectionBuildWantsTick() && !backgroundBuildPausedForLowMemory &&
            !backgroundBuildYieldForInput.load(std::memory_order_relaxed);

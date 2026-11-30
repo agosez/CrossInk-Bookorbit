@@ -1,7 +1,7 @@
-"""Downloads on the PSRAM boards: Download Missing Books in the sleep sync and its "Just
-downloaded" shelf, catalog downloads that run in the background while the catalog stays
-usable, a Home shelf's book downloaded behind Home, and the end-of-book screen's next in
-series, on the card or fetched from BookOrbit."""
+"""Downloads on the PSRAM boards: Download Missing Books in the sleep sync, the new books'
+preparation after it, and its "Just downloaded" shelf, catalog downloads that run in the
+background while the catalog stays usable, a Home shelf's book downloaded behind Home,
+and the end-of-book screen's next in series, on the card or fetched from BookOrbit."""
 
 from __future__ import annotations
 
@@ -27,6 +27,8 @@ SHELF_NEW_ON_READER = 5  # BookOrbitHomeShelfKind::NEW_ON_READER
 SEEN_FILE = "bookorbit_auto_download.bin"
 NEW_BOOKS_FILE = "bookorbit_new_books.bin"
 AUTO_DOWNLOAD_LOG = re.compile(r"Download Missing Books: (\d+) listed, (\d+) downloaded, stopped for (.+?) \(")
+PREPARED_LOG = re.compile(r"Prepared (\d+) new book\(s\)")
+INDEX_REBUILT_LOG = "Library index rebuilt"
 SERIES = "Orbit Saga"
 
 
@@ -80,6 +82,12 @@ def scenario_sleep_sync_downloads_missing_books() -> None:
         assert (int(match.group(1)), int(match.group(2)), match.group(3)) == (len(ids), 3, "done"), \
             f"unexpected pass: {match.group(0)}"
         assert output.index("Device scan") < match.start(), "the downloads ran before the device scan"
+        # Behind the sleep screen, after the downloads: the Library index takes them in and
+        # the new books get their first-open work done (book.bin, CSS, Home thumbs).
+        assert INDEX_REBUILT_LOG in output[match.end():], "the Library index was not rebuilt after the downloads"
+        prepared = PREPARED_LOG.search(output, match.end())
+        assert prepared and int(prepared.group(1)) == 3, \
+            f"the new books were not prepared: {prepared and prepared.group(0)}"
         index = {book_id: path for book_id, path, _ in fs.read_download_index()}
         assert set(wanted) <= set(index), f"the missing books are not in the download index: {index}"
         for book_id in wanted:
