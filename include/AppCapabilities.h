@@ -59,3 +59,8 @@
 // boards only: the C3 cannot hold the Wi-Fi driver and the web server beside the app.
 #include <BoardConfig.h>
 #define CROSSINK_APP_HOME_WIFI (!FREEINK_MCU_C3)
+
+// The sleep sync also brings the recent books' positions up to date, newest save winning,
+// and a book opened with Wi-Fi at Home up pulls its position first
+// (BookOrbitRecentBooksSync). Each book loads its EPUB beside the TLS session: PSRAM boards.
+#define CROSSINK_APP_SYNC_RECENT_BOOKS (!FREEINK_MCU_C3)
