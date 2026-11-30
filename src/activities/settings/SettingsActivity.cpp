@@ -237,6 +237,14 @@ std::string formatSettingValue(const SettingInfo& setting) {
              static_cast<unsigned int>(SETTINGS.*(setting.valuePtr)));
     return valueBuffer;
   }
+  if (setting.valuePtr == &CrossPointSettings::recapAfterDays) {
+    const unsigned days = SETTINGS.recapAfterDays;
+    if (days == 0) return tr(STR_OFF);
+    if (days == 1) return tr(STR_RECAP_ONE_DAY);
+    char valueBuffer[24];
+    snprintf(valueBuffer, sizeof(valueBuffer), tr(STR_RECAP_DAYS_FORMAT), days);
+    return valueBuffer;
+  }
   if (setting.valuePtr == &CrossPointSettings::lineHeightPercent) {
     return std::to_string(SETTINGS.*(setting.valuePtr)) + "%";
   }

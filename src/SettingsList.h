@@ -865,7 +865,7 @@ inline void addSettingByName(std::vector<SettingInfo>& target, const std::vector
 
 inline std::vector<SettingInfo> buildReaderSettingsParentList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> readerSettings;
-  readerSettings.reserve(11);
+  readerSettings.reserve(12);
   readerSettings.push_back(SettingInfo::Submenu(StrId::STR_READER_FONT_OPTIONS, SettingAction::ReaderFontOptions));
   readerSettings.push_back(SettingInfo::Submenu(StrId::STR_READER_PAGE_LAYOUT, SettingAction::ReaderPageLayout));
   readerSettings.push_back(SettingInfo::Action(StrId::STR_STATUS_BARS, SettingAction::CustomiseStatusBar));
@@ -875,15 +875,19 @@ inline std::vector<SettingInfo> buildReaderSettingsParentList(const std::vector<
   addSettingByName(readerSettings, allSettings, StrId::STR_IMAGES);
   addSettingByName(readerSettings, allSettings, StrId::STR_DICTIONARY);
   addSettingByName(readerSettings, allSettings, StrId::STR_INDEXING_METHOD);
+  addSettingByName(readerSettings, allSettings, StrId::STR_RECAP_AFTER_TIME_AWAY);
   return readerSettings;
 }
 
 inline std::vector<SettingInfo> buildBookReaderSettingsParentList(const std::vector<SettingInfo>& allSettings) {
   auto settings = buildReaderSettingsParentList(allSettings);
-  settings.erase(
-      std::remove_if(settings.begin(), settings.end(),
-                     [](const SettingInfo& setting) { return setting.nameId == StrId::STR_DISABLE_TOUCHSCREEN; }),
-      settings.end());
+  settings.erase(std::remove_if(settings.begin(), settings.end(),
+                                [](const SettingInfo& setting) {
+                                  // Global only: the recap is about the reader, not one book's layout.
+                                  return setting.nameId == StrId::STR_DISABLE_TOUCHSCREEN ||
+                                         setting.nameId == StrId::STR_RECAP_AFTER_TIME_AWAY;
+                                }),
+                 settings.end());
   return settings;
 }
 

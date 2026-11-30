@@ -63,6 +63,20 @@ class EpubReaderDrawerActivity final : public Activity {
 
   // Button menu only: shown under the book title. Set before the activity starts.
   void setChapterTitle(std::string title) { chapterTitle = std::move(title); }
+
+  // This fork's Peek Page (Location tab) and Sleep at Chapter End (More tab) rows. Set
+  // before the activity starts. The chapter count changes in place: the callback tells the
+  // reader at once, so the reader keeps the only copy that matters.
+  using SleepAtChapterEndChanged = void (*)(void* ctx, uint8_t chapters);
+  void setReadingFeatures(const bool peekPinned, const bool onPeekPage, const bool peeking, const uint8_t sleepChapters,
+                          SleepAtChapterEndChanged changed, void* context) {
+    peekPagePinned = peekPinned;
+    currentPageIsPeekPage = onPeekPage;
+    peekPageOpen = peeking;
+    sleepAtChapterEndChapters = sleepChapters;
+    sleepAtChapterEndChanged = changed;
+    readingFeaturesContext = context;
+  }
 #if CROSSINK_SCALABLE_FONTS
   using PublisherBodyFontProbe = uint32_t (*)(void* context);
   void setPublisherBodyFontProbe(PublisherBodyFontProbe probe, void* context) {
@@ -141,6 +155,12 @@ class EpubReaderDrawerActivity final : public Activity {
   const bool chapterPageCountEstimated = false;
   const uint32_t stablePageSeed = 0;
   std::string chapterTitle;
+  bool peekPagePinned = false;
+  bool currentPageIsPeekPage = false;
+  bool peekPageOpen = false;
+  uint8_t sleepAtChapterEndChapters = 0;
+  SleepAtChapterEndChanged sleepAtChapterEndChanged = nullptr;
+  void* readingFeaturesContext = nullptr;
 #if CROSSINK_SCALABLE_FONTS
   uint32_t publisherBodyFontFamily = 0;
   PublisherBodyFontProbe publisherBodyFontProbe = nullptr;

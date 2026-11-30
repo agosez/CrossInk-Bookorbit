@@ -16,6 +16,9 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 
 - **Sync on open.** With Wi-Fi at Home connected, opening a book first pulls its BookOrbit position and opens there when that save is the newer one.
 - **Sync on Sleep covers your recent books.** After the open book, up to 10 of the books on Home have their positions brought up to date, newest save winning, before the BookOrbit Home refreshes. Books that did not move on either side are skipped without being opened.
+- **"Previously…" recap.** Opening a book after 3 or more days away first shows a card with the chapter, how long the book was put down and the last lines read before your page. Any button closes it. It shows once per time away, only for books read on this firmware, and leaves out the time away when the clock is not known. Change the days, or turn it off, in Settings > Reader > Recap After Time Away.
+- **Peek Page.** Pin a page you keep going back to (a map, a cast list) from the reader menu's Location tab, then jump to it and back to exactly where you were. Set **Peek Page** as a power-button action to do both with one press. Each book keeps its own pin.
+- **Sleep at Chapter End**, in the reader menu's More tab: after 1, 2 or 3 chapters, turning into the next chapter saves that page and puts the reader to sleep, so it wakes at the start of the new chapter.
 
 ### Changed
 
