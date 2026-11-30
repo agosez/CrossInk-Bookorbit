@@ -79,6 +79,12 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
     return;
   }
 
+  if (installWithoutConfirm) {
+    LOG_INF("OTA", "Installing %s without a second confirm (update popup)", updater.getLatestVersion().c_str());
+    runUpdateInstall();
+    return;
+  }
+
   {
     RenderLock lock(*this);
     state = WAITING_CONFIRMATION;

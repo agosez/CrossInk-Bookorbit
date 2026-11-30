@@ -2478,7 +2478,8 @@ void setup() {
     bool launched = false;
     switch (static_cast<NetworkBootTarget>(snapshotTarget)) {
       case NetworkBootTarget::OTA: {
-        auto otaActivity = makeUniqueNoThrow<OtaUpdateActivity>(renderer, mappedInputManager);
+        auto otaActivity = makeUniqueNoThrow<OtaUpdateActivity>(renderer, mappedInputManager,
+                                                                (snapshotPayload & OTA_PAYLOAD_INSTALL) != 0);
         if (otaActivity) {
           activityManager.replaceActivity(std::move(otaActivity));
           launched = true;

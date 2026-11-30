@@ -28,13 +28,17 @@ class OtaUpdateActivity : public Activity {
   unsigned int lastUpdaterPercentage = UNINITIALIZED_PERCENTAGE;
   StrId failureMessage = StrId::STR_UPDATE_FAILED;
   OtaUpdater updater;
+  // Opened from the update popup's Download (OTA_PAYLOAD_INSTALL): that press was the
+  // confirmation, so a newer release installs straight away.
+  bool installWithoutConfirm = false;
 
   void onWifiSelectionComplete(bool success);
   void runUpdateInstall();
 
  public:
-  explicit OtaUpdateActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-      : Activity("OtaUpdate", renderer, mappedInput), updater() {}
+  explicit OtaUpdateActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
+                             const bool installWithoutConfirm = false)
+      : Activity("OtaUpdate", renderer, mappedInput), updater(), installWithoutConfirm(installWithoutConfirm) {}
   void onEnter() override;
   void onExit() override;
   void loop() override;

@@ -74,6 +74,11 @@
 // beside the catalog's. PSRAM boards; the C3 restarts into a download boot instead.
 #define CROSSINK_APP_BACKGROUND_DOWNLOADS (!FREEINK_MCU_C3)
 
+// The sleep sync checks Joy's latest release quietly (UpdateNotice), and Home offers a newer
+// build once in a small popup (UpdateNoticeActivity). A second TLS session in the sleep sync
+// beside BookOrbit's work: PSRAM boards.
+#define CROSSINK_APP_SLEEP_UPDATE_CHECK (!FREEINK_MCU_C3)
+
 // Instant Wake (Settings > System > Device > Instant Wake): a sleep ends in light sleep for
 // the chosen minutes, so a Power press wakes the running device in place, and only then
 // does it finish the sleep as usual (sleep sync, deep sleep). X4 Classic and its simulator.

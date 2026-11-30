@@ -48,6 +48,7 @@
 #include "fontIds.h"
 #include "network/BookOrbitAutoDownload.h"
 #include "network/SavedWifiConnect.h"
+#include "network/UpdateNotice.h"
 #include "util/BookContentId.h"
 #include "util/BookSaveTime.h"
 
@@ -338,6 +339,11 @@ void BookOrbitSyncActivity::runSleepSync() {
   const auto homeCoverSizes = BookOrbitHomeLayout::coverSizes(renderer);
   if (refreshHome && !sleepSyncWakeRequested()) BookOrbitHomeStore::refresh(&sleepSyncWakeRequested, homeCoverSizes);
   if (refreshHome && !sleepSyncWakeRequested()) BookOrbitDeviceScan::run(&sleepSyncWakeRequested);
+#if CROSSINK_APP_SLEEP_UPDATE_CHECK
+  // The quiet update check, before the downloads so a long download never crowds it out.
+  // Home offers what it finds in a popup on the next wake.
+  if (wifiConnectedForSleepSync && !sleepSyncWakeRequested()) UpdateNotice::checkQuietly();
+#endif
   // Download Missing Books, once the scan has filed the books copied to the card, so none of
   // them comes down a second time. Its own checks (battery, heap, free space) end it early.
   if (wifiConnectedForSleepSync && BOOKORBIT_STORE.getAutoDownload() && !sleepSyncWakeRequested()) {

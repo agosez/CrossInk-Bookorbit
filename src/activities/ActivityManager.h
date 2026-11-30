@@ -98,6 +98,10 @@ class ActivityManager {
   PendingAction pendingAction = PendingAction::None;
   // Set once What's New has entered this boot, so a dismissal whose save failed doesn't re-show it.
   bool releaseNotesShown = false;
+  // Set once Home has looked for the update popup this boot (see showUpdateNoticeIfDue()).
+  bool updateNoticeChecked = false;
+  // Pushes the update popup over Home when the sleep sync left a newer build on the card.
+  void showUpdateNoticeIfDue();
   // Set when an overlay is closed specifically to hand control back to the
   // reader's menu. It must wait until the reader is current again.
   int16_t pendingReaderMenuAction = -1;

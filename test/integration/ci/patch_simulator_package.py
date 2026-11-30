@@ -68,6 +68,53 @@ uint16_t runningPartitionChipId() { return 0xFFFF; }
 """
 
 
+# Replaces the package's OTA check, which always reports no update, with one that
+# CROSSINK_SIM_LATEST_RELEASE drives: a release tag, "none" (no release for this device)
+# or "fail" (the request fails). Unset, it still reports no update. The update popup
+# scenarios (scenarios/updates.py) use it for the sleep sync's quiet check and for the
+# updater the popup's Download restarts into.
+OTA_CHECK = """\
+#include <cstdlib>
+#include <cstring>
+
+#include "network/FirmwareVersion.h"
+
+// CROSSINK_SIM_LATEST_RELEASE stands in for GitHub's latest release.
+bool OtaUpdater::isUpdateNewer() const {
+#if __has_include(<AppVersion.h>)
+  return updateAvailable &&
+         firmware_version::compare(latestVersion.c_str(), AppVersion::version()) > 0;
+#else
+  return false;
+#endif
+}
+const std::string &OtaUpdater::getLatestVersion() const { return latestVersion; }
+
+OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
+  updateAvailable = false;
+  latestVersion.clear();
+  const char *release = getenv("CROSSINK_SIM_LATEST_RELEASE");
+  if (release == nullptr || *release == '\\0' || strcmp(release, "none") == 0) {
+    LOG_DBG("OTA", "[SIM] OTA check is non-destructive; reporting no update");
+    return NO_UPDATE;
+  }
+  if (strcmp(release, "fail") == 0) return HTTP_ERROR;
+  latestVersion = release;
+  updateAvailable = true;
+  return OK;
+}
+
+"""
+
+
+def replace_ota_check(text: str) -> str:
+    start = text.find("bool OtaUpdater::isUpdateNewer() const { return false; }")
+    end = text.find("#ifdef CROSSINK_VERSION\nOtaUpdater::OtaUpdaterError\nOtaUpdater::installUpdate")
+    if start < 0 or end < start:
+        return text
+    return text[:start] + OTA_CHECK + text[end:]
+
+
 def patch(path: Path, marker: str | tuple[str, ...], transform) -> bool:
     """Apply ``transform`` unless ``marker`` is already present. True = changed.
 
@@ -143,6 +190,10 @@ def patch_env(env: str) -> None:
             '#include "WString.h"\n\n#ifndef WEBSOCKETS_SERVER_CLIENT_MAX\n'
             '#define WEBSOCKETS_SERVER_CLIENT_MAX 5\n#endif\n', 1)):
         changed.append("WebSockets client limit")
+
+    # 6. The OTA check the update popup scenarios steer (OTA_CHECK above).
+    if patch(src / "simulator_ota.cpp", "CROSSINK_SIM_LATEST_RELEASE", replace_ota_check):
+        changed.append("OTA check from CROSSINK_SIM_LATEST_RELEASE")
 
     if changed:
         print(f"[{env}] patched: {', '.join(changed)}")

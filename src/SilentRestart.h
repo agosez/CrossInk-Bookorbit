@@ -66,6 +66,10 @@ constexpr uint32_t BOOKORBIT_SLEEP_SYNC_PAYLOAD_LIBRARY_CURRENT = 1u << 2;
 // would otherwise rebuild a Library index that still matches the card.
 constexpr uint32_t BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT = 1u << 0;
 
+// OTA payload: the update popup's Download (UpdateNoticeActivity). The press was the
+// confirmation, so OtaUpdateActivity installs a newer release without asking again.
+constexpr uint32_t OTA_PAYLOAD_INSTALL = 1u << 0;
+
 // Every target's payload: bits 24-27 carry the Home menu entry to return to
 // (ActivityManager::setHomeMenuReturn(), HomeMenuItem as a number, 0 for none), so Back still
 // lands on the Home menu after the restarts the catalog, Plugins and the network screens make

@@ -1500,6 +1500,25 @@ Binary layout (little-endian), 53 bytes:
 - `[21-52]` digest (32 bytes): SHA-256 of the salt and the four digits as ASCII, then
   999 more rounds of SHA-256 over the salt and the previous digest
 
+## `/.crosspoint/update_notice.txt`
+
+The quiet update check (PSRAM boards, `CROSSINK_APP_SLEEP_UPDATE_CHECK`). Every sleep sync with
+Wi-Fi asks this repository's latest release and writes the answer here; Home reads it once per
+boot to decide on the update popup. Text, two lines:
+
+```
+v2.0.0+bookorbit.1.build.12
+0
+```
+
+- line 1: the latest release tag, when it is newer than the firmware that checked (at most 96
+  characters)
+- line 2: `1` once the popup for that tag has been shown (Download or Later), else `0`
+
+A check that finds nothing newer deletes the file; a failed check leaves it alone. A newer tag
+resets line 2 to `0`. The popup also stays hidden when the running firmware is already that
+build or newer. Deleting the file only means the popup may show again after the next check.
+
 ## `/.crosspoint/battery_usage.bin`
 
 Battery Use (Settings > System > Device > Battery Use). The reader records an event when it

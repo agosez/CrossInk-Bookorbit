@@ -28,6 +28,7 @@
 #include <algorithm>
 
 #include "AppCapabilities.h"
+#include "AppVersion.h"
 #include "BookOrbitCredentialStore.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
@@ -50,11 +51,13 @@
 #include "home/FileBrowserActivity.h"
 #include "home/HomeActivity.h"
 #include "home/RecentBookProgress.h"
+#include "home/UpdateNoticeActivity.h"
 #include "library/LibraryActivity.h"
 #include "network/CrossPointWebServerActivity.h"
 #include "network/HomeWifi.h"
 #include "network/NearbyBookTransferActivity.h"
 #include "network/NearbyStatsSyncActivity.h"
+#include "network/UpdateNotice.h"
 #include "network/UsbDriveActivity.h"
 #include "reader/BookReadingStats.h"
 #include "reader/BookStatsActivity.h"
@@ -832,6 +835,16 @@ void ActivityManager::processPendingActivities() {
     }
   }
 
+  // The update popup, after What's New and on the same terms: only over Home, so a wake into a
+  // book leaves it waiting until Home shows. Looked for once per boot; every sleep sync that
+  // could change the answer ends in a fresh boot.
+  if (!updateNoticeChecked && pendingAction == PendingAction::None && currentActivity &&
+      currentActivity->isHomeActivity() &&
+      (releaseNotesShown || APP_STATE.releaseNotesSeen >= RELEASE_NOTES_REVISION)) {
+    updateNoticeChecked = true;
+    showUpdateNoticeIfDue();
+  }
+
   if (currentActivity && mappedInput.isMenuMode() != currentActivity->usesMenuButtonOrientation()) {
     RenderLock lock;
     mappedInput.setMenuMode(currentActivity->usesMenuButtonOrientation());
@@ -843,6 +856,24 @@ void ActivityManager::processPendingActivities() {
       xTaskNotify(renderTaskHandle, 1, eIncrement);
     }
   }
+}
+
+void ActivityManager::showUpdateNoticeIfDue() {
+#if CROSSINK_APP_SLEEP_UPDATE_CHECK
+  UpdateNotice::Notice notice;
+  if (!UpdateNotice::load(notice) || !UpdateNotice::shouldShow(notice, AppVersion::version())) return;
+  // The popup draws over whatever is on the panel, and Home may not have drawn yet this boot.
+  if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
+    LOG_ERR("ACT", "Home could not be drawn under the update popup; showing it next boot");
+    return;
+  }
+  auto popup = makeUniqueNoThrow<UpdateNoticeActivity>(renderer, mappedInput, std::move(notice));
+  if (!popup) {
+    LOG_ERR("ACT", "OOM: update popup; showing it next boot");
+    return;
+  }
+  pushActivity(std::move(popup));
+#endif
 }
 
 bool ActivityManager::restoreBackdropBehindCurrentOverlay() {
