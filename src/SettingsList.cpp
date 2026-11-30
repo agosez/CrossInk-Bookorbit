@@ -345,6 +345,8 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
                          "readingIdleTimeThresholdUnits", StrId::STR_CAT_SYSTEM));
   add(SettingInfo::Toggle(StrId::STR_TRACK_READING_STATS, &CrossPointSettings::trackReadingStats, "trackReadingStats",
                           StrId::STR_CAT_SYSTEM));
+  add(SettingInfo::Toggle(StrId::STR_PERFORMANCE_MODE, &CrossPointSettings::performanceMode, "performanceMode",
+                          StrId::STR_CAT_SYSTEM));
 #if CROSSINK_APP_HOME_WIFI
   add(SettingInfo::Toggle(StrId::STR_WIFI_AT_HOME, &CrossPointSettings::wifiAtHome, "wifiAtHome",
                           StrId::STR_CAT_SYSTEM));

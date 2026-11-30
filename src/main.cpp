@@ -12,6 +12,7 @@
 #include <HalDisplay.h>
 #include <HalGPIO.h>
 #include <HalPowerManager.h>
+#include <HalScalableFont.h>
 #include <HalScreenCalibration.h>
 #include <HalStorage.h>
 #include <HalSystem.h>
@@ -1470,6 +1471,11 @@ void enterDeepSleep(bool fromTimeout) {
 #if CROSSINK_APP_HOME_WIFI
   HomeWifi::stop();
 #endif
+#if CROSSINK_SCALABLE_FONTS
+  // Save the letters drawn this session while the reader's faces are still
+  // open (goToSleep() closes them), and before a sleep sync restarts the chip.
+  HalScalableFont::saveGlyphCache();
+#endif
   const bool monochromeSleepFrame = activityManager.goToSleep(fromTimeout, syncBeforeSleep);
   trustedtime::note();
   // Reader exit may already have saved this state. Save after the sleep screen
@@ -2852,7 +2858,8 @@ void loop() {
     powerManager.setPowerSaving(false);  // Make sure we're at full performance when skipLoopDelay is requested
     yield();                             // Give FreeRTOS a chance to run tasks, but return immediately
   } else {
-    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS) {
+    // Performance Mode (on by default) keeps full speed and the activity's polling rate.
+    if (!SETTINGS.performanceMode && millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
       waitForInput(50);

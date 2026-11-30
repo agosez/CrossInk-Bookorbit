@@ -49,6 +49,7 @@ class HalFile {
     storageReadBytes += got;
     return got;
   }
+  size_t write(const void* bytes, size_t count) { return file ? std::fwrite(bytes, 1, count, file) : 0; }
 };
 inline struct StorageStub {
   HalFile open(const char* path) {
@@ -62,4 +63,17 @@ inline struct StorageStub {
     if (file.file) ++openStorageFiles;
     return file.file;
   }
+  // The letter-cache save/restore path writes and probes real temporary files.
+  bool openFileForWrite(const char*, const char* path, HalFile& file) {
+    file.close();
+    file.file = std::fopen(path, "wb");
+    if (file.file) ++openStorageFiles;
+    return file.file;
+  }
+  bool exists(const char* path) {
+    std::FILE* probe = std::fopen(path, "rb");
+    if (probe) std::fclose(probe);
+    return probe != nullptr;
+  }
+  bool remove(const char* path) { return std::remove(path) == 0; }
 } Storage;

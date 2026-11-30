@@ -349,4 +349,30 @@ int main(int argc, char** argv) {
   }
   assert(openStorageFiles == 0);
   std::filesystem::remove(largePath);
+  // Letters saved at sleep come back for a reopened face with the same
+  // fingerprint, byte for byte, and a missing file restores nothing.
+  {
+    const auto cachePath = (std::filesystem::temp_directory_path() / "crossink_glyph_cache.bin").string();
+    const auto* data = builtin[0].atSize(18)->data;
+    const EpdGlyph glyph = *data->dynamicGlyphHandler(data->glyphMissCtx, 'Q');
+    const auto* pixels = data->bitmapHandler(data->glyphMissCtx, &glyph);
+    assert(pixels);
+    const std::vector<uint8_t> expected(pixels, pixels + (size_t(glyph.width) * glyph.height + 3) / 4);
+    assert(HalScalableFont::saveGlyphCache(cachePath.c_str()));
+    assert(openStorageFiles == 0);
+    assert(std::filesystem::file_size(cachePath) > 64);
+    HalScalableFont::setGlyphCacheRestorePath(cachePath.c_str());
+    HalScalableFont reopened;
+    assert(reopened.openMemory(bytes[0].data(), bytes[0].size()));
+    assert(reopened.fingerprint() == builtin[0].fingerprint());
+    assert(openStorageFiles == 0);
+    const auto* again = reopened.atSize(18)->data;
+    const EpdGlyph restored = *again->dynamicGlyphHandler(again->glyphMissCtx, 'Q');
+    assert(restored.width == glyph.width && restored.height == glyph.height && restored.top == glyph.top);
+    const auto* restoredPixels = again->bitmapHandler(again->glyphMissCtx, &restored);
+    assert(restoredPixels && restoredPixels != pixels);
+    assert(std::equal(expected.begin(), expected.end(), restoredPixels));
+    HalScalableFont::setGlyphCacheRestorePath(HalScalableFont::GlyphCachePath);
+    std::filesystem::remove(cachePath);
+  }
 }

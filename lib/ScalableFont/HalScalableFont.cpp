@@ -28,8 +28,10 @@ constexpr auto Pool = MemoryPool::Psram;
 // 1 MiB in a warm preview; retain smaller arenas for fragmented PSRAM heaps.
 constexpr size_t WorkspaceOptions[] = {1280 * 1024, 1024 * 1024, 768 * 1024};
 constexpr size_t PixelBytes = 512 * 1024;
-constexpr size_t PixelCacheSlots = 512;
-constexpr size_t MetricCacheSlots = 512;
+// Two-way tables sized for several pages of mixed faces. A whole chapter of a
+// four-face family fits without slots knocking each other out (H11).
+constexpr size_t PixelCacheSlots = 4096;
+constexpr size_t MetricCacheSlots = 4096;
 constexpr size_t KerningCacheSlots = 512;
 constexpr uint32_t AdapterRevision = 10;
 constexpr uint32_t SfntChecksumMagic = 0xB1B0AFBAu;
@@ -96,7 +98,9 @@ const char* initFailureName(const freeink::font::FtFont::InitFailure failure) {
 
 struct PixelEntry {
   uint64_t key = 0;
-  size_t offset = 0;
+  uint32_t offset = 0;
+  // Kept so the sleep save can copy coverage without the matching metric entry.
+  uint32_t bytes = 0;
 };
 
 struct MetricEntry {
@@ -115,6 +119,52 @@ constexpr size_t MetricTableBytes = alignSize(sizeof(MetricEntry) * MetricCacheS
 constexpr size_t KerningTableBytes = alignSize(sizeof(KerningEntry) * KerningCacheSlots, alignof(std::max_align_t));
 constexpr size_t CacheTableBytes = PixelTableBytes + MetricTableBytes + KerningTableBytes;
 constexpr size_t PixelArenaBytes = CacheTableBytes + PixelBytes;
+
+// Letter cache saved at sleep (H12). One section per face, found by the face's
+// fingerprint (content hash + render options), so a changed font file or a
+// changed setting never restores the wrong pixels.
+constexpr uint32_t GlyphFileMagic = 0x31434C47u;  // "GLC1"
+constexpr uint32_t GlyphFileVersion = 1;
+constexpr size_t MaxSavedFaces = 16;
+constexpr size_t GlyphFileByteCap = 256 * 1024;
+constexpr size_t GlyphWriteBufferBytes = 4096;
+const char* glyphRestorePath = HalScalableFont::GlyphCachePath;
+
+struct GlyphFileHeader {
+  uint32_t magic;
+  uint32_t version;
+  uint32_t renderingRevision;
+  uint16_t glyphStructBytes;
+  uint16_t faceCount;
+};
+struct GlyphFileFace {
+  uint32_t fingerprint;
+  uint32_t offset;
+  uint32_t bytes;
+  uint16_t metricCount;
+  uint16_t pixelCount;
+};
+struct GlyphFileMetric {
+  uint32_t glyph;
+  uint8_t points;
+  uint8_t pad[3];
+  EpdGlyph metrics;
+};
+struct GlyphFilePixel {
+  uint32_t glyph;
+  uint8_t points;
+  uint8_t pad;
+  uint16_t bytes;
+};
+struct FaceRecord {
+  uint32_t cacheId = 0;
+  uint32_t fingerprint = 0;
+};
+
+uint32_t keyFace(const uint64_t key) { return uint32_t(key >> 40); }
+uint8_t keyPoints(const uint64_t key) { return uint8_t(key >> 32); }
+uint32_t keyGlyph(const uint64_t key) { return uint32_t(key); }
+
 struct Runtime;
 Runtime* liveRuntime = nullptr;
 struct Runtime {
@@ -136,6 +186,12 @@ struct Runtime {
   uint16_t failedMetricHeight = 0;
   uint16_t lastBitmapWidth = 0;
   uint16_t lastBitmapHeight = 0;
+  FaceRecord faces[MaxSavedFaces]{};
+  // Face table of the saved letter cache, read once per boot.
+  bool savedTableLoaded = false;
+  uint8_t savedFaceCount = 0;
+  GlyphFileFace savedFaces[MaxSavedFaces]{};
+  bool savedFaceUsed[MaxSavedFaces]{};
 
   static uint64_t cacheKey(const uint32_t cacheId, const uint32_t glyphOrCodepoint, const uint8_t points) {
     return (uint64_t(cacheId) << 40) | (uint64_t(points) << 32) | glyphOrCodepoint;
@@ -146,12 +202,12 @@ struct Runtime {
     return (glyphOrCodepoint * 31u + points * 7u + cacheId) % slots;
   }
 
-  // Four candidates within the existing table let different faces/sizes share
-  // a hash without rebuilding each other's glyphs on every BW/AA pass. Keep
-  // lookup bounded and leave the idle no-eviction admission rule unchanged.
+  // Two candidates within the table let different faces/sizes share a hash
+  // without rebuilding each other's glyphs on every BW/AA pass. Keep lookup
+  // bounded and leave the idle no-eviction admission rule unchanged.
   template <typename Entry>
   static Entry& cacheEntry(Entry* entries, const size_t index, const uint64_t key) {
-    constexpr size_t ways = 4;
+    constexpr size_t ways = 2;
     const size_t first = index & ~(ways - 1);
     Entry* empty = nullptr;
     for (size_t i = first; i < first + ways; ++i) {
@@ -177,6 +233,255 @@ struct Runtime {
   void clearCaches() {
     clearPixels();
     clearMetrics();
+  }
+
+  // Drops one face's entries so the other open faces keep their letters when a
+  // face closes or changes options. Arena bytes are reclaimed only once no
+  // pixel entry is left, or when the arena next fills.
+  void purgeFace(const uint32_t cacheId) {
+    if (!pixelEntries) return;
+    bool pixelsLeft = false;
+    for (size_t i = 0; i < PixelCacheSlots; ++i) {
+      if (!pixelEntries[i].key) continue;
+      if (keyFace(pixelEntries[i].key) == cacheId)
+        pixelEntries[i] = PixelEntry{};
+      else
+        pixelsLeft = true;
+    }
+    if (!pixelsLeft) pixelUsed = 0;
+    for (size_t i = 0; i < MetricCacheSlots; ++i)
+      if (metricEntries[i].key && keyFace(metricEntries[i].key) == cacheId) metricEntries[i] = MetricEntry{};
+    for (size_t i = 0; i < KerningCacheSlots; ++i)
+      if (kerningEntries[i].leftKey && keyFace(kerningEntries[i].leftKey) == cacheId)
+        kerningEntries[i] = KerningEntry{};
+  }
+
+  void registerFace(const uint32_t cacheId, const uint32_t fingerprint) {
+    for (auto& face : faces) {
+      if (face.cacheId == cacheId || !face.cacheId) {
+        face = {cacheId, fingerprint};
+        return;
+      }
+    }
+  }
+
+  void unregisterFace(const uint32_t cacheId) {
+    for (auto& face : faces)
+      if (face.cacheId == cacheId) face = FaceRecord{};
+  }
+
+  bool loadSavedTable() {
+    if (savedTableLoaded) return savedFaceCount > 0;
+    savedTableLoaded = true;
+    if (!Storage.exists(glyphRestorePath)) return false;
+    HalFile file;
+    if (!Storage.openFileForRead("TTF", glyphRestorePath, file)) return false;
+    GlyphFileHeader header{};
+    bool ok = file.read(&header, sizeof(header)) == int(sizeof(header)) && header.magic == GlyphFileMagic &&
+              header.version == GlyphFileVersion && header.renderingRevision == AdapterRevision &&
+              header.glyphStructBytes == sizeof(EpdGlyph) && header.faceCount <= MaxSavedFaces;
+    if (ok && header.faceCount) {
+      const int tableBytes = int(sizeof(GlyphFileFace) * header.faceCount);
+      ok = file.read(savedFaces, tableBytes) == tableBytes;
+    }
+    file.close();
+    if (!ok) {
+      LOG_DBG("TTF", "Saved letter cache ignored (missing parts or older format)");
+      return false;
+    }
+    savedFaceCount = uint8_t(header.faceCount);
+    return savedFaceCount > 0;
+  }
+
+  // Fills only empty slots, so restoring never evicts a letter already drawn.
+  void restoreFace(const uint32_t cacheId, const uint32_t fingerprint) {
+    if (!pixelEntries || !loadSavedTable()) return;
+    size_t index = MaxSavedFaces;
+    for (size_t i = 0; i < savedFaceCount; ++i) {
+      if (!savedFaceUsed[i] && savedFaces[i].fingerprint == fingerprint) {
+        index = i;
+        break;
+      }
+    }
+    if (index == MaxSavedFaces) return;
+    savedFaceUsed[index] = true;
+    const auto& section = savedFaces[index];
+    if (!section.bytes || section.bytes > GlyphFileByteCap) return;
+    // One PSRAM read buffer for the section, freed before returning: a single
+    // SD read is far cheaper than thousands of record-sized reads.
+    auto buffer = makeAlignedByteBufferNoThrow(section.bytes, Pool);
+    if (!buffer) {
+      LOG_DBG("TTF", "No memory to restore %u saved letter bytes", unsigned(section.bytes));
+      return;
+    }
+    HalFile file;
+    if (!Storage.openFileForRead("TTF", glyphRestorePath, file)) return;
+    const bool read = file.seekSet(section.offset) && file.read(buffer.get(), section.bytes) == int(section.bytes);
+    file.close();
+    if (!read) {
+      LOG_ERR("TTF", "Cannot read saved letter cache section");
+      return;
+    }
+    const uint8_t* cursor = buffer.get();
+    const uint8_t* end = cursor + section.bytes;
+    unsigned metrics = 0;
+    unsigned pixels = 0;
+    for (unsigned i = 0; i < section.metricCount && end - cursor >= ptrdiff_t(sizeof(GlyphFileMetric)); ++i) {
+      GlyphFileMetric record;
+      std::memcpy(&record, cursor, sizeof(record));
+      cursor += sizeof(record);
+      const uint64_t key = cacheKey(cacheId, record.glyph, record.points);
+      auto& entry = cacheEntry(metricEntries, cacheIndex(cacheId, record.glyph, record.points, MetricCacheSlots), key);
+      if (entry.key) continue;
+      entry = {key, record.metrics};
+      ++metrics;
+    }
+    for (unsigned i = 0; i < section.pixelCount && end - cursor >= ptrdiff_t(sizeof(GlyphFilePixel)); ++i) {
+      GlyphFilePixel record;
+      std::memcpy(&record, cursor, sizeof(record));
+      cursor += sizeof(record);
+      if (end - cursor < ptrdiff_t(record.bytes)) break;
+      const uint8_t* bytes = cursor;
+      cursor += record.bytes;
+      if (!record.bytes || record.bytes > PixelBytes - pixelUsed) continue;
+      const uint64_t key = cacheKey(cacheId, record.glyph, record.points);
+      auto& entry = cacheEntry(pixelEntries, cacheIndex(cacheId, record.glyph, record.points, PixelCacheSlots), key);
+      if (entry.key) continue;
+      std::memcpy(pixelData + pixelUsed, bytes, record.bytes);
+      entry = {key, uint32_t(pixelUsed), record.bytes};
+      pixelUsed += record.bytes;
+      ++pixels;
+    }
+    LOG_DBG("TTF", "Restored %u metrics and %u letters for face %08X", metrics, pixels, unsigned(fingerprint));
+  }
+
+  struct FacePlan {
+    uint16_t metricCount = 0;
+    uint16_t pixelCount = 0;
+    uint32_t bytes = 0;
+  };
+
+  // Shared by the sizing and writing passes so both pick the same records.
+  template <typename MetricFn, typename PixelFn>
+  void forEachSaved(const uint32_t cacheId, const FacePlan& limit, MetricFn&& onMetric, PixelFn&& onPixel) {
+    uint16_t metricCount = 0;
+    for (size_t i = 0; i < MetricCacheSlots && metricCount < limit.metricCount; ++i) {
+      const auto& entry = metricEntries[i];
+      if (!entry.key || keyFace(entry.key) != cacheId) continue;
+      onMetric(entry);
+      ++metricCount;
+    }
+    uint16_t pixelCount = 0;
+    for (size_t i = 0; i < PixelCacheSlots && pixelCount < limit.pixelCount; ++i) {
+      const auto& entry = pixelEntries[i];
+      if (!entry.key || keyFace(entry.key) != cacheId || !entry.bytes || entry.bytes > UINT16_MAX) continue;
+      onPixel(entry);
+      ++pixelCount;
+    }
+  }
+
+  bool save(const char* path) {
+    if (!pixelEntries) return false;
+    FaceRecord saved[MaxSavedFaces]{};
+    FacePlan plans[MaxSavedFaces]{};
+    size_t faceCount = 0;
+    size_t total = 0;
+    for (const auto& face : faces) {
+      if (!face.cacheId || faceCount == MaxSavedFaces || total >= GlyphFileByteCap) continue;
+      FacePlan plan;
+      FacePlan unlimited{UINT16_MAX, UINT16_MAX, 0};
+      bool full = false;
+      forEachSaved(
+          face.cacheId, unlimited,
+          [&](const MetricEntry&) {
+            if (full || total + plan.bytes + sizeof(GlyphFileMetric) > GlyphFileByteCap) {
+              full = true;
+              return;
+            }
+            plan.bytes += sizeof(GlyphFileMetric);
+            ++plan.metricCount;
+          },
+          [&](const PixelEntry& entry) {
+            const size_t bytes = sizeof(GlyphFilePixel) + entry.bytes;
+            if (full || total + plan.bytes + bytes > GlyphFileByteCap) {
+              full = true;
+              return;
+            }
+            plan.bytes += bytes;
+            ++plan.pixelCount;
+          });
+      if (!plan.bytes) continue;
+      saved[faceCount] = face;
+      plans[faceCount] = plan;
+      total += plan.bytes;
+      ++faceCount;
+    }
+    if (!faceCount) {
+      if (Storage.exists(path)) Storage.remove(path);
+      return true;
+    }
+
+    auto buffer = makeAlignedByteBufferNoThrow(GlyphWriteBufferBytes, Pool);
+    HalFile file;
+    if (!buffer || !Storage.openFileForWrite("TTF", path, file)) {
+      LOG_ERR("TTF", "Cannot write letter cache: %s", path);
+      return false;
+    }
+    size_t used = 0;
+    bool ok = true;
+    const auto flush = [&]() {
+      if (used && file.write(buffer.get(), used) != used) ok = false;
+      used = 0;
+    };
+    const auto put = [&](const void* bytes, size_t count) {
+      const auto* source = static_cast<const uint8_t*>(bytes);
+      while (count && ok) {
+        if (used == GlyphWriteBufferBytes) flush();
+        const size_t chunk = std::min(count, GlyphWriteBufferBytes - used);
+        std::memcpy(buffer.get() + used, source, chunk);
+        used += chunk;
+        source += chunk;
+        count -= chunk;
+      }
+    };
+    const GlyphFileHeader header{GlyphFileMagic, GlyphFileVersion, AdapterRevision, uint16_t(sizeof(EpdGlyph)),
+                                 uint16_t(faceCount)};
+    put(&header, sizeof(header));
+    uint32_t offset = uint32_t(sizeof(header) + sizeof(GlyphFileFace) * faceCount);
+    for (size_t i = 0; i < faceCount; ++i) {
+      const GlyphFileFace entry{saved[i].fingerprint, offset, plans[i].bytes, plans[i].metricCount,
+                                plans[i].pixelCount};
+      put(&entry, sizeof(entry));
+      offset += plans[i].bytes;
+    }
+    for (size_t i = 0; i < faceCount; ++i) {
+      forEachSaved(
+          saved[i].cacheId, plans[i],
+          [&](const MetricEntry& entry) {
+            GlyphFileMetric record{};
+            record.glyph = keyGlyph(entry.key);
+            record.points = keyPoints(entry.key);
+            record.metrics = entry.glyph;
+            put(&record, sizeof(record));
+          },
+          [&](const PixelEntry& entry) {
+            GlyphFilePixel record{};
+            record.glyph = keyGlyph(entry.key);
+            record.points = keyPoints(entry.key);
+            record.bytes = uint16_t(entry.bytes);
+            put(&record, sizeof(record));
+            put(pixelData + entry.offset, entry.bytes);
+          });
+    }
+    flush();
+    file.close();
+    if (!ok) {
+      LOG_ERR("TTF", "Short letter cache write: %s", path);
+      Storage.remove(path);
+      return false;
+    }
+    LOG_DBG("TTF", "Saved letter cache: %u faces, %u bytes", unsigned(faceCount), unsigned(offset));
+    return true;
   }
 
   bool glyphMetrics(freeink::font::FtFont& font, const uint32_t cacheId, const uint32_t glyphOrCodepoint,
@@ -262,7 +567,7 @@ struct Runtime {
         dest[index / 4] |= coverage << (6 - (index % 4) * 2);
       }
     }
-    entry = {key, pixelUsed};
+    entry = {key, uint32_t(pixelUsed), uint32_t(bytes)};
     pixelUsed += bytes;
     return dest;
   }
@@ -360,7 +665,10 @@ HalScalableFont::BitmapPreparation HalScalableFont::prepareIdleBitmap(const EpdF
 }
 HalScalableFont::~HalScalableFont() {
   ScalableFontAccess access;
-  if (font_.ready() && liveRuntime) liveRuntime->clearCaches();
+  if (font_.ready() && liveRuntime) {
+    liveRuntime->purgeFace(cacheId_);
+    liveRuntime->unregisterFace(cacheId_);
+  }
   font_.deinit();
   streamFile_.close();
 }
@@ -468,14 +776,31 @@ bool HalScalableFont::openSource(const uint8_t* bytes, size_t size, const bool s
   hashOption(options.stemDarkening ? 1u : 0u);
   // Streamed faces skip GPOS: their layout identity must reflect that.
   hashOption(streamed_ ? 1u : 0u);
+  if (!temporary) {
+    runtime().registerFace(cacheId_, hash_);
+    runtime().restoreFace(cacheId_, hash_);
+  }
   lastLoadError_ = FontLoadError::None;
   return true;
+}
+bool HalScalableFont::saveGlyphCache(const char* path) {
+  ScalableFontAccess access;
+  if (!liveRuntime) return false;
+  return liveRuntime->save(path);
+}
+void HalScalableFont::setGlyphCacheRestorePath(const char* path) {
+  ScalableFontAccess access;
+  glyphRestorePath = path;
+  auto& state = runtime();
+  state.savedTableLoaded = false;
+  state.savedFaceCount = 0;
+  for (bool& used : state.savedFaceUsed) used = false;
 }
 bool HalScalableFont::setRenderOptions(const freeink::font::FtFont::RenderOptions& options) {
   ScalableFontAccess access;
   if (!font_.ready() || !font_.setRenderOptions(options)) return false;
   renderOptions_ = options;
-  runtime().clearCaches();
+  runtime().purgeFace(cacheId_);
   for (size_t i = 0; i < SizeCount; ++i) {
     sizes_[i].~Size();
     new (sizes_ + i) Size{};
@@ -494,6 +819,9 @@ bool HalScalableFont::setRenderOptions(const freeink::font::FtFont::RenderOption
   hashOption(options.stemDarkening ? 1u : 0u);
   // Streamed faces skip GPOS: their layout identity must reflect that.
   hashOption(streamed_ ? 1u : 0u);
+  // Temporary faces never registered, so this only renames a saved-cache face.
+  for (auto& face : runtime().faces)
+    if (face.cacheId == cacheId_) face.fingerprint = hash_;
   return true;
 }
 bool HalScalableFont::fileSize(const char* path, size_t& size, size_t limit, FontLoadError* error) {
