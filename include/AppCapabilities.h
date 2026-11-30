@@ -73,3 +73,12 @@
 // Home shelf's with Wi-Fi at Home up (BookOrbitBackgroundDownloads): a second TLS session
 // beside the catalog's. PSRAM boards; the C3 restarts into a download boot instead.
 #define CROSSINK_APP_BACKGROUND_DOWNLOADS (!FREEINK_MCU_C3)
+
+// Instant Wake (Settings > System > Device > Instant Wake): a sleep ends in light sleep for
+// the chosen minutes, so a Power press wakes the running device in place, and only then
+// does it finish the sleep as usual (sleep sync, deep sleep). X4 Classic and its simulator.
+#if CROSSINK_APP_DEVICE_X4CLASSIC || defined(SIMULATOR_DEVICE_X4_CLASSIC)
+#define CROSSINK_APP_INSTANT_WAKE 1
+#else
+#define CROSSINK_APP_INSTANT_WAKE 0
+#endif

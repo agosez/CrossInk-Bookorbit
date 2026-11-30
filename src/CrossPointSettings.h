@@ -537,6 +537,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // clock and 50 ms polling after a second without input. On by default: page turns and
   // menus answer at once. Off trades that for longer battery life. See main.cpp loop().
   uint8_t performanceMode = 1;
+  // Instant Wake (Settings > System > Device, X4 Classic): minutes a sleep waits in light
+  // sleep before it finishes the usual way. 0 is Off; otherwise 15 to 180 in steps of 15.
+  // See src/util/InstantWakePolicy.h.
+  uint8_t instantWakeMinutes = 60;
   // Set once an NTP sync succeeds. Used to skip re-syncing on every WiFi connect.
   // Resetting to 0 (e.g. via the web UI) forces a re-sync on next WiFi connect.
   uint8_t clockHasBeenSynced = 0;

@@ -33,6 +33,7 @@
 #include "FilenameFontSystem.h"
 #include "FontSelectionActivity.h"
 #include "HyphenationManagerActivity.h"
+#include "util/InstantWakePolicy.h"
 #include "util/PluginEvents.h"
 #if CROSSINK_SCALABLE_FONTS
 #include "TtfRenderOptionsActivity.h"
@@ -238,6 +239,13 @@ std::string formatSettingValue(const SettingInfo& setting) {
     char valueBuffer[32];
     snprintf(valueBuffer, sizeof(valueBuffer), tr(STR_SLEEP_TIMER_VALUE_FORMAT),
              static_cast<unsigned int>(SETTINGS.*(setting.valuePtr)));
+    return valueBuffer;
+  }
+  if (setting.valuePtr == &CrossPointSettings::instantWakeMinutes) {
+    const unsigned minutes = InstantWakePolicy::sanitizeMinutes(SETTINGS.instantWakeMinutes);
+    if (minutes == 0) return tr(STR_OFF);
+    char valueBuffer[32];
+    snprintf(valueBuffer, sizeof(valueBuffer), tr(STR_SLEEP_TIMER_VALUE_FORMAT), minutes);
     return valueBuffer;
   }
   if (setting.valuePtr == &CrossPointSettings::recapAfterDays) {

@@ -130,9 +130,11 @@ class SimFs:
         path.write_text(json.dumps(data))
 
     def write_settings(self, **values) -> None:
-        """Replaces the device settings: what is not given takes its default."""
+        """Replaces the device settings: what is not given takes its default, except Instant
+        Wake, which is off: a sleep then ends in deep sleep (or the sleep sync) at once, as
+        the scenarios written before it expect. The instant_wake scenarios turn it on."""
         (self.crosspoint / "crossink-settings.json").write_text(
-            json.dumps({"bookOrbitShortcutIds": BOOKORBIT_SHORTCUT_IDS, **values}))
+            json.dumps({"bookOrbitShortcutIds": BOOKORBIT_SHORTCUT_IDS, "instantWakeMinutes": 0, **values}))
 
     def update_settings(self, **values) -> None:
         self._update_json("crossink-settings.json", values)

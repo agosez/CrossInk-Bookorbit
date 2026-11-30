@@ -28,6 +28,7 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - **Search** from the BookOrbit Home: a search button sits in the Home page's title row (press Up from the current book to reach it) and opens the Library on its keyboard.
 - **Battery Use** (Settings > System > Device): how much battery the reader uses asleep (per day), awake (per hour) and for each sleep sync, from your recent use. Time on the charger is left out.
 - **Performance Mode** (Settings > System, on by default). The reader no longer slows its processor down after a minute without a button press, so the first page turn or menu after a pause is as quick as the rest. Turn it off to save a little battery.
+- **Instant Wake** (Settings > System > Device, 60 minutes by default). After the reader goes to sleep, it waits in a light sleep for the chosen time, so a Power press brings it back in about a second, in your book or on Home, with the Device PIN first when one is set. Once that time runs out untouched, the sleep finishes as before: Sync on Sleep runs, then deep sleep, and a Power press during that sync still wakes the reader. Choose Off, or 15 to 180 minutes in steps of 15. Shorter times use less battery.
 
 ### Changed
 
