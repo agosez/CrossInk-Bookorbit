@@ -14,8 +14,14 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - Every change merged into this repository now publishes a numbered X4 Classic build, `v2.0.0+bookorbit.1.build.N`. Settings > System > Check for Updates installs it over the air, and only offers a build whose number is higher than the installed one. The first rebuilt firmware has to be installed by SD Card Firmware Update, because the reader's old firmware looks for updates in a repository that no longer exists.
 - **Wi-Fi at Home** (Settings > System, on by default). On Home, the Library, Browse Files, File Transfer and Settings, the reader joins your saved Wi-Fi in the background, with no connecting screen, and a Wi-Fi icon appears next to the battery. While it shows, the web page, the Calibre plugin and WebDAV answer at http://library.local/ and at the reader's address, and catalog downloads and other Wi-Fi features start straight away. Wi-Fi turns off when you open a book, when the reader sleeps, and after 10 minutes without a button press; any press brings it back. A file still uploading keeps the reader awake. If no network answers, it tries again after 30 seconds, then less and less often.
 
+- **Sync on open.** With Wi-Fi at Home connected, opening a book first pulls its BookOrbit position and opens there when that save is the newer one.
+- **Sync on Sleep covers your recent books.** After the open book, up to 10 of the books on Home have their positions brought up to date, newest save winning, before the BookOrbit Home refreshes. Books that did not move on either side are skipped without being opened.
+
 ### Changed
 
+- Sync on Sleep no longer leaves a book's position for a manual sync when its rules cannot decide: the newest save wins, comparing BookOrbit's timestamp with the time the reader last moved the position (a new `saved_at.bin` beside the book's progress). A never-synced book with a time missing on one side takes the further position. A position the web reader only re-dated still never pulls the reader back.
+- Sync on Sleep also runs with no book open when the BookOrbit Home theme is in use, so its tile, shelves and stats stay fresh.
+- Joining Wi-Fi at Home sets the clock from the internet each time.
 - Check for Updates now reads only this repository's releases, never agosez/CrossInk-Bookorbit or upstream CrossInk.
 - The reader is now **Little Library**: the boot screen and the plain built-in sleep screen show that name with an open-book logo instead of CrossInk and its drop. Your own boot and sleep pictures are untouched.
 - Screens that need Wi-Fi reuse a connection that is already up, and joining a saved network no longer shows a "connecting" page.

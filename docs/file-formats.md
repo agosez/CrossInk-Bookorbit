@@ -1360,7 +1360,25 @@ read; until the book's next settled sync rewrites it, the server counts as havin
 whenever its timestamp is newer.
 
 A file shorter than 12 bytes, with another magic or with a timestamp of 0 or less, is no
-history at all: Smart sync then asks, and the sleep sync leaves the progress alone.
+history at all: Smart sync then asks, and the sleep sync decides by the newest save
+(`saved_at.bin`).
+
+## `saved_at.bin`
+
+`saved_at.bin` is when this device last moved a book's reading position, in the book's
+content-keyed state directory (`/.crosspoint/book_<contentHash>/`). Every progress save
+that changes a position rewrites it with the current time; a sync that applies the
+server's position writes the server's timestamp instead. The syncs nobody watches (Sync
+on Sleep, the recent books and the pull as a book opens) compare it with the server's
+timestamp when the Smart sync rules cannot decide: the newer save wins.
+
+A save made while the clock reads before 2020 removes the file, so an old time never
+outranks a newer save. A missing or unreadable file means the time is not known.
+
+Binary layout (all little-endian), 12 bytes:
+
+- `[0-3]` magic (`uint32_t`, `0x42535654`, ASCII `TVSB` on disk)
+- `[4-11]` the save time (`int64_t`, UTC epoch seconds)
 
 ## `orphaned_clippings.bin`
 
