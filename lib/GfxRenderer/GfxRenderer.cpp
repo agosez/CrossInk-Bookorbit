@@ -1114,11 +1114,12 @@ void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
 #if defined(BOARD_HAS_PSRAM) || (defined(FREEINK_FB_PSRAM) && FREEINK_FB_PSRAM) || defined(CROSSINK_MEMORY_TEST)
   if (grayPairMsb_) {
     const uint8_t mask = 1u << bitPosition;
-    if (state) grayPairMsb_[byteIndex] &= static_cast<uint8_t>(~mask);
-    else grayPairMsb_[byteIndex] |= mask;
+    if (state)
+      grayPairMsb_[byteIndex] &= static_cast<uint8_t>(~mask);
+    else
+      grayPairMsb_[byteIndex] |= mask;
   }
 #endif
-
 
   if (state) {
     target[byteIndex] &= ~(1 << bitPosition);  // Clear bit

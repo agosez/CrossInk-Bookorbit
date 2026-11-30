@@ -991,8 +991,8 @@ bool ZipFile::readFileToStream(const char* filename, Print& out, const size_t ch
   return streamMember(filename, fileStat, out, chunkSize, allowEarlyStop, started);
 }
 
-bool ZipFile::streamMember(const char* filename, const FileStatSlim& fileStat, Print& out,
-                           const size_t chunkSize, const bool allowEarlyStop, const uint32_t started) {
+bool ZipFile::streamMember(const char* filename, const FileStatSlim& fileStat, Print& out, const size_t chunkSize,
+                           const bool allowEarlyStop, const uint32_t started) {
   const long fileOffset = getDataOffset(fileStat);
   if (fileOffset < 0) return false;
 

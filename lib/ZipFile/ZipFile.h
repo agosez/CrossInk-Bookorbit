@@ -119,8 +119,8 @@ class ZipFile {
   bool loadFileStatSlim(const char* filename, FileStatSlim* fileStat);
   long getDataOffset(const FileStatSlim& fileStat);
   bool loadZipDetails();
-  bool streamMember(const char* filename, const FileStatSlim& member, Print& out, size_t chunkSize,
-                    bool allowEarlyStop, uint32_t started);
+  bool streamMember(const char* filename, const FileStatSlim& member, Print& out, size_t chunkSize, bool allowEarlyStop,
+                    uint32_t started);
   bool enumerateFilePathsImpl(void* context, void (*callback)(void*, std::string_view));
 
  public:
