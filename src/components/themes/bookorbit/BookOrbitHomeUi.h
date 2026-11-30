@@ -79,5 +79,7 @@ class BookOrbitHomeUi final {
   int paintedPage = -1;
   int paintedStop = -1;
   uint32_t paintedHash = 0;
+  // The status bar's Wi-Fi icon as last painted: a change repaints just the top bar.
+  bool paintedWifi = false;
   int pageTurnsSinceHalfRefresh = 0;
 };
