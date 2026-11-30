@@ -10,6 +10,9 @@ source = (ROOT / "src/activities/network/WifiSelectionActivity.cpp").read_text()
 start = source.index("void WifiSelectionActivity::attemptConnection()")
 end = source.index("\n}", start) + 2
 method = source[start:end]
+# The router name helpers, taken from the header so the test follows their real format.
+utils = (ROOT / "src/network/WifiUtils.h").read_text()
+hostname_helpers = utils[utils.index("constexpr char MDNS_HOSTNAME"):utils.index("\n}", utils.index("formatRouterHostname")) + 2]
 
 harness = r'''
 #include <cassert>
@@ -103,7 +106,7 @@ int main() {
       activity.attemptConnection();
       assert((calls == std::vector<std::string>{"persistent", "station", "reset", "delay",
                                                "scan", "sort", "mac", "hostname", "begin"}));
-      assert(WiFi.hostname == "CrossPoint-Reader-A0A1A2A3A4A5");
+      assert(WiFi.hostname == "LittleLibrary-A0A1A2A3A4A5");
       assert(WiFi.ssid == activity.selectedSSID);
       assert(WiFi.password == (encrypted ? activity.enteredPassword : ""));
       assert(activity.connectedIP.empty() && activity.connectionError.empty());
@@ -146,7 +149,7 @@ int main() {
 with tempfile.TemporaryDirectory(prefix="crossink-wifi-startup-") as tmp:
     root = Path(tmp)
     test_source = root / "test.cpp"
-    test_source.write_text(harness + method + cases)
+    test_source.write_text(harness + hostname_helpers + method + cases)
     executable = root / "test"
     subprocess.run([
         "c++", "-std=c++20", "-Wall", "-Wextra", "-Werror",

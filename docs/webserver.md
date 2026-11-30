@@ -53,7 +53,7 @@ After connection, the reader shows:
 - The connected Wi-Fi network name
 - A QR code for the web URL
 - The direct IP address, for example `http://192.168.1.102/`
-- A name-based address, usually `http://crosspoint.local/`
+- A name-based address, usually `http://library.local/`
 
 Type either address into the browser of a phone, tablet, or computer on the same
 Wi-Fi network, or scan the QR code.
@@ -67,7 +67,7 @@ Wi-Fi network, or scan the QR code.
 CrossPoint-Reader
 ```
 
-3. Open the URL shown on the reader. `http://crosspoint.local/` is preferred
+3. Open the URL shown on the reader. `http://library.local/` is preferred
    when supported; the fallback IP is typically `http://192.168.4.1/`.
 
 The reader shows one QR code for joining the hotspot and another for opening the
@@ -172,7 +172,7 @@ If one is missing, leave and reopen Settings, or restart the reader.
 ## Tips
 
 1. Use **Create Hotspot** when no trusted network is available.
-2. Prefer `crosspoint.local` when it works, but keep the displayed IP address as a fallback.
+2. Prefer `library.local` when it works, but keep the displayed IP address as a fallback.
 3. Move closer to the router if upload progress stalls in **Join a Network** mode.
 4. Upload custom fonts through the Fonts tab or copy them to `/.fonts/` or `/fonts/` on the SD card.
 5. Exit File Transfer mode when finished to conserve battery.
