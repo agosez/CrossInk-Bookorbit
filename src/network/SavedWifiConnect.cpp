@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -187,5 +188,6 @@ void SavedWifiConnect::savedNetworksFromScan(const int found, const std::string&
             [](const VisibleNetwork& a, const VisibleNetwork& b) { return a.rssi > b.rssi; });
   out.clear();
   out.reserve(visible.size());
-  for (VisibleNetwork& network : visible) out.push_back(std::move(network.ssid));
+  std::transform(visible.begin(), visible.end(), std::back_inserter(out),
+                 [](VisibleNetwork& network) { return std::move(network.ssid); });
 }

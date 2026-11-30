@@ -93,6 +93,7 @@ void BaseTheme::fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t
   }
 }
 
+#if CROSSINK_APP_HOME_WIFI
 namespace {
 // Wi-Fi at Home's status-bar icon: two arcs over a dot, one row per entry, bit 14 leftmost.
 constexpr int WIFI_ICON_WIDTH = 15;
@@ -109,6 +110,7 @@ void drawWifiIcon(const GfxRenderer& renderer, const int x, const int y, const b
   }
 }
 }  // namespace
+#endif
 
 void BaseTheme::drawBatteryLeft(const GfxRenderer& renderer, Rect rect, const uint16_t percentage,
                                 const bool showPercentage, const bool foregroundBlack, const int fontId) const {
@@ -1048,9 +1050,6 @@ void BaseTheme::drawReaderStatusBar(const GfxRenderer& renderer, const ReaderSta
 #if CROSSINK_APP_HOME_WIFI
   // Wi-Fi at Home's icon rides just left of the battery on the screens outside a book.
   const bool wifiIcon = content.outsideReader && HomeWifi::isConnected();
-#else
-  constexpr bool wifiIcon = false;
-#endif
   constexpr int wifiSlotWidth = WIFI_ICON_WIDTH + WIFI_ICON_GAP;
   const auto measureItem = [&](const ReaderStatusBarItem item, const int maxWidth) {
     const int width = measurePlainItem(item, maxWidth);
@@ -1071,6 +1070,10 @@ void BaseTheme::drawReaderStatusBar(const GfxRenderer& renderer, const ReaderSta
     drawWifiIcon(renderer, groupX, iconY, foregroundBlack);
     drawPlainItem(item, groupX + wifiSlotWidth, batteryWidth, alignRight);
   };
+#else
+  const auto& measureItem = measurePlainItem;
+  const auto& drawItem = drawPlainItem;
+#endif
 
   constexpr int itemGap = 8;
   int leftEdge =
