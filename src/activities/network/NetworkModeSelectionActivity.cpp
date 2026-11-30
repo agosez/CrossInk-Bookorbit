@@ -6,6 +6,7 @@
 #include "AppCapabilities.h"
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
+#include "OpdsServerStore.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
@@ -58,7 +59,35 @@ constexpr MenuEntry MENU_ENTRIES[] = {
 constexpr int MENU_ENTRY_COUNT = sizeof(MENU_ENTRIES) / sizeof(MENU_ENTRIES[0]);
 static_assert(MENU_ENTRY_COUNT <= NetworkModeSelectionActivity::MAX_MENU_ROWS, "Raise MAX_MENU_ROWS");
 
+// Little Library's File Transfer: the web page and the Calibre plugin already answer in
+// the background with Wi-Fi at Home, OPDS shows once a server is saved, and the Sync
+// Server rows are retired (a KOReader account saved before v2 brought them back).
 bool entryVisible(const NetworkMode mode) {
+  switch (mode) {
+    case NetworkMode::JOIN_NETWORK:
+    case NetworkMode::CONNECT_CALIBRE:
+#if CROSSINK_APP_HOME_WIFI
+      return !SETTINGS.wifiAtHome;
+#else
+      return true;
+#endif
+    case NetworkMode::OPDS_BROWSER:
+      return OPDS_STORE.hasServers();
+    case NetworkMode::SYNC_BOOKS:
+    case NetworkMode::SYNC_READING_STATS:
+    case NetworkMode::SYNC_CLIPPINGS:
+      return false;
+    default:
+      return NetworkModeSelectionActivity::offersMode(mode);
+  }
+}
+
+StrId sectionHeading(const MenuSection section) {
+  return section == MenuSection::Nearby ? StrId::STR_NEARBY_DEVICE : StrId::STR_SYNC_SERVER;
+}
+}  // namespace
+
+bool NetworkModeSelectionActivity::offersMode(const NetworkMode mode) {
   switch (mode) {
     case NetworkMode::NEARBY_STATS_SYNC:
       return SETTINGS.shouldTrackReadingStats();
@@ -72,11 +101,6 @@ bool entryVisible(const NetworkMode mode) {
       return true;
   }
 }
-
-StrId sectionHeading(const MenuSection section) {
-  return section == MenuSection::Nearby ? StrId::STR_NEARBY_DEVICE : StrId::STR_SYNC_SERVER;
-}
-}  // namespace
 
 NetworkModeSelectionActivity::NetworkModeSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : Activity("NetworkModeSelection", renderer, mappedInput), ui(renderer) {}

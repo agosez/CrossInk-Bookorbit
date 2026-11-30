@@ -36,6 +36,10 @@ class NetworkModeSelectionActivity final : public Activity {
  public:
   static constexpr int MAX_MENU_ROWS = 16;
 
+  // The feature behind a row is available. The Sync Server rows stay off this screen
+  // even then (see entryVisible); the smoke test checks they still would be offered.
+  static bool offersMode(NetworkMode mode);
+
  private:
 #ifdef SIMULATOR
   friend struct PluginCatalogSmokeTest;
@@ -71,6 +75,7 @@ class NetworkModeSelectionActivity final : public Activity {
 
  public:
   explicit NetworkModeSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  bool allowsHomeWifi() const override { return true; }
   void onEnter() override;
   void onExit() override;
   void loop() override;
