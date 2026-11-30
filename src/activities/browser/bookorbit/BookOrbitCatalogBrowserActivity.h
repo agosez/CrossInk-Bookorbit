@@ -22,8 +22,9 @@ struct BookOrbitDownloadResume;
  * Activity for browsing and downloading books from BookOrbit's catalog.
  *
  * Simplified compared to BookOrbit's own KOReader plugin: three navigation levels
- * (root sections -> optional authors/series/collections/libraries/smart-scopes
- * facet list -> a paged book list or a search), with each root section badged
+ * (root sections -> optional series/authors facet list -> a paged book list), the
+ * root trimmed to Continue Reading, All Books, Series, Authors and Want to Read, with
+ * each root section badged
  * with its entry count, the way the plugin badges its Browse tiles. A server book
  * list can be sorted and filtered by read status; the server does both, so paging
  * stays exact. Covers, ratings and read-status editing remain out of scope (see
@@ -66,7 +67,7 @@ class BookOrbitCatalogBrowserActivity final : public Activity, private BookOrbit
   // FreeInkApp<24> code is shared with other screens, a second size would cost ~7 KB.
   using UiApp = freeink::ui::FreeInkApp<CROSSINK_APP_CAP_TOUCH ? 26 : 24, 4>;
 
-  enum class BrowserState { CHECK_WIFI, WIFI_SELECTION, LOADING, BROWSING, DOWNLOADING, ERROR, SEARCH_INPUT };
+  enum class BrowserState { CHECK_WIFI, WIFI_SELECTION, LOADING, BROWSING, DOWNLOADING, ERROR };
   // Which listing the BROWSING state currently shows; drives Back navigation.
   enum class NavLevel { Root, FacetList, Books };
 
@@ -83,12 +84,6 @@ class BookOrbitCatalogBrowserActivity final : public Activity, private BookOrbit
     int pageSize = BookOrbitCatalogClient::PAGE_SIZE;
     // Opened from a facet entry, so Back returns to the facet listing instead of the root.
     bool fromFacet = false;
-    // An on-device list (On device, In progress): no server query behind it, so nothing
-    // to sort or filter.
-    bool local = false;
-    // On device, paged from the files BookOrbitLocalBooks keeps on the card for it, which
-    // go when the listing does.
-    bool onDeviceFiles = false;
   };
 
   // The facet listing (authors, series...) the FacetList level shows.
@@ -156,15 +151,9 @@ class BookOrbitCatalogBrowserActivity final : public Activity, private BookOrbit
   void downloadNextInSeries(const BookOrbitCatalogLink& link);
   // A queued book finished: its row is marked on the device, and the screen redrawn.
   void followBackgroundDownloads();
-  // Book counts of the on-device root entries, for their badges. On device is counted once
-  // a session (-1 until then, and after a download or deletion changed it); In progress at
-  // each root, and opening it reserves that many rows.
-  int localOnDeviceCount = -1;
-  size_t localInProgressCount = 0;
 
   // --- Input ----------------------------------------------------------------------
   ButtonNavigator buttonNavigator;
-  bool consumeConfirm = false;
   // Set once a Confirm hold has opened the book action menu; input is swallowed
   // until Confirm is up again so its release does not also activate the row.
   bool longPressFired = false;
@@ -199,11 +188,6 @@ class BookOrbitCatalogBrowserActivity final : public Activity, private BookOrbit
   // loading screen. All of them commit the navigation context only once the page loaded.
   bool loadRoot(bool allowNetwork);
   void showRoot();
-  // By value: callers pass a row's own section id, and the listing it opens replaces that row.
-  void loadLocalBooks(std::string kind);
-  void loadOnDeviceBooks();
-  // A page of the On device list, joining the window as a server page would (see PageLoad).
-  bool loadOnDevicePage(int page, PageLoad load);
   bool loadFacetEntries(const std::string& sectionId, const std::string& title, int page, PageLoad load,
                         bool allowNetwork);
   bool showFacetPage(const std::string& sectionId, const std::string& title, int page, PageLoad load,
@@ -212,10 +196,8 @@ class BookOrbitCatalogBrowserActivity final : public Activity, private BookOrbit
                  bool allowNetwork);
   bool showBookPage(const BookOrbitBookQuery& query, const std::string& title, int page, bool fromFacet, PageLoad load,
                     bool allowNetwork = true);
-  // Opens a server book listing from a root section, a facet entry or a search.
+  // Opens a server book listing from a root section or a facet entry.
   void openBookListing(const BookOrbitBookQuery& query, const std::string& title, bool fromFacet);
-  void launchSearch();
-  void performSearch(const std::string& query);
   // Opens the current book or facet listing again down to `lastPage`, walking its
   // pages in order so row numbers stay exact, then restores the scroll position.
   bool reopenListing(NavLevel level, int lastPage, int wantedSelector, int wantedTop);

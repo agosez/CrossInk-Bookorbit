@@ -22,7 +22,6 @@
 #include "BookOrbitCatalogScreens.h"
 #include "BookOrbitCredentialStore.h"
 #include "BookOrbitDownloadIndex.h"
-#include "BookOrbitLocalBooks.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "MappedInputManager.h"
@@ -33,7 +32,6 @@
 #include "activities/home/FileBrowserActionActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/ConfirmationActivity.h"
-#include "activities/util/KeyboardEntryActivity.h"
 #include "components/CompactHeader.h"
 #include "components/OptionPopup.h"
 #include "components/TouchHeaderBackButton.h"
@@ -115,13 +113,9 @@ void BookOrbitCatalogBrowserActivity::onEnter() {
 
   selectorIndex = 0;
   navLevel = NavLevel::Root;
-  bookList.local = false;
-  bookList.onDeviceFiles = false;
-  localOnDeviceCount = -1;
   bookList.defaultReadStatus.clear();
   listOptions.reset();
   pendingListChoice = -1;
-  consumeConfirm = false;
   longPressFired = false;
   errorMessage.clear();
   statusMessage = tr(STR_CHECKING_WIFI);
@@ -160,7 +154,6 @@ void BookOrbitCatalogBrowserActivity::onExit() {
   Activity::onExit();
   listOptions.reset();
   window.rows().clear();
-  if (bookList.onDeviceFiles) BookOrbitLocalBooks::clear();
 
   if (WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
@@ -320,8 +313,6 @@ void BookOrbitCatalogBrowserActivity::openLocalBook(const std::string& path) {
   // the book. Persist the path and let the reboot land on it instead.
   APP_STATE.openEpubPath = path;
   APP_STATE.saveToFile();
-  // The restart skips onExit(): the On device list's files go now.
-  if (bookList.onDeviceFiles) BookOrbitLocalBooks::clear();
   silentRestartToReader();
 }
 
@@ -350,7 +341,6 @@ bool BookOrbitCatalogBrowserActivity::preventAutoSleep() {
     case BrowserState::WIFI_SELECTION:
     case BrowserState::LOADING:
     case BrowserState::DOWNLOADING:
-    case BrowserState::SEARCH_INPUT:
       return true;
     case BrowserState::BROWSING:
     case BrowserState::ERROR:
@@ -363,11 +353,6 @@ bool BookOrbitCatalogBrowserActivity::preventAutoSleep() {
 
 bool BookOrbitCatalogBrowserActivity::loadRoot(const bool allowNetwork) {
   navLevel = NavLevel::Root;
-  // The On device list's files on the card belong to the listing being left.
-  if (bookList.onDeviceFiles) {
-    BookOrbitLocalBooks::clear();
-    bookList.onDeviceFiles = false;
-  }
   std::vector<BookOrbitCatalogSection> sections;
   const bool cacheHit = BookOrbitCatalogListCache::loadRootSections(sections);
   if (!cacheHit && !allowNetwork) {
@@ -391,16 +376,11 @@ bool BookOrbitCatalogBrowserActivity::loadRoot(const bool allowNetwork) {
     BookOrbitCatalogListCache::saveCatalogCounts(counts);
   }
 
-  // Local, offline categories: what's already on the SD card. Counting On device walks the
-  // index and three folders, opening every indexed book, so it is done once a session and
-  // again by opening the list: only this catalog's own downloads and deletions change it.
-  if (localOnDeviceCount < 0) localOnDeviceCount = static_cast<int>(BookOrbitLocalBooks::count());
-  localInProgressCount = BookOrbitCatalogRows::collectInProgress(nullptr);
-
+  // Nothing on the card is counted here: the root lists only the server's sections.
   RenderLock lock(*this);  // the render task draws the rows replaced here
-  startListing(sections.size() + BookOrbitCatalogRows::ROOT_EXTRA_ROWS);
+  startListing(BookOrbitCatalogRows::ROOT_ROWS);
   listFreedForDownload = false;
-  BookOrbitCatalogRows::appendRoot(window.rows(), sections, counts, localOnDeviceCount, localInProgressCount);
+  BookOrbitCatalogRows::appendRoot(window.rows(), sections, counts);
   settleListingState();
   lock.unlock();
   requestUpdate();
@@ -412,92 +392,6 @@ void BookOrbitCatalogBrowserActivity::showRoot() {
     showLoadingBeforeFetch();
     loadRoot(/*allowNetwork=*/true);
   }
-}
-
-void BookOrbitCatalogBrowserActivity::loadLocalBooks(const std::string kind) {
-  if (kind != "in-progress") {
-    loadOnDeviceBooks();
-    return;
-  }
-  RenderLock lock(*this);  // the render task draws the rows replaced here
-  bookList.title = tr(STR_BOOKORBIT_IN_PROGRESS);
-  // Sized by the root's badge count: the recent-books list bounds this one, small enough
-  // to sort whole, and growing it a row at a time would double its block.
-  startListing(localInProgressCount);
-
-  BookOrbitCatalogRows::collectInProgress(&window.rows());
-  BookOrbitCatalogRows::sortByTitle(window.rows());
-
-  // Local listings behave like a book list one level below the root. Neutralise
-  // the paging context left by a previous server listing: without this, reaching
-  // the bottom of a local list could append SERVER results into it, and the
-  // scroll indicator would size itself on the stale server total.
-  const int rows = static_cast<int>(window.rows().size());
-  navLevel = NavLevel::Books;
-  bookList.fromFacet = false;
-  bookList.local = true;
-  listFreedForDownload = false;
-  bookList.page = 1;
-  bookList.total = rows;
-  bookList.pageSize = std::max<int>(1, rows);
-  settleListingState();
-  lock.unlock();
-  requestUpdate();
-}
-
-// On device can list every book on the card, so it is not held whole: BookOrbitLocalBooks
-// sorts it on the card, and its pages come into the row window the way a server listing's
-// do, a server-sized page at a time.
-void BookOrbitCatalogBrowserActivity::loadOnDeviceBooks() {
-  showLoadingBeforeFetch();
-  int total = 0;
-  const bool built = BookOrbitLocalBooks::build(total);
-  {
-    RenderLock lock(*this);
-    bookList.title = tr(STR_BOOKORBIT_ON_DEVICE);
-    // A book list one level below the root, with no server query behind it (see above).
-    navLevel = NavLevel::Books;
-    bookList.fromFacet = false;
-    bookList.local = true;
-    listFreedForDownload = false;
-    bookList.onDeviceFiles = built;
-    bookList.page = 1;
-    bookList.total = total;
-    bookList.pageSize = BookOrbitCatalogClient::PAGE_SIZE;
-  }
-  if (built) localOnDeviceCount = total;
-  if (built && total > 0 && loadOnDevicePage(1, PageLoad::Open)) return;
-
-  RenderLock lock(*this);
-  startListing(0);
-  state = BrowserState::ERROR;
-  errorMessage = built && total == 0 ? tr(STR_NO_ENTRIES) : tr(STR_BOOKORBIT_ON_DEVICE_ERROR);
-  lock.unlock();
-  requestUpdate();
-}
-
-bool BookOrbitCatalogBrowserActivity::loadOnDevicePage(const int page, const PageLoad load) {
-  const int firstRow = (page - 1) * bookList.pageSize;
-  const int count = std::min(bookList.pageSize, bookList.total - firstRow);
-  if (page < 1 || count <= 0) return false;
-  std::vector<std::string> paths;
-  if (!BookOrbitLocalBooks::readPage(firstRow, static_cast<size_t>(count), paths)) return false;
-
-  // The window's inserts and erases move the rows the render task draws.
-  RenderLock lock(*this);
-  if (load != PageLoad::Prepend) bookList.page = page;
-  // The wrap to the end opens the listing at its last page, rows numbered from there.
-  const size_t first = joinPage(load, paths.size(), page, firstRow);
-  for (size_t i = 0; i < paths.size(); i++) {
-    BookOrbitCatalogRows::setLocalBook(window.rows()[first + i], std::move(paths[i]));
-  }
-  LOG_INF("BookOrbit", "On device page %d: %u rows in memory from row %d of %d (free=%u maxAlloc=%u)", page,
-          static_cast<unsigned>(window.rows().size()), window.start(), bookList.total, ESP.getFreeHeap(),
-          ESP.getMaxAllocHeap());
-  state = BrowserState::BROWSING;
-  lock.unlock();
-  requestUpdate();
-  return true;
 }
 
 bool BookOrbitCatalogBrowserActivity::loadFacetEntries(const std::string& sectionId, const std::string& title,
@@ -583,13 +477,12 @@ bool BookOrbitCatalogBrowserActivity::loadBooks(const BookOrbitBookQuery& query,
   bookList.title = title;
   if (load != PageLoad::Prepend) bookList.page = page;
   bookList.fromFacet = fromFacet;
-  bookList.local = false;
 
   bookList.total = result.total;
   bookList.pageSize = result.pageSize > 0 ? result.pageSize : BookOrbitCatalogClient::PAGE_SIZE;
 
-  // Server order carries the listing's meaning -- recency for "Continue reading"
-  // and "Recently added", series order for series -- and appending pages keeps
+  // Server order carries the listing's meaning -- recency for "Continue reading",
+  // series order for series -- and appending pages keeps
   // it consistent; a client-side re-sort would destroy both.
   const size_t first = joinPage(load, result.books.size(), page);
   for (size_t i = 0; i < result.books.size(); i++) {
@@ -623,34 +516,6 @@ void BookOrbitCatalogBrowserActivity::openBookListing(const BookOrbitBookQuery& 
     bookList.defaultReadStatus = query.readStatus;
   }
   showBookPage(query, title, 1, fromFacet, PageLoad::Open);
-}
-
-void BookOrbitCatalogBrowserActivity::launchSearch() {
-  consumeConfirm = true;
-  state = BrowserState::SEARCH_INPUT;
-  requestUpdate();
-
-  auto keyboard = std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_SEARCH));
-  startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
-    state = BrowserState::BROWSING;
-    if (!result.isCancelled) {
-      performSearch(std::get<KeyboardResult>(result.data).text);
-    } else {
-      requestUpdate();
-    }
-  });
-}
-
-void BookOrbitCatalogBrowserActivity::performSearch(const std::string& query) {
-  if (query.empty()) {
-    state = BrowserState::BROWSING;
-    requestUpdate();
-    return;
-  }
-  BookOrbitBookQuery bookQuery;
-  bookQuery.sort = "title";
-  bookQuery.query = query;
-  openBookListing(bookQuery, query, /*fromFacet=*/false);
 }
 
 bool BookOrbitCatalogBrowserActivity::reopenListing(const NavLevel level, const int lastPage, const int wantedSelector,
@@ -702,21 +567,12 @@ void BookOrbitCatalogBrowserActivity::activateSelected() {
     case EntryType::FACET_SECTION:
       showFacetPage(entry.sectionId, entry.title, 1, PageLoad::Open);
       break;
-    case EntryType::LOCAL_SECTION:
-      loadLocalBooks(entry.sectionId);
-      break;
-    case EntryType::LOCAL_BOOK:
-      openLocalBook(entry.path);
-      break;
     case EntryType::FACET:
       // Back reopens the facet listing on this row.
       facetList.selectorIndex = selectorIndex;
       facetList.topIndex = topIndex;
       openBookListing(BookOrbitCatalogRows::facetBookQuery(facetList.sectionId, entry),
                       BookOrbitCatalogRows::titleWithoutBadge(entry), /*fromFacet=*/true);
-      break;
-    case EntryType::SEARCH:
-      launchSearch();
       break;
     case EntryType::BOOK:
       if (entry.onDevice) {
@@ -791,8 +647,6 @@ bool BookOrbitCatalogBrowserActivity::appendNextPageForCurrentList(const bool al
            state == BrowserState::BROWSING && window.end() > previousEnd;
   }
   if (navLevel == NavLevel::Books && hasMorePages()) {
-    if (bookList.onDeviceFiles)
-      return loadOnDevicePage(bookList.page + 1, PageLoad::Append) && window.end() > previousEnd;
     return showBookPage(bookList.query, bookList.title, bookList.page + 1, bookList.fromFacet, PageLoad::Append,
                         allowNetwork) &&
            state == BrowserState::BROWSING && window.end() > previousEnd;
@@ -808,8 +662,6 @@ bool BookOrbitCatalogBrowserActivity::prependPreviousPage() {
   const int previousStart = window.start();
   if (navLevel == NavLevel::FacetList) {
     showFacetPage(facetList.sectionId, facetList.title, page, PageLoad::Prepend);
-  } else if (navLevel == NavLevel::Books && bookList.onDeviceFiles) {
-    if (!loadOnDevicePage(page, PageLoad::Prepend)) return false;
   } else if (navLevel == NavLevel::Books) {
     showBookPage(bookList.query, bookList.title, page, bookList.fromFacet, PageLoad::Prepend);
   } else {
@@ -828,19 +680,12 @@ bool BookOrbitCatalogBrowserActivity::revealRow(const int row) {
 bool BookOrbitCatalogBrowserActivity::rewindToStart() {
   if (navLevel == NavLevel::FacetList) return showFacetPage(facetList.sectionId, facetList.title, 1, PageLoad::Open);
   if (navLevel == NavLevel::Books) {
-    if (bookList.onDeviceFiles) return loadOnDevicePage(1, PageLoad::Open);
     return showBookPage(bookList.query, bookList.title, 1, bookList.fromFacet, PageLoad::Open);
   }
   return false;
 }
 
 bool BookOrbitCatalogBrowserActivity::wrapToEndFromCache() {
-  if (bookList.onDeviceFiles) {
-    // The card has every page: open the last one rather than walk there.
-    if (!loadOnDevicePage((bookList.total - 1) / bookList.pageSize + 1, PageLoad::Open)) return false;
-    topIndex = std::max(window.start(), window.end() - visibleRows);
-    return true;
-  }
   while (hasMorePages()) {
     // The walk keeps nothing behind it: the selection lands on the listing's end.
     topIndex = selectorIndex = window.end() - 1;
@@ -861,16 +706,11 @@ bool BookOrbitCatalogBrowserActivity::wrapToEndFromCache() {
 // --- Input ------------------------------------------------------------------------
 
 void BookOrbitCatalogBrowserActivity::loop() {
-  if (state == BrowserState::WIFI_SELECTION || state == BrowserState::SEARCH_INPUT) {
+  if (state == BrowserState::WIFI_SELECTION) {
     return;
   }
 
   if (handleListOptions()) return;
-
-  if (consumeConfirm && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    consumeConfirm = false;
-    return;
-  }
 
   // The compact header carries a back button on touch devices. It sits above the
   // app's content margin, so no list row can claim the same tap.
@@ -892,7 +732,6 @@ void BookOrbitCatalogBrowserActivity::loop() {
       return;
     case BrowserState::DOWNLOADING:
     case BrowserState::WIFI_SELECTION:
-    case BrowserState::SEARCH_INPUT:
       return;
   }
 }
@@ -907,9 +746,8 @@ void BookOrbitCatalogBrowserActivity::handleErrorBack() {
     // The listing was freed for a download that then failed; rebuild it.
     restoreBookListAfterDownload();
   } else if (window.empty()) {
-    // The listing genuinely loaded empty (a section with no entries, a search
-    // with no matches): reloading it would show the same error forever, so
-    // Back navigates up, exactly as it does from a non-empty listing.
+    // The listing genuinely loaded empty (a section with no entries): reloading it would show the same error forever,
+    // so Back navigates up, exactly as it does from a non-empty listing.
     navigateBack();
   } else {
     state = BrowserState::BROWSING;
@@ -1102,12 +940,11 @@ int BookOrbitCatalogBrowserActivity::screenRows() const { return viewport.screen
 
 bool BookOrbitCatalogBrowserActivity::listOptionsAvailable() const {
   // A shelf comes in the server's own order, which nothing on the request changes.
-  return state == BrowserState::BROWSING && navLevel == NavLevel::Books && !bookList.local &&
-         bookList.query.shelf.empty();
+  return state == BrowserState::BROWSING && navLevel == NavLevel::Books && bookList.query.shelf.empty();
 }
 
 bool BookOrbitCatalogBrowserActivity::sectionsShown() const {
-  return SETTINGS.libraryListExpanded != 0 && navLevel == NavLevel::Books && !bookList.local;
+  return SETTINGS.libraryListExpanded != 0 && navLevel == NavLevel::Books;
 }
 
 void BookOrbitCatalogBrowserActivity::showListOptions(const ListOption option) {
@@ -1242,7 +1079,6 @@ void BookOrbitCatalogBrowserActivity::promptDeleteBook(const int row) {
                            }
                            RECENT_BOOKS.removeByPath(entry.path);
                            library::invalidateLibraryIndex();
-                           localOnDeviceCount = -1;  // recounted by the next root
                            // Re-detect rather than just clearing the flag: another copy (the SD root,
                            // /Read) may still match. The index drops its now-stale entry on lookup.
                            entry.onDevice = BookOrbitCatalogDownload::findOnDevice(entry.bookId, entry.title,
@@ -1351,7 +1187,6 @@ void BookOrbitCatalogBrowserActivity::followBackgroundDownloads() {
     if (status.state != BookOrbitBackgroundDownloads::State::Done || path[0] == '\0') continue;
     entry.onDevice = true;
     entry.path = path;
-    localOnDeviceCount = -1;  // recounted by the next root
   }
   requestUpdate();
 #endif
@@ -1431,7 +1266,6 @@ void BookOrbitCatalogBrowserActivity::transferBook(const int64_t bookId, const i
   const bool downloadFailed = result != HttpDownloader::OK && result != HttpDownloader::ABORTED;
 
   if (result == HttpDownloader::OK) {
-    localOnDeviceCount = -1;  // recounted by the next root
     if (!reopenPath.empty()) {
       openLocalBook(finalPath);
       return;
@@ -1555,8 +1389,8 @@ void BookOrbitCatalogBrowserActivity::buildListScreen(UiApp::ScreenType& screen)
     const auto& entry = rows[i];
     fui::ListItem item;
     item.label = entry.title.c_str();
-    // The subtitle carries the author; without it two same-title search results
-    // are indistinguishable.
+    // The subtitle carries the author; without it two same-title books are
+    // indistinguishable.
     if (!entry.subtitle.empty()) item.subtitle = entry.subtitle.c_str();
     if (entry.onDevice) item.value = ON_DEVICE_MARKER;
 #if CROSSINK_APP_BACKGROUND_DOWNLOADS
@@ -1633,8 +1467,7 @@ std::string BookOrbitCatalogBrowserActivity::headerTitle() const {
   if (navLevel == NavLevel::FacetList && !facetList.title.empty()) return facetList.title;
   if (navLevel != NavLevel::Books || bookList.title.empty()) return tr(STR_BOOKORBIT_CATALOG);
   std::string title = bookList.title;
-  if (!bookList.local && !bookList.query.readStatus.empty() &&
-      bookList.query.readStatus != bookList.defaultReadStatus) {
+  if (!bookList.query.readStatus.empty() && bookList.query.readStatus != bookList.defaultReadStatus) {
     title += " \xC2\xB7 ";  // U+00B7 middle dot, in the built-in fonts' Latin-1 range
     title += BookOrbitCatalogListOptions::readStatusLabel(bookList.query.readStatus);
   }

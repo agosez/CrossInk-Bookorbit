@@ -9,9 +9,9 @@ struct BookOrbitHomeSnapshot;
 class HalFile;
 
 /**
- * A top-level BookOrbit catalog section (e.g. "Recently added", "Continue reading",
- * "All books", or the authors/series/collections/libraries/smart-scopes
- * drill-down facets).
+ * A top-level BookOrbit catalog section the catalog root shows (see
+ * BookOrbitCatalogClient::ROOT_SECTIONS): a book listing ("Continue reading", "All
+ * books") or a drill-down facet ("Series", "Authors").
  */
 struct BookOrbitCatalogSection {
   std::string id;
@@ -110,13 +110,10 @@ struct BookOrbitBookPage {
  * -1 = unknown (older server without the dashboard, field absent, or failed fetch).
  */
 struct BookOrbitCatalogCounts {
-  int totalBooks = -1;  // "All Books" and "Recently added" list every EPUB
+  int totalBooks = -1;  // "All Books" lists every EPUB
   int inProgress = -1;  // "Continue reading": EPUBs marked as being read
-  int libraries = -1;
   int authors = -1;
   int series = -1;
-  int collections = -1;
-  int smartScopes = -1;
   // EPUBs on the dashboard's want-to-read shelf (the dozen most recently marked); -1 when
   // the server has no such shelf.
   int wantToRead = -1;
@@ -131,10 +128,11 @@ struct BookOrbitCatalogCounts {
  * than lib/BookOrbitSync) because it depends on HttpDownloader, an app-level
  * (src/) utility.
  *
- * Only a simplified subset of BookOrbit's catalog is supported: the direct book
- * listings (recently added, continue reading, all books, search), the
- * authors/series/collections/libraries/smart-scopes drill-down facets, the
- * root's per-section counts, and downloading an EPUB file from a book's detail.
+ * Only a simplified subset of BookOrbit's catalog is supported: the root's book
+ * listings (continue reading, all books, the want-to-read shelf), its series and
+ * authors drill-down facets, the root's per-section counts, the collection and
+ * SmartScope listings the BookOrbit Home's shelves draw from, and downloading an
+ * EPUB file from a book's detail.
  * Covers, ratings and read-status editing are out of scope.
  */
 class BookOrbitCatalogClient {
@@ -143,6 +141,9 @@ class BookOrbitCatalogClient {
   // The dashboard shelf of books marked "want to read", which BookOrbit's KOReader plugin
   // shows; the catalog lists it as a root section of the same id.
   static constexpr char WANT_TO_READ_SHELF[] = "want-to-read";
+  // The server's root sections the catalog root shows, in the order it shows them; the
+  // want-to-read shelf follows them. Every other section the server offers is left out.
+  static constexpr const char* ROOT_SECTIONS[] = {"continue-reading", "all-books", "series", "authors"};
 
   // True when the last failed fetch reached a server but got a non-catalog reply
   // (HTML page, invalid JSON...) — typically a BookOrbit version without the
