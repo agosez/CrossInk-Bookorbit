@@ -1380,6 +1380,32 @@ Binary layout (all little-endian), 12 bytes:
 - `[0-3]` magic (`uint32_t`, `0x42535654`, ASCII `TVSB` on disk)
 - `[4-11]` the save time (`int64_t`, UTC epoch seconds)
 
+## `peek_page.bin`
+
+`peek_page.bin` is the book's pinned Peek Page, in the book's content-keyed state directory
+(`/.crosspoint/book_<contentHash>/`). Unpinning removes it. It is written through a
+temporary file and swapped in, so a reset mid-write keeps the old pin. A file of another
+length, with another magic, a spine past the book's end or a progress outside 0-1 is
+ignored and logged.
+
+Binary layout (the device's byte order, little-endian on every current reader), 12 bytes:
+
+- `[0-3]` magic (`uint32_t`, `0x4B454550`, ASCII `PEEK` read as a number)
+- `[4-5]` spine index (`uint16_t`)
+- `[6-7]` paragraph index within the spine (`uint16_t`, `0xFFFF` = not known); used first,
+  so the pin stays on its paragraph when a font or layout change moves pages
+- `[8-11]` position within the spine (`float`, 0-1), the fallback
+
+The return spot is not stored here: it rides on the followed-link Back history
+(`links.bin`), and while the peek page is open every progress save keeps the reading spot
+under it.
+
+## `recap_seen.bin`
+
+`recap_seen.bin` sits beside `saved_at.bin` and holds the save time (`int64_t`, UTC epoch
+seconds, 8 bytes) the "Previously…" card was last shown for. The card shows again only
+after a newer save. A missing or short file means it has not been shown.
+
 ## `orphaned_clippings.bin`
 
 ### Version 1

@@ -229,6 +229,7 @@ Available actions include:
 - **Next Page**, **Previous Page**
 - **Select Chapter**
 - **Toggle Bookmark**
+- **Peek Page**: opens the book's pinned Peek Page, and returns to where you were on the next press (EPUB reader)
 - **Reading Stats** (only when reading stats tracking is on)
 - **Mark as Finished**
 - **Refresh Screen**
