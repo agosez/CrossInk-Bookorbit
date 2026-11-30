@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <HalPowerManager.h>
+#include <HalStorage.h>
 #include <Logging.h>
 #include <WiFi.h>
 
@@ -16,6 +17,51 @@
 #include "WifiUtils.h"
 
 namespace {
+// Where the last network answered: its SSID, access point and channel. Read once per
+// boot, rewritten only when a join lands somewhere else (a new router or channel).
+struct JoinHint {
+  static constexpr uint32_t MAGIC = 0x31484A57;  // "WJH1"
+  uint32_t magic = 0;
+  char ssid[33] = {};
+  uint8_t bssid[6] = {};
+  uint8_t channel = 0;
+};
+constexpr const char* JOIN_HINT_PATH = "/.crosspoint/wifi_join_hint.bin";
+JoinHint joinHint;
+bool joinHintLoaded = false;
+bool lastJoinWasFast = false;
+
+JoinHint& loadedJoinHint() {
+  if (joinHintLoaded) return joinHint;
+  joinHintLoaded = true;
+  HalFile file;
+  if (Storage.exists(JOIN_HINT_PATH) && Storage.openFileForRead("WIFI", JOIN_HINT_PATH, file)) {
+    JoinHint read;
+    if (file.read(reinterpret_cast<uint8_t*>(&read), sizeof(read)) == static_cast<int>(sizeof(read)) &&
+        read.magic == JoinHint::MAGIC && read.channel > 0 && read.ssid[sizeof(read.ssid) - 1] == '\0') {
+      joinHint = read;
+    }
+    file.close();
+  }
+  return joinHint;
+}
+
+void saveJoinHint() {
+  HalFile file;
+  if (!Storage.openFileForWrite("WIFI", JOIN_HINT_PATH, file)) {
+    LOG_ERR("WIFI", "Could not save the fast-join hint");
+    return;
+  }
+  const size_t written = file.write(reinterpret_cast<const uint8_t*>(&joinHint), sizeof(joinHint));
+  file.close();
+  if (written != sizeof(joinHint)) LOG_ERR("WIFI", "Fast-join hint write came up short");
+}
+
+void forgetJoinHint() {
+  joinHint = JoinHint{};
+  if (Storage.exists(JOIN_HINT_PATH)) Storage.remove(JOIN_HINT_PATH);
+}
+
 // WifiSelectionActivity's own figures: its auto-connect timeout, and the heap below
 // which bringing the Wi-Fi driver up panics inside the SDK.
 constexpr unsigned long JOIN_TIMEOUT_MS = 7000;
@@ -24,7 +70,7 @@ constexpr uint32_t MIN_MAX_ALLOC_TO_START_WIFI = 24U * 1024U;
 constexpr unsigned long SCAN_TIMEOUT_MS = 10000;
 constexpr unsigned long POLL_MS = 50;
 
-bool join(const WifiCredential& credential, const SavedWifiConnect::StopCheck shouldStop) {
+bool joinOnce(const WifiCredential& credential, const SavedWifiConnect::StopCheck shouldStop) {
   SavedWifiConnect::beginJoin(credential);
 
   const unsigned long start = millis();
@@ -32,9 +78,10 @@ bool join(const WifiCredential& credential, const SavedWifiConnect::StopCheck sh
   while (millis() - start < JOIN_TIMEOUT_MS && !shouldStop()) {
     status = WiFi.status();
     if (status == WL_CONNECTED) {
-      LOG_INF("WIFI", "Joined %s (rssi=%d)", credential.ssid.c_str(), WiFi.RSSI());
+      LOG_INF("WIFI", "Joined %s (rssi=%d, %lums)", credential.ssid.c_str(), WiFi.RSSI(), millis() - start);
       // Next time, the network that answered here is the first one tried.
       WIFI_STORE.setLastConnectedSsid(credential.ssid);
+      SavedWifiConnect::noteJoinResult(true);
       return true;
     }
     if (SavedWifiConnect::isJoinFailure(status)) break;
@@ -48,6 +95,15 @@ bool join(const WifiCredential& credential, const SavedWifiConnect::StopCheck sh
   }
   WiFi.disconnect();
   return false;
+}
+
+// A fast join that fails (the router moved channel, or another access point answers
+// now) is tried again at once the slow way.
+bool join(const WifiCredential& credential, const SavedWifiConnect::StopCheck shouldStop) {
+  if (joinOnce(credential, shouldStop)) return true;
+  if (!SavedWifiConnect::noteJoinResult(false) || shouldStop()) return false;
+  LOG_INF("WIFI", "Fast join of %s failed; scanning every channel", credential.ssid.c_str());
+  return joinOnce(credential, shouldStop);
 }
 
 // Saved networks the scan can see, strongest first, leaving out `skipSsid`.
@@ -144,6 +200,18 @@ void SavedWifiConnect::beginJoin(const WifiCredential& credential) {
     LOG_DBG("WIFI", "Disconnect before begin timed out; continuing with begin");
   }
   delay(100);
+  const JoinHint& hint = loadedJoinHint();
+  lastJoinWasFast = hint.magic == JoinHint::MAGIC && credential.ssid == hint.ssid;
+#ifndef SIMULATOR
+  if (lastJoinWasFast) {
+    // Straight to the access point that answered last time, on its channel.
+    LOG_DBG("WIFI", "Fast join on channel %u", static_cast<unsigned>(hint.channel));
+    WiFi.setScanMethod(WIFI_FAST_SCAN);
+    WiFi.begin(credential.ssid.c_str(), credential.password.empty() ? nullptr : credential.password.c_str(),
+               hint.channel, hint.bssid, true);
+    return;
+  }
+#endif
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
   if (credential.password.empty()) {
@@ -151,6 +219,30 @@ void SavedWifiConnect::beginJoin(const WifiCredential& credential) {
   } else {
     WiFi.begin(credential.ssid.c_str(), credential.password.c_str());
   }
+}
+
+bool SavedWifiConnect::noteJoinResult(const bool joined) {
+  const bool wasFast = lastJoinWasFast;
+  lastJoinWasFast = false;
+  if (!joined) {
+    if (wasFast) forgetJoinHint();
+    return wasFast;
+  }
+  const int32_t channel = WiFi.channel();
+  const uint8_t* bssid = WiFi.BSSID();
+  const String ssid = WiFi.SSID();
+  if (channel <= 0 || channel > 255 || bssid == nullptr || ssid.length() == 0 || ssid.length() >= 33) return false;
+  JoinHint& hint = loadedJoinHint();
+  if (hint.magic == JoinHint::MAGIC && hint.channel == channel && memcmp(hint.bssid, bssid, sizeof(hint.bssid)) == 0 &&
+      strcmp(hint.ssid, ssid.c_str()) == 0) {
+    return false;  // unchanged: no SD write
+  }
+  hint.magic = JoinHint::MAGIC;
+  strlcpy(hint.ssid, ssid.c_str(), sizeof(hint.ssid));
+  memcpy(hint.bssid, bssid, sizeof(hint.bssid));
+  hint.channel = static_cast<uint8_t>(channel);
+  saveJoinHint();
+  return false;
 }
 
 bool SavedWifiConnect::isJoinFailure(const wl_status_t status) {
