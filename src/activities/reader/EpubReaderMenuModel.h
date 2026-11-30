@@ -36,6 +36,9 @@ enum class EpubReaderMenuAction : uint8_t {
   SET_BOOK_DICTIONARY,
   STATUS_BAR_SETTINGS,
   RESET_BOOK_READER_SETTINGS,
+  // This fork's Peek Page: pin or unpin the current page, and jump to the pinned one.
+  PEEK_PAGE_TOGGLE,
+  PEEK_PAGE_GO,
 };
 
 enum class ReaderDrawerTab : uint8_t { Font = 0, Layout = 1, More = 2, Location = 3, Settings = 4, Count };
@@ -159,6 +162,10 @@ enum class ReaderDrawerCatalogItem : uint8_t {
   SendNearbyBook,
   BookWordHoldAction,
   BookOrbitSync,  // this fork's provider, alongside upstream's KOReader SyncProgress
+  // This fork's reading features: Peek Page (Location) and Sleep at Chapter End (More).
+  PeekPagePin,
+  PeekPageGo,
+  SleepAtChapterEnd,
 };
 
 struct ReaderDrawerAvailability {
@@ -175,10 +182,15 @@ struct ReaderDrawerAvailability {
   // tests keep describing it; the reader drawer sets both from the build.
   bool hasKOReaderSync = true;
   bool hasBookOrbitSync = false;
+  // This fork's reading features, off by default for the same reason. hasPeekPage adds
+  // the jump row once a page is pinned.
+  bool peekPage = false;
+  bool hasPeekPage = false;
+  bool sleepAtChapterEnd = false;
 };
 
 struct ReaderDrawerTabCatalog {
-  std::array<ReaderDrawerCatalogItem, 13> items{};
+  std::array<ReaderDrawerCatalogItem, 14> items{};
   uint8_t count = 0;
 
   constexpr void add(const ReaderDrawerCatalogItem item) { items[count++] = item; }
@@ -224,6 +236,7 @@ constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailabi
   more.add(ReaderDrawerCatalogItem::GoToPercent);
   if (available.hasStablePageNumbers) more.add(ReaderDrawerCatalogItem::GoToStablePage);
   more.add(ReaderDrawerCatalogItem::AutoPageTurn);
+  if (available.sleepAtChapterEnd) more.add(ReaderDrawerCatalogItem::SleepAtChapterEnd);
   if (available.buttonDevice && available.globalStatsEnabled && available.bookStatsEnabled)
     more.add(ReaderDrawerCatalogItem::ReadingStats);
   if (available.hasFootnotes) more.add(ReaderDrawerCatalogItem::Footnotes);
@@ -233,6 +246,10 @@ constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailabi
   if (available.hasBookmarks) {
     location.add(ReaderDrawerCatalogItem::ViewBookmarks);
     location.add(ReaderDrawerCatalogItem::DeleteBookmarks);
+  }
+  if (available.peekPage) {
+    location.add(ReaderDrawerCatalogItem::PeekPagePin);
+    if (available.hasPeekPage) location.add(ReaderDrawerCatalogItem::PeekPageGo);
   }
   location.add(ReaderDrawerCatalogItem::SaveClipping);
   if (available.hasClippings) location.add(ReaderDrawerCatalogItem::ViewClippings);

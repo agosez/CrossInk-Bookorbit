@@ -24,6 +24,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <MemoryBudget.h>
+#include <TrustedTime.h>
 #include <Utf8.h>
 #include <WallClock.h>
 
@@ -77,6 +78,8 @@
 #include "QrDisplayActivity.h"
 #include "QuickActions.h"
 #include "ReaderFontLoading.h"
+#include "ReaderRecap.h"
+#include "ReaderRecapActivity.h"
 #include "ReaderRefreshScope.h"
 #include "ReaderRuling.h"
 #include "ReaderUtils.h"
@@ -2872,6 +2875,16 @@ void EpubReaderActivity::onEnter() {
 
   loadLinkStack();
 
+  // This fork's reading features. The save time is read before anything can move the
+  // position, so it still says when the book was last read.
+  bookStateDirPath = BookContentId::bookStateDir(epub->getPath());
+  peekPin = PeekPage::load(bookStateDirPath, epub->getSpineItemsCount());
+  peekReturnDepth.store(0, std::memory_order_relaxed);
+  sleepAtChapterEndChapters = 0;
+  sleepAtChapterEndSpine = -1;
+  recapPending = false;
+  if (progressLoaded && !resumePageBuildAfterRestart) decideRecap();
+
   // Load reading stats and record session start time.
   // Session count and reading time are committed on exit, or when tracking is
   // turned off, once thresholds are met.
@@ -3086,6 +3099,11 @@ void EpubReaderActivity::openReaderMenu() {
     return saveBookReaderSettingsFile(cachePath, data);
   });
   menuActivity->setChapterTitle(std::move(chapterTitle));
+  {
+    RenderLock lock(*this);
+    menuActivity->setReadingFeatures(peekPin.valid, isOnPeekPage(), peekingDepth() > 0, sleepAtChapterEndChapters,
+                                     setSleepAtChapterEndForReader, this);
+  }
 #if CROSSINK_SCALABLE_FONTS
   menuActivity->setPublisherBodyFontProbe(
       [](void* context) -> uint32_t {
@@ -3185,7 +3203,7 @@ void EpubReaderActivity::openReaderMenu() {
       }
       if (menu->reopenDrawer &&
           (action == EpubReaderMenuAction::BOOKMARK_TOGGLE || action == EpubReaderMenuAction::TOGGLE_COMPLETED ||
-           action == EpubReaderMenuAction::RESET_READING_PACE ||
+           action == EpubReaderMenuAction::PEEK_PAGE_TOGGLE || action == EpubReaderMenuAction::RESET_READING_PACE ||
            action == EpubReaderMenuAction::TOGGLE_BOOK_STATS_TRACKING)) {
         openReaderMenu();
       }
@@ -3577,6 +3595,12 @@ void EpubReaderActivity::loop() {
   pluginEvents.pollWhenIdle(getCurrentBookPath());
   flushPendingSyncMark();
   if (keptOffer && !keptOfferShown && offerKeptPosition()) return;
+  if (recapPending && !keptOffer && showRecapCard()) return;
+  if (sleepAtChapterEndIfDue()) return;
+  if (peekReturnDepth.load(std::memory_order_relaxed) > footnoteDepth.load(std::memory_order_relaxed)) {
+    // The peek's way back was popped (Back) or dropped by a failed preview build.
+    peekReturnDepth.store(0, std::memory_order_relaxed);
+  }
   if (!hyphenationPackChecked && checkHyphenationPack()) return;
   syncStatsTrackingState();
   if (pendingTtfRenderRelayout && epub) {
@@ -3786,6 +3810,12 @@ void EpubReaderActivity::loop() {
 
   if (pendingBookmarkFeedback && transientFeedbackDismissed(bookmarkFeedbackShowTime)) {
     pendingBookmarkFeedback = false;
+    requestUpdate();
+    return;
+  }
+
+  if (pendingReaderNotice && transientFeedbackDismissed(readerNoticeShowTime)) {
+    pendingReaderNotice = false;
     requestUpdate();
     return;
   }
@@ -5088,6 +5118,12 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuAction action, const 
       activityManager.replaceActivity(std::move(syncActivity));
       break;
     }
+    case EpubReaderMenuAction::PEEK_PAGE_TOGGLE:
+      togglePeekPagePin();
+      break;
+    case EpubReaderMenuAction::PEEK_PAGE_GO:
+      peekPageShortcut();
+      break;
     case EpubReaderMenuAction::BOOKMARK_TOGGLE: {
       const int bookmarkPageCount = section ? section->estimatedTotalPages() : 0;
       if (activeFootnotePreview || !section || bookmarkPageCount == 0 || section->pageCount == 0) break;
@@ -6054,6 +6090,9 @@ bool EpubReaderActivity::handleShortcutAction(const uint8_t rawAction) {
     case CrossPointSettings::SHORT_PWRBTN::SYNC_PROGRESS:
       executeReaderQuickAction(CrossPointSettings::LONG_MENU_SYNC_PROGRESS);
       return true;
+    case CrossPointSettings::SHORT_PWRBTN::PEEK_PAGE:
+      peekPageShortcut();
+      return true;
     case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_SYNC:
       executeReaderQuickAction(CrossPointSettings::LONG_MENU_BOOKORBIT_SYNC);
       return true;
@@ -6158,6 +6197,9 @@ bool EpubReaderActivity::handleShortcutAction(const CrossPointSettings::SHORT_PW
       return true;
     case CrossPointSettings::SHORT_PWRBTN::SYNC_PROGRESS:
       executeReaderQuickAction(CrossPointSettings::LONG_MENU_SYNC_PROGRESS);
+      return true;
+    case CrossPointSettings::SHORT_PWRBTN::PEEK_PAGE:
+      peekPageShortcut();
       return true;
     case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_SYNC:
       executeReaderQuickAction(CrossPointSettings::LONG_MENU_BOOKORBIT_SYNC);
@@ -6370,6 +6412,9 @@ bool EpubReaderActivity::executeShortPowerButtonAction() {
     case CrossPointSettings::SHORT_PWRBTN::SYNC_PROGRESS:
       executeReaderQuickAction(CrossPointSettings::LONG_MENU_SYNC_PROGRESS);
       return true;
+    case CrossPointSettings::SHORT_PWRBTN::PEEK_PAGE:
+      peekPageShortcut();
+      return true;
     case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_SYNC:
       executeReaderQuickAction(CrossPointSettings::LONG_MENU_BOOKORBIT_SYNC);
       return true;
@@ -6489,6 +6534,10 @@ bool EpubReaderActivity::executeLongPowerButtonAction() {
     case CrossPointSettings::SHORT_PWRBTN::SYNC_PROGRESS:
       mappedInput.suppressNextPowerConfirmRelease();
       executeReaderQuickAction(CrossPointSettings::LONG_MENU_SYNC_PROGRESS);
+      return true;
+    case CrossPointSettings::SHORT_PWRBTN::PEEK_PAGE:
+      mappedInput.suppressNextPowerConfirmRelease();
+      peekPageShortcut();
       return true;
     case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_SYNC:
       mappedInput.suppressNextPowerConfirmRelease();
@@ -6937,6 +6986,7 @@ void EpubReaderActivity::pageTurn(bool isForwardTurn, const char* source) {
       nextPageNumber = 0;
       currentSpineIndex++;
       section.reset();
+      countChapterForSleep(currentSpineIndex);
     }
     hasStableTextPosition = false;
     pendingStableReadSeconds = 0;
@@ -8204,15 +8254,20 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
 }
 
 bool EpubReaderActivity::saveReadingProgress() {
-  const bool preview = activeFootnotePreview || !pendingFootnotePreviewAnchor.empty();
-  const auto progress = EpubLinkReturnState::readingProgress(
-      savedPositions, footnoteDepth, preview, progressSaveDebouncer, lastSavedSpineIndex, lastSavedPageCount);
+  // An open peek is a detour like a footnote preview: the reading spot under it is saved.
+  const int peekDepth = peekingDepth();
+  const bool preview = peekDepth > 0 || activeFootnotePreview || !pendingFootnotePreviewAnchor.empty();
+  const auto progress =
+      EpubLinkReturnState::readingProgress(savedPositions, peekDepth > 0 ? peekDepth : footnoteDepth.load(), preview,
+                                           progressSaveDebouncer, lastSavedSpineIndex, lastSavedPageCount);
   if (!progress) return true;
   return saveProgress(progress->spineIndex, progress->pageNumber, progress->pageCount,
                       /*allowDuringFootnotePreview=*/preview);
 }
 
 bool EpubReaderActivity::saveLinkStack() const {
+  const int peekDepth = peekingDepth();
+  if (peekDepth > 0) return EpubLinkReturnState::save(epub->getCachePath(), savedPositions, peekDepth, true);
   return EpubLinkReturnState::save(epub->getCachePath(), savedPositions, footnoteDepth,
                                    activeFootnotePreview || !pendingFootnotePreviewAnchor.empty());
 }
@@ -8225,7 +8280,8 @@ void EpubReaderActivity::loadLinkStack() {
 
 bool EpubReaderActivity::queueProgressSave(const int spineIndex, const int currentPage, const int pageCount,
                                            const bool forceSave) {
-  if (activeFootnotePreview) {
+  // A peek page is never the reading position: the spot under it is (saveReadingProgress).
+  if (activeFootnotePreview || peekingDepth() > 0) {
     return true;
   }
   const uint32_t positionKey = (static_cast<uint32_t>(spineIndex) << 16) | static_cast<uint16_t>(currentPage);
@@ -8766,6 +8822,7 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
       const char* msg = completedFeedbackIsFinished ? tr(STR_MARKED_FINISHED) : tr(STR_MARKED_UNFINISHED);
       drawToastBuffer(renderer, msg);
     }
+    if (pendingReaderNotice) drawToastBuffer(renderer, I18N.get(readerNotice));
     if (pendingTiltPageTurnFeedback) {
       const char* msg = homeButtonInReaderFeedback
                             ? (tiltPageTurnFeedbackEnabled ? tr(STR_HOME_BUTTON_ENABLED) : tr(STR_HOME_BUTTON_DISABLED))
@@ -9538,6 +9595,9 @@ void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool s
     RenderLock lock(*this);
     if (saveReturnPosition) {
       int depth = footnoteDepth.load(std::memory_order_relaxed);
+      // A full stack drops its oldest entry, which moves a peek's reading spot down one.
+      const int peekDepth = peekReturnDepth.load(std::memory_order_relaxed);
+      if (depth == MAX_FOOTNOTE_DEPTH && peekDepth > 0) peekReturnDepth.store(peekDepth - 1, std::memory_order_relaxed);
       EpubLinkReturnState::push(savedPositions, depth,
                                 {currentSpineIndex, section ? section->currentPage : nextPageNumber});
       footnoteDepth.store(depth, std::memory_order_relaxed);
@@ -9566,6 +9626,10 @@ bool EpubReaderActivity::restoreSavedPosition(const int deferredDepth) {
     clearPendingManualPageTurns();
     const auto& pos = savedPositions[depth - 1];
     footnoteDepth.store(depth - 1, std::memory_order_relaxed);
+    if (peekReturnDepth.load(std::memory_order_relaxed) >= depth) {
+      peekReturnDepth.store(0, std::memory_order_relaxed);
+      LOG_INF("PEEK", "Back from the peek page: spine=%d page=%d", pos.spineIndex, pos.pageNumber);
+    }
     clearFootnotePreviewState();
     pendingAnchor.clear();
     currentSpineIndex = pos.spineIndex;
@@ -9830,4 +9894,232 @@ bool EpubReaderActivity::saveProgressBeforeRestart() {
   // The restart skips loop() and onExit(), so queue the book for sync now.
   flushPendingSyncMark();
   return saved;
+}
+
+// --- This fork's reading features: recap card, Peek Page, Sleep at Chapter End ---
+
+void EpubReaderActivity::showReaderNotice(const StrId message) {
+  readerNotice = message;
+  pendingReaderNotice = true;
+  readerNoticeShowTime = millis();
+}
+
+void EpubReaderActivity::decideRecap() {
+  if (SETTINGS.recapAfterDays == 0 || bookStateDirPath.empty()) return;
+  recapSavedAt = BookSaveTime::read(bookStateDirPath);
+  const auto decision = ReaderRecap::decide(recapSavedAt, trustedtime::trustedNow(), SETTINGS.recapAfterDays);
+  if (!decision.show || ReaderRecap::alreadyShown(bookStateDirPath, recapSavedAt)) return;
+  recapPending = true;
+  recapAwayKnown = decision.awayKnown;
+  recapAwayDays = decision.awayDays;
+  LOG_INF("RECAP", "Recap due: saved at %lld, away %s, %u days", static_cast<long long>(recapSavedAt),
+          decision.awayKnown ? "known" : "unknown", static_cast<unsigned>(decision.awayDays));
+}
+
+bool EpubReaderActivity::showRecapCard() {
+  // A few lines remind without retelling; the card wraps them to its width.
+  static constexpr int RECAP_LINES = 4;
+  std::string chapter;
+  std::string lines;
+  {
+    RenderLock lock(*this, RenderLock::Mode::Try);
+    if (!lock.ownsLock() || !epub || !section || activeFootnotePreview || pageShownAtMs == 0) return false;
+    recapPending = false;
+    chapter = currentChapterTitle();
+    // The text lives on the stack only while it is gathered; the card owns its copy.
+    char text[384] = {};
+    // X4/SdFat can refuse another open while a building section keeps its file.
+    if (section->isBuilding()) section->releaseBuildFile();
+    if (section->currentPage > 0) {
+      if (auto page = section->loadPage(section->currentPage - 1)) {
+        ReaderRecap::lastLines(*page, RECAP_LINES, text, sizeof(text));
+      }
+    } else if (currentSpineIndex > 0 && buildViewportWidth > 0) {
+      // The page before is the previous chapter's last one, when that chapter is cached.
+      const int fontId = activeSectionFontId != 0 ? activeSectionFontId : SETTINGS.getReaderFontId();
+      const EpubRenderMode renderMode = normalizeRenderMode(SETTINGS.epubRenderMode);
+      Section previous(epub, currentSpineIndex - 1, renderer, sectionCacheSuffixForRenderMode(renderMode));
+      if (previous.loadSectionFile(readerRenderSpecForProfile(fontId, buildViewportWidth, buildViewportHeight,
+                                                              buildProfileForRenderMode(renderMode))) &&
+          previous.pageCount > 0 && !previous.isPartial()) {
+        if (auto page = previous.loadPage(previous.pageCount - 1)) {
+          ReaderRecap::lastLines(*page, RECAP_LINES, text, sizeof(text));
+        }
+      }
+    }
+    lines = text;
+  }
+  ReaderRecap::markShown(bookStateDirPath, recapSavedAt);
+  auto card = makeUniqueNoThrow<ReaderRecapActivity>(renderer, mappedInput, std::move(chapter), recapAwayKnown,
+                                                     recapAwayDays, std::move(lines));
+  if (!card) {
+    LOG_ERR("RECAP", "OOM: recap card");
+    return false;
+  }
+  {
+    RenderLock lock(*this);
+    pauseReadingPaceTimer("recap_card");
+  }
+  startActivityForResult(std::move(card), [this](const ActivityResult&) {
+    RenderLock lock(*this);
+    resumeReadingPaceTimer("recap_card");
+    requestUpdate();
+  });
+  return true;
+}
+
+int EpubReaderActivity::peekingDepth() const {
+  const int depth = peekReturnDepth.load(std::memory_order_relaxed);
+  return depth > 0 && footnoteDepth.load(std::memory_order_relaxed) >= depth ? depth : 0;
+}
+
+bool EpubReaderActivity::isOnPeekPage() const {
+  if (!peekPin.valid || !section || activeFootnotePreview || currentSpineIndex != peekPin.spineIndex ||
+      section->pageCount == 0)
+    return false;
+  const uint16_t approximate =
+      pageFromStoredProgress(peekPin.progress, static_cast<uint16_t>(section->estimatedTotalPages()));
+  const uint16_t page = resolveParagraphJumpPage(*section, peekPin.paragraphIndex, approximate);
+  return section->currentPage == page || section->currentPage == approximate;
+}
+
+void EpubReaderActivity::togglePeekPagePin() {
+  RenderLock lock(*this);
+  const int pageCount = section ? section->estimatedTotalPages() : 0;
+  if (activeFootnotePreview || !section || pageCount == 0 || section->pageCount == 0) {
+    showReaderNotice(StrId::STR_UNAVAILABLE);
+    requestUpdate();
+    return;
+  }
+  const bool unpin = isOnPeekPage();
+  PeekPage::Pin pin;
+  if (!unpin) {
+    pin.valid = true;
+    pin.spineIndex = static_cast<uint16_t>(currentSpineIndex);
+    pin.progress = static_cast<float>(section->currentPage) / static_cast<float>(pageCount);
+    if (const auto paragraph = section->getParagraphIndexForPage(static_cast<uint16_t>(section->currentPage))) {
+      pin.paragraphIndex = *paragraph;
+    }
+  }
+  if (section->isBuilding()) section->releaseBuildFile();
+  if (!PeekPage::save(bookStateDirPath, pin)) {
+    showReaderNotice(StrId::STR_UNAVAILABLE);
+    requestUpdate();
+    return;
+  }
+  peekPin = pin;
+  LOG_INF("PEEK", "Peek page %s: spine=%d page=%d", unpin ? "unpinned" : "pinned", currentSpineIndex,
+          section->currentPage);
+  showReaderNotice(unpin ? StrId::STR_PEEK_PAGE_UNPINNED : StrId::STR_PEEK_PAGE_PINNED);
+  requestUpdate();
+}
+
+void EpubReaderActivity::openPeekPage() {
+  clearPendingManualPageTurns(/*requestRecoveryRedraw=*/false);
+  {
+    RenderLock lock(*this);
+    if (!epub || !peekPin.valid || peekPin.spineIndex >= epub->getSpineItemsCount() || activeFootnotePreview) {
+      showReaderNotice(StrId::STR_UNAVAILABLE);
+      requestUpdate();
+      return;
+    }
+    // The reading spot goes on the footnotes' return stack: Back comes back to it.
+    int depth = footnoteDepth.load(std::memory_order_relaxed);
+    const int origin = section ? section->currentPage : nextPageNumber;
+    LOG_INF("PEEK", "Peek page opened: spine=%u from spine=%d page=%d", peekPin.spineIndex, currentSpineIndex, origin);
+    EpubLinkReturnState::push(savedPositions, depth, {currentSpineIndex, origin});
+    footnoteDepth.store(depth, std::memory_order_relaxed);
+    peekReturnDepth.store(depth, std::memory_order_relaxed);
+    clearFootnotePreviewState();
+    pendingAnchor.clear();
+    if (section && currentSpineIndex == peekPin.spineIndex && section->pageCount > 0) {
+      const uint16_t fallback =
+          pageFromStoredProgress(peekPin.progress, static_cast<uint16_t>(section->estimatedTotalPages()));
+      section->currentPage = resolveParagraphJumpPage(*section, peekPin.paragraphIndex, fallback);
+      nextPageNumber = section->currentPage;
+      pendingPercentJump = false;
+      pendingParagraphIndex = UINT16_MAX;
+    } else {
+      currentSpineIndex = peekPin.spineIndex;
+      pendingSpineProgress = peekPin.progress;
+      pendingParagraphIndex = peekPin.paragraphIndex;
+      pendingPercentJump = true;
+      nextPageNumber = 0;
+      section.reset();
+    }
+  }
+  armReadingPaceWarmup("peek_page");
+  requestUpdate();
+}
+
+void EpubReaderActivity::closePeekPage() {
+  const int depth = peekingDepth();
+  if (depth == 0) return;
+  {
+    // Notes followed from the peek page go with it: the press returns to the reading spot.
+    RenderLock lock(*this);
+    footnoteDepth.store(depth, std::memory_order_relaxed);
+  }
+  restoreSavedPosition();
+}
+
+void EpubReaderActivity::peekPageShortcut() {
+  if (peekingDepth() > 0) {
+    closePeekPage();
+    return;
+  }
+  if (!peekPin.valid) {
+    LOG_INF("PEEK", "No peek page pinned");
+    RenderLock lock(*this);
+    showReaderNotice(StrId::STR_NO_PEEK_PAGE);
+    requestUpdate();
+    return;
+  }
+  openPeekPage();
+}
+
+void EpubReaderActivity::setSleepAtChapterEndForReader(void* ctx, const uint8_t chapters) {
+  auto& reader = *static_cast<EpubReaderActivity*>(ctx);
+  reader.sleepAtChapterEndChapters = chapters;
+  reader.sleepAtChapterEndSpine = -1;
+  LOG_INF("ERS", "Sleep at Chapter End: %u chapter(s)", static_cast<unsigned>(chapters));
+}
+
+void EpubReaderActivity::countChapterForSleep(const int nextSpine) {
+  // Caller holds RenderLock and has just paged into nextSpine.
+  if (sleepAtChapterEndChapters == 0 || !epub || nextSpine >= epub->getSpineItemsCount()) return;
+  int firstSpine = nextSpine;
+  int lastSpine = nextSpine;
+  epub->resolveChapterGroupRange(nextSpine, firstSpine, lastSpine);
+  // A chapter split over several files is one chapter, as in the status bar.
+  if (firstSpine != nextSpine) return;
+  if (--sleepAtChapterEndChapters > 0) {
+    LOG_INF("ERS", "Sleep at Chapter End: %u chapter(s) to go", static_cast<unsigned>(sleepAtChapterEndChapters));
+    return;
+  }
+  sleepAtChapterEndSpine = nextSpine;
+  LOG_INF("ERS", "Sleep at Chapter End: sleeping once spine %d shows", nextSpine);
+}
+
+bool EpubReaderActivity::sleepAtChapterEndIfDue() {
+  if (sleepAtChapterEndSpine < 0 || RenderLock::peek()) return false;
+  {
+    RenderLock lock(*this, RenderLock::Mode::Try);
+    if (!lock.ownsLock()) return false;
+    if (currentSpineIndex != sleepAtChapterEndSpine) {
+      // Paged back out before the new chapter showed: the timer has nothing left to do.
+      LOG_INF("ERS", "Sleep at Chapter End: left spine %d before it showed", sleepAtChapterEndSpine);
+      sleepAtChapterEndSpine = -1;
+      return false;
+    }
+    // Asleep only once the chapter's first page is on screen and recorded as the position.
+    const uint32_t firstPage = static_cast<uint32_t>(sleepAtChapterEndSpine) << 16;
+    if (!section || section->currentPage != 0 || pageShownAtMs == 0 ||
+        progressSaveDebouncer.lastObservedPosition() != firstPage)
+      return false;
+    sleepAtChapterEndSpine = -1;
+  }
+  LOG_INF("ERS", "Sleep at Chapter End: new chapter reached, sleeping");
+  enterDeepSleep();
+  return true;
 }

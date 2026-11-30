@@ -150,6 +150,8 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
   add(SettingInfo::Enum(StrId::STR_INDEXING_METHOD, &CrossPointSettings::indexingMethod,
                         {StrId::STR_INDEXING_INCREMENTAL, StrId::STR_INDEXING_FULL_SECTION}, "indexingMethod",
                         StrId::STR_CAT_READER));
+  add(SettingInfo::Value(StrId::STR_RECAP_AFTER_TIME_AWAY, &CrossPointSettings::recapAfterDays,
+                         {0, CrossPointSettings::MAX_RECAP_AFTER_DAYS, 1}, "recapAfterDays", StrId::STR_CAT_READER));
 
   // --- Controls ---
 #if CROSSINK_APP_CAP_TOUCH
