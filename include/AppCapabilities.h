@@ -64,3 +64,12 @@
 // and a book opened with Wi-Fi at Home up pulls its position first
 // (BookOrbitRecentBooksSync). Each book loads its EPUB beside the TLS session: PSRAM boards.
 #define CROSSINK_APP_SYNC_RECENT_BOOKS (!FREEINK_MCU_C3)
+
+// The BookOrbit Home's "Just downloaded" shelf, the books Download Missing Books brought to
+// the card, takes the place of "Recently added" (BookOrbitHomeShelfSource.h). PSRAM boards.
+#define CROSSINK_APP_NEW_BOOKS_SHELF (!FREEINK_MCU_C3)
+
+// Catalog downloads run in the background while the catalog stays usable, and a BookOrbit
+// Home shelf's with Wi-Fi at Home up (BookOrbitBackgroundDownloads): a second TLS session
+// beside the catalog's. PSRAM boards; the C3 restarts into a download boot instead.
+#define CROSSINK_APP_BACKGROUND_DOWNLOADS (!FREEINK_MCU_C3)

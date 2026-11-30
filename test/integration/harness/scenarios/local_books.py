@@ -194,6 +194,37 @@ def scenario_sleep_sync_device_scan() -> None:
         assert len(probes) == 1 and "(1 hashes)" in probes[0], f"unexpected match checks: {probes}"
 
 
+def scenario_sleep_sync_adopts_hand_copied_library() -> None:
+    """Books copied from a computer over the very paths the download index holds, as after
+    deleting every book and copying fresh downloads back, are recognised again: their size
+    no longer matches the index, so the next sleep sync hashes them and files them again in
+    place, whatever arrival order the Library index kept for those paths. Before, the scan
+    skipped books it had seen arrive and the catalog counted all of them as deleted."""
+    manifest, library = load_seed()
+    ids = {f["fileHash"]: item["id"] for item in sim_device(manifest).catalog_manifest()
+           for f in item["files"] if f["format"].lower() == "epub"}
+    books = [library[i] for i in (40, 41)]
+    with sd_card(manifest) as fs:
+        fs.enable_sync_on_sleep()
+        fs.update_settings(uiTheme=UI_THEME_BOOKORBIT)
+        fs.open_book(manifest["progress"][2], progress=(4, 0, 1))
+        for i, book in enumerate(books):
+            fs.place(LIBRARY / book["file"], f"/Inbox/{i}.epub")
+        sleep_sync(fs, timeout_s=120)
+        filed = {book_id: (path, size) for book_id, path, size in fs.read_download_index()}
+        assert {ids[b["hash"]] for b in books} <= set(filed), f"the books were not filed: {filed}"
+
+        # The copies from the computer: same paths, sizes the index does not know.
+        fs.write_download_index([(book_id, path, size + 7) for book_id, (path, size) in filed.items()], version=2)
+        output = sleep_sync(fs, timeout_s=120)
+        count = len(filed)
+        assert f"Device scan: asked={count} matched={count} moved=0 duplicates=0" in output, \
+            "the hand-copied books were not recognised:\n" + "\n".join(
+                line for line in output.splitlines() if "Device scan" in line)
+        again = {book_id: (path, size) for book_id, path, size in fs.read_download_index()}
+        assert again == filed, f"the index was not rebuilt at the files' sizes: {again} vs {filed}"
+
+
 def scenario_home_refresh_device_scan() -> None:
     """The Home tile's sync runs the card scan too, in its own network boot: a library book
     copied to /Inbox moves to its catalog location, a second copy of it is deleted, and the

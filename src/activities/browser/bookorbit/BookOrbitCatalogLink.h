@@ -13,4 +13,10 @@ struct BookOrbitCatalogLink {
   std::string sectionId;
   std::string title;
   std::string replacePath;
+  // The end-of-book screen: the series to list, and the number of the book just finished
+  // (empty when it has none). The catalog downloads the next one and opens it.
+  std::string series;
+  std::string seriesAfter;
+  // Where Back, or a series with nothing after it, returns: the book just finished.
+  std::string returnPath;
 };

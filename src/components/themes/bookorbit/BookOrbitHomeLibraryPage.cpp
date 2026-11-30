@@ -41,6 +41,7 @@ const freeink::Icon& shelfIcon(const BookOrbitHomeShelfKind kind) {
     case BookOrbitHomeShelfKind::DISCOVER:
       break;
     case BookOrbitHomeShelfKind::RECENTLY_ADDED:
+    case BookOrbitHomeShelfKind::NEW_ON_READER:
       return icon_home_clock_24;
     case BookOrbitHomeShelfKind::WANT_TO_READ:
       return icon_home_bookmark_24;

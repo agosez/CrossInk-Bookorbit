@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <iterator>
 
+#include "BookOrbitCredentialStore.h"
 #include "CrossPointSettings.h"
 #include "ReaderUtils.h"
 #include "components/UITheme.h"
@@ -15,6 +16,7 @@
 #include "fontIds.h"
 #include "util/ButtonNavigator.h"
 #include "util/NextBookFinder.h"
+#include "util/SeriesNextFinder.h"
 
 namespace fui = freeink::ui;
 
@@ -37,9 +39,35 @@ void EndOfBookOptions::loadOnce(const std::string& currentBookPath) {
   }
   folder = FsHelpers::extractFolderPath(currentBookPath);
   names = NextBookFinder::findNextBooks(currentBookPath, MAX_SUGGESTIONS);
+  std::string seriesNextTitle;
+  if (FsHelpers::hasEpubExtension(currentBookPath)) {
+    const SeriesNextFinder::Result next = SeriesNextFinder::find(currentBookPath);
+    series = next.series;
+    seriesNumber = next.seriesIndex;
+    seriesNextPath = next.nextPath;
+    seriesNextTitle = next.nextTitle;
+    if (!next.nextPath.empty()) {
+      seriesRow = SeriesRow::OnCard;
+      // The next in series is the row above, not a folder suggestion as well.
+      names.erase(std::remove_if(names.begin(), names.end(),
+                                 [this](const std::string& name) { return fullPathOf(name) == seriesNextPath; }),
+                  names.end());
+    } else if (!next.series.empty() && BOOKORBIT_STORE.hasCredentials()) {
+      seriesRow = SeriesRow::Download;
+    }
+  }
   selector.store(0, std::memory_order_relaxed);
-  if (!names.empty()) {
-    rowLabels.reserve(names.size() + 1);
+  if (!names.empty() || seriesRow != SeriesRow::None) {
+    rowLabels.reserve(names.size() + 2);
+    if (seriesRow == SeriesRow::OnCard) {
+      const std::string title =
+          seriesNextTitle.empty() ? displayName(seriesNextPath.substr(seriesNextPath.rfind('/') + 1)) : seriesNextTitle;
+      char label[160];
+      snprintf(label, sizeof(label), tr(STR_EOB_NEXT_IN_SERIES_FORMAT), title.c_str());
+      rowLabels.emplace_back(label);
+    } else if (seriesRow == SeriesRow::Download) {
+      rowLabels.emplace_back(tr(STR_EOB_GET_NEXT_IN_SERIES));
+    }
     std::transform(names.begin(), names.end(), std::back_inserter(rowLabels), displayName);
     rowLabels.emplace_back(tr(STR_HOME));
     rowCount = static_cast<uint16_t>(rowLabels.size());
@@ -60,18 +88,36 @@ void EndOfBookOptions::loadOnce(const std::string& currentBookPath) {
 
 bool EndOfBookOptions::loaded() const { return isLoaded.load(std::memory_order_acquire); }
 
-bool EndOfBookOptions::menuActive() const { return loaded() && !names.empty(); }
+bool EndOfBookOptions::menuActive() const { return loaded() && (!names.empty() || seriesRow != SeriesRow::None); }
+
+std::string EndOfBookOptions::fullPathOf(const std::string& name) const {
+  return folder == "/" ? "/" + name : folder + "/" + name;
+}
 
 std::string EndOfBookOptions::fullPath(const size_t index) const {
   if (index >= names.size()) {
     return {};
   }
-  return folder == "/" ? "/" + names[index] : folder + "/" + names[index];
+  return fullPathOf(names[index]);
+}
+
+EndOfBookOptions::Action EndOfBookOptions::rowAction(const size_t row, std::string* openPath) const {
+  if (row < seriesRows()) {
+    if (seriesRow == SeriesRow::Download) return Action::GetNextInSeries;
+    if (openPath) *openPath = seriesNextPath;
+    return Action::OpenBook;
+  }
+  const size_t book = row - seriesRows();
+  if (book < names.size()) {
+    if (openPath) *openPath = fullPath(book);
+    return Action::OpenBook;
+  }
+  return Action::GoHome;  // the "Home" row
 }
 
 void EndOfBookOptions::onRowEvent(const fui::ActionEvent& event, void* user) {
   auto* self = static_cast<EndOfBookOptions*>(user);
-  if (event.value < 0 || event.value > static_cast<int16_t>(self->names.size())) return;
+  if (event.value < 0 || event.value >= static_cast<int16_t>(self->rowCount)) return;
   self->selector.store(event.value, std::memory_order_relaxed);
   // The tapped row leaves this screen (open book or home); a lingering flash
   // would gray an unrelated element on the next render.
@@ -85,15 +131,8 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
     const fui::InputSnapshot snap = touchSnapshotFrom(input);
     if (snap.touchPressed || snap.touchReleased) {
       const auto event = app.route(snap);
-      if (event.action == ACTION_ROW && event.value >= 0 && event.value <= static_cast<int16_t>(names.size())) {
-        const auto tappedRow = static_cast<size_t>(event.value);
-        if (tappedRow < names.size()) {
-          if (openPath) {
-            *openPath = fullPath(tappedRow);
-          }
-          return Action::OpenBook;
-        }
-        return Action::GoHome;  // "Home" row tapped
+      if (event.action == ACTION_ROW && event.value >= 0 && event.value < static_cast<int16_t>(rowCount)) {
+        return rowAction(static_cast<size_t>(event.value), openPath);
       }
       if (app.invalidated()) {
         return Action::Redraw;
@@ -103,13 +142,7 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
 
   const int selectedIndex = selector.load(std::memory_order_relaxed);
   if (input.wasReleased(MappedInputManager::Button::Confirm)) {
-    if (selectedIndex < static_cast<int>(names.size())) {
-      if (openPath) {
-        *openPath = fullPath(selectedIndex);
-      }
-      return Action::OpenBook;
-    }
-    return Action::GoHome;  // "Home" entry selected
+    return rowAction(static_cast<size_t>(std::max(selectedIndex, 0)), openPath);
   }
 
   // Short-press Back returns to the last page; a long press falls through to the
@@ -119,7 +152,7 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
   }
 
   // Suggestions are a menu: use spatial directions rather than reader page-turn actions.
-  const int itemCount = static_cast<int>(names.size()) + 1;  // + "Home" entry
+  const int itemCount = static_cast<int>(rowCount);  // the series row, the folder's books, "Home"
   if (input.wasReleased(MappedInputManager::Button::Up) || input.wasReleased(MappedInputManager::Button::Left)) {
     selector.store(ButtonNavigator::previousIndex(selectedIndex, itemCount),
                    std::memory_order_relaxed);  // wraps to the bottom

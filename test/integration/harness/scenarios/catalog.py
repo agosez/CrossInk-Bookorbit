@@ -16,7 +16,8 @@ from pathlib import Path
 
 from formats import book_listings, listings_by_key, read_progress_bin, write_progress_bin
 from server import DROP, load_seed, server_cutting_downloads, sim_device, stall, want_to_read_epubs
-from sim import C3_SIM_ENVS, CATALOG_ROOT, TO_CATALOG, SimFs, needs, presses, run_simulator, sd_card
+from sim import (C3_SIM_ENVS, CATALOG_ROOT, RESTARTS_FOR_DOWNLOAD, TO_CATALOG, SimFs, needs, presses, run_simulator,
+                 sd_card)
 
 BOOT_TARGET_BOOKORBIT_DOWNLOAD = 34  # NetworkBootTarget::BOOKORBIT_DOWNLOAD, src/SilentRestart.h
 
@@ -26,6 +27,21 @@ TO_COLLECTIONS = TO_CATALOG + presses(11000, "DOWN", 3) + ["12100:CONFIRM"]
 TO_ALL_BOOKS = TO_CATALOG + presses(11000, "DOWN", 7) + ["13450:CONFIRM"]
 
 LISTING_PAGE_LOG = re.compile(r"Listing page (\d+) from (cache|server): (\d+) rows in memory from row (\d+)")
+QUEUED_LOG = re.compile(r"Queued book (\d+) for download")
+
+
+def background_download(output: str, book_id: int | None = None) -> int:
+    """On the S3 profiles: the book Confirm queued, downloaded behind the listing without
+    the C3's restart. Returns its id."""
+    assert "Restarting into the download of book" not in output, "a download restarted into its own boot"
+    queued = QUEUED_LOG.search(output)
+    assert queued, "Confirm queued no download"
+    queued_id = int(queued.group(1))
+    if book_id is not None:
+        assert queued_id == book_id, f"queued book {queued_id}, not {book_id}"
+    assert f"Background download of book {queued_id} done" in output, \
+        f"the background download of book {queued_id} did not finish:\n{output[-3000:]}"
+    return queued_id
 
 
 def scenario_catalog_collections_browse() -> None:
@@ -205,7 +221,6 @@ def scenario_catalog_hides_non_epub() -> None:
             f"the EPUB+audio {non_epub['mixed_title']!r} is missing from Continue reading"
 
 
-@needs(*C3_SIM_ENVS)  # downloads through restartForDownload's network boot
 def scenario_catalog_download_naming() -> None:
     """A catalog download lands where the account's KOReader file naming template
     says, folders created on the way, not under the "Title - Author.epub" this firmware
@@ -214,12 +229,13 @@ def scenario_catalog_download_naming() -> None:
     recomputed here: the test proves the firmware honours the answer. The download
     index records the book, read back in the layout docs/file-formats.md documents.
 
-    Three runs on one card. The download restarts into a network boot of its own first,
-    which ran the transfer and left no resume file behind. A second run proves that "On
+    Three runs on one card. On the C3 the download restarts into a network boot of its
+    own first, which ran the transfer and left no resume file behind; the S3 boards queue it
+    and download it behind the listing. A second run proves that "On
     device" still counts the book, which it can only do from the download index. A
     third replaces the index with 135 other books, as if the file had been copied there:
-    Confirm on the same row opens the copy without downloading it, and the index records
-    it after the others."""
+    Confirm on the same row takes the copy without downloading it (and on the C3 opens it),
+    and the index records it after the others."""
     manifest, _ = load_seed()
     sim = sim_device(manifest)
 
@@ -229,15 +245,18 @@ def scenario_catalog_download_naming() -> None:
         first_book_script = ";".join([
             *TO_ALL_BOOKS,
             "16000:CONFIRM",                              # first book -> download
-            "24000:QUIT",                                 # only reached if no restart dropped it
+            "30000:QUIT",                                 # on the C3, only reached if no restart dropped it
         ])
         output = run_simulator(fs, input_script=first_book_script, choice="apply", timeout_s=90,
                                after_reboot_script="12000:QUIT")
-        assert "Restarting into the download of book" in output, "the download did not restart first"
-        resumed = output.index("Restarting into the download of book")
-        assert f"Minimal network boot ready: target={BOOT_TARGET_BOOKORBIT_DOWNLOAD}" in output[resumed:], \
-            "no download boot after the restart"
-        assert "Downloading file" in output[resumed:], "the download boot did not run the transfer"
+        if RESTARTS_FOR_DOWNLOAD:
+            assert "Restarting into the download of book" in output, "the download did not restart first"
+            resumed = output.index("Restarting into the download of book")
+            assert f"Minimal network boot ready: target={BOOT_TARGET_BOOKORBIT_DOWNLOAD}" in output[resumed:], \
+                "no download boot after the restart"
+            assert "Downloading file" in output[resumed:], "the download boot did not run the transfer"
+        else:
+            background_download(output)
         assert not (fs.crosspoint / "bookorbit_download.json").exists(), "the download was left to resume"
 
         # The book that was downloaded is the first row of the listing the browser
@@ -282,11 +301,16 @@ def scenario_catalog_download_naming() -> None:
         output = run_simulator(fs, input_script=first_book_script, choice="apply", timeout_s=90,
                                after_reboot_script="6000:QUIT")
         assert "Restarting into the download of book" not in output, "the copy in place downloaded again"
-        assert f"is already at {book_path}, opening it" in output, "Confirm did not find the copy in place"
+        assert "Downloading file" not in output, "the copy in place downloaded again"
+        if RESTARTS_FOR_DOWNLOAD:
+            assert f"is already at {book_path}, opening it" in output, "Confirm did not find the copy in place"
+        else:
+            background_download(output, first["id"])
         assert fs.read_download_index() == others + [
             (first["id"], book_path, expected.stat().st_size)], "the index did not record the copy after the others"
-        state = json.loads((fs.crosspoint / "state.json").read_text())
-        assert state.get("openEpubPath") == book_path, "Confirm did not open the copy in place"
+        if RESTARTS_FOR_DOWNLOAD:
+            state = json.loads((fs.crosspoint / "state.json").read_text())
+            assert state.get("openEpubPath") == book_path, "Confirm did not open the copy in place"
 
 
 @needs(*C3_SIM_ENVS)  # downloads through restartForDownload's network boot
@@ -471,36 +495,42 @@ def scenario_catalog_book_actions() -> None:
         assert not fs.epub_cache_dir(sim_path).exists(), "Delete left the book's cache behind"
 
 
-@needs(*C3_SIM_ENVS)  # downloads through restartForDownload's network boot
 def scenario_catalog_deep_listing() -> None:
     """Issue #96: a long listing keeps only a window of pages in memory, its rows
     still numbered from the top of the listing. Walks All books down to its fourth
-    page with Next presses, downloads the book selected there, then walks back up
-    in the download boot. Proves that the rows in memory never exceed three pages,
-    that the download fetched the book the selection was on, that the restored
-    window holds that book's row (pages 3 and 4 only), and that walking back reloads
-    an earlier page in front of the window from the list cache. Asserted through the
-    firmware's per-page log line."""
+    page with Next presses, downloads the book selected there, then walks back up:
+    in the download boot on the C3, on the same listing while the book downloads behind
+    it on the S3 boards. Proves that the rows in memory never exceed three pages, that
+    the download fetched the book the selection was on, that the C3's restored window
+    holds that book's row (pages 3 and 4 only), and that walking back reloads an earlier
+    page in front of the window from the list cache. Asserted through the firmware's
+    per-page log line."""
     manifest, _ = load_seed()
     window_rows = 3 * 20  # BookOrbitCatalogWindow::MAX_PAGES + the page on its way in, of PAGE_SIZE rows
 
     with sd_card(manifest, download_folder="/Downloads") as fs:
         # 72 Next presses aim at row 72, on page 4. A press that lands while a page
         # loads can be missed, so the assertions follow the book the log names.
+        # On the C3 the download boot rebuilds the listing around the book (pages 3 and 4,
+        # rows 40-79), then 45 Previous presses walk back past the window's first row. The
+        # S3 boards stay on the listing and walk back while the book downloads.
+        back = presses(12000, "UP", 45, step_ms=400) + ["32000:QUIT"]
         script = ";".join([
             *TO_ALL_BOOKS,
             *presses(16000, "DOWN", 72, step_ms=400),
             "46000:CONFIRM",                              # the selected book -> download
-            "60000:QUIT",                                 # only reached if no restart dropped it
+            *([] if RESTARTS_FOR_DOWNLOAD else presses(48000, "UP", 45, step_ms=400)),
+            "70000:QUIT",                                 # on the C3, only reached if no restart dropped it
         ])
-        # The download boot rebuilds the listing around the book (pages 3 and 4, rows
-        # 40-79), then 45 Previous presses walk back past the window's first row.
-        back = presses(12000, "UP", 45, step_ms=400) + ["32000:QUIT"]
         output = run_simulator(fs, input_script=script, choice="apply", timeout_s=120,
                                after_reboot_script=";".join(back))
 
-        marker = re.search(r"Restarting into the download of book (\d+)", output)
-        assert marker, "the deep listing's download did not restart first"
+        if RESTARTS_FOR_DOWNLOAD:
+            marker = re.search(r"Restarting into the download of book (\d+)", output)
+            assert marker, "the deep listing's download did not restart first"
+        else:
+            background_download(output)
+            marker = QUEUED_LOG.search(output)
         before, resumed = output[:marker.start()], output[marker.end():]
 
         loads = [(int(p), source, int(rows), int(start)) for p, source, rows, start in LISTING_PAGE_LOG.findall(output)]
@@ -523,24 +553,30 @@ def scenario_catalog_deep_listing() -> None:
         landed = re.search(r"Downloading file \d+ -> (\S.*?) \(free=", resumed)
         assert landed and fs.path(landed.group(1)).exists(), "the selected book was not downloaded"
 
-        restored = [(int(p), int(rows), int(start)) for p, _, rows, start in LISTING_PAGE_LOG.findall(resumed)]
-        last_restore = max(i for i, (p, _, _) in enumerate(restored) if p == row // 20 + 1)
-        _, rows, start = restored[last_restore]
-        assert start <= row < start + rows, \
-            f"the restored window (rows {start}-{start + rows - 1}) does not hold row {row}"
-        walked_back = restored[last_restore + 1:]
+        if RESTARTS_FOR_DOWNLOAD:
+            restored = [(int(p), int(rows), int(start)) for p, _, rows, start in LISTING_PAGE_LOG.findall(resumed)]
+            last_restore = max(i for i, (p, _, _) in enumerate(restored) if p == row // 20 + 1)
+            _, rows, start = restored[last_restore]
+            assert start <= row < start + rows, \
+                f"the restored window (rows {start}-{start + rows - 1}) does not hold row {row}"
+            walked_back = restored[last_restore + 1:]
+        else:
+            # The window as Confirm left it, then the pages the walk back loaded.
+            start = int(LISTING_PAGE_LOG.findall(before)[-1][3])
+            walked_back = [(int(p), int(rows), int(start_row))
+                           for p, _, rows, start_row in LISTING_PAGE_LOG.findall(resumed)]
         assert any(start_row < start for _, _, start_row in walked_back), \
             f"walking back never put an earlier page in front of the window: {walked_back}"
 
 
-@needs(*C3_SIM_ENVS)  # downloads through restartForDownload's network boot
 def scenario_catalog_sort_filter() -> None:
     """All books is sorted by date added (Left), its direction flipped (Left, then the
     picker's first row) and filtered to the books being read (Right), the way the
     Library sorts on a button-only device. Each change refetches the listing with the
     server doing the work, so the rows must be the server's own answer to the same
-    query. The first book of the result is then downloaded: the restart before the
-    download must bring back that very listing from the list cache. The steps run in
+    query. The first book of the result is then downloaded: on the C3 the restart before
+    the download must bring back that very listing from the list cache, and on the S3
+    boards the listing stays as it is while the book downloads behind it. The steps run in
     that order so that losing any part of the query on the way shows: a lost sort or
     direction misses the cache, a lost filter brings back a full page of All books.
     Sorted by date because the seeded books carry no title, author or series
@@ -567,7 +603,7 @@ def scenario_catalog_sort_filter() -> None:
             "24500:RIGHT",                                # filter picker, on All
             "25000:DOWN", "25400:DOWN", "25800:CONFIRM",  # -> Reading
             "29000:CONFIRM",                              # the first book -> download
-            "45000:QUIT",                                 # only reached if no restart dropped it
+            "45000:QUIT",                                 # on the C3, only reached if no restart dropped it
         ])
         output = run_simulator(fs, input_script=script, choice="apply", timeout_s=90,
                                after_reboot_script="15000:QUIT")
@@ -584,6 +620,12 @@ def scenario_catalog_sort_filter() -> None:
         assert listings[("recently_added", "reading", "asc")]["total"] == reading["total"], \
             "the filtered listing's total is not the server's"
 
+        if not RESTARTS_FOR_DOWNLOAD:
+            background_download(output, reading_ids[0])
+            queued = QUEUED_LOG.search(output)
+            assert not LISTING_PAGE_LOG.search(output[queued.end():]), \
+                "the filtered listing was fetched again after the download was queued"
+            return
         marker = re.search(r"Restarting into the download of book (\d+)", output)
         assert marker, "the sorted listing's download did not restart first"
         assert int(marker.group(1)) == reading_ids[0], \

@@ -26,12 +26,13 @@
 #include "components/UiAppHelpers.h"
 #include "components/themes/bookorbit/BookOrbitHomeText.h"
 #include "fontIds.h"
+#include "network/BookOrbitAutoDownload.h"
 #include "network/SavedWifiConnect.h"
 
 namespace fui = freeink::ui;
 
 namespace {
-constexpr int MENU_ITEMS = 9;
+constexpr int MENU_ITEMS = 10;
 // The folder row reuses the OPDS strings: "Download Folder" and "SD Root" are
 // generic and already translated in every language file.
 const StrId menuNames[MENU_ITEMS] = {StrId::STR_USERNAME,
@@ -42,8 +43,10 @@ const StrId menuNames[MENU_ITEMS] = {StrId::STR_USERNAME,
                                      StrId::STR_OPDS_DOWNLOAD_FOLDER,
                                      StrId::STR_SYNC_BEHAVIOR,
                                      StrId::STR_BOOKORBIT_SYNC_ON_SLEEP,
+                                     StrId::STR_BOOKORBIT_AUTO_DOWNLOAD,
                                      StrId::STR_HOME};
-constexpr int HOME_ROW = 8;
+constexpr int AUTO_DOWNLOAD_ROW = 8;
+constexpr int HOME_ROW = 9;
 // The Home page: the top shelf, the bottom shelf, then the refresh.
 constexpr int HOME_ITEMS = 3;
 constexpr int REFRESH_ROW = 2;
@@ -249,6 +252,12 @@ void BookOrbitSettingsActivity::handleSelection() {
     BOOKORBIT_STORE.setSyncOnSleep(!BOOKORBIT_STORE.getSyncOnSleep());
     BOOKORBIT_STORE.saveToFile();
     requestUpdate();
+  } else if (selectedIndex == AUTO_DOWNLOAD_ROW) {
+    BOOKORBIT_STORE.setAutoDownload(!BOOKORBIT_STORE.getAutoDownload());
+    BOOKORBIT_STORE.saveToFile();
+    // Off and on again starts over: books deleted since are downloaded again.
+    BookOrbitAutoDownload::forget();
+    requestUpdate();
   } else if (selectedIndex == HOME_ROW) {
     startActivityForResult(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInput, Page::Home),
                            [](const ActivityResult&) {});
@@ -270,13 +279,13 @@ void BookOrbitSettingsActivity::showShelfSources(const int shelf) {
   // The three sources every server has, then the collections and SmartScopes the last
   // refresh saved, collections first. Pointers into shelfOptions and the translations,
   // which the popup copies: 268 bytes of stack for the longest list, on the main loop.
-  constexpr int BUILT_IN = static_cast<int>(BookOrbitHomeShelfKind::COLLECTION);
+  constexpr int BUILT_IN = BOOKORBIT_HOME_BUILT_IN_SHELF_COUNT;
   const char* names[BUILT_IN + BookOrbitHomeStore::MAX_SHELF_OPTIONS];
   const BookOrbitHomeShelfSource& current = BOOKORBIT_STORE.getHomeShelf(shelf);
   int count = 0;
   int currentRow = 0;
   for (; count < BUILT_IN; count++) {
-    const auto kind = static_cast<BookOrbitHomeShelfKind>(count);
+    const BookOrbitHomeShelfKind kind = BOOKORBIT_HOME_BUILT_IN_SHELVES[count];
     if (current.kind == kind) currentRow = count;
     names[count] = I18N.get(BookOrbitHomeText::shelfKindName(kind));
   }
@@ -289,7 +298,7 @@ void BookOrbitSettingsActivity::showShelfSources(const int shelf) {
                     currentRow, [this, shelf](const int row) {
                       BookOrbitHomeShelfSource source;
                       if (row < BUILT_IN) {
-                        source.kind = static_cast<BookOrbitHomeShelfKind>(row);
+                        source.kind = BOOKORBIT_HOME_BUILT_IN_SHELVES[row];
                       } else {
                         source = shelfOptions[static_cast<size_t>(row - BUILT_IN)];
                       }
@@ -389,6 +398,8 @@ void BookOrbitSettingsActivity::buildListScreen(UiApp::ScreenType& screen) {
                                                                                     : tr(STR_ASK_EVERY_TIME);
     } else if (i == 7) {
       values[i] = BOOKORBIT_STORE.getSyncOnSleep() ? tr(STR_ON) : tr(STR_OFF);
+    } else if (i == AUTO_DOWNLOAD_ROW) {
+      values[i] = BOOKORBIT_STORE.getAutoDownload() ? tr(STR_ON) : tr(STR_OFF);
     } else if (i == HOME_ROW) {
       // A page of its own: no value.
     } else {

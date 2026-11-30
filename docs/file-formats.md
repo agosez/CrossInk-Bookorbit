@@ -1380,6 +1380,34 @@ Binary layout (all little-endian), 12 bytes:
 - `[0-3]` magic (`uint32_t`, `0x42535654`, ASCII `TVSB` on disk)
 - `[4-11]` the save time (`int64_t`, UTC epoch seconds)
 
+## `bookorbit_auto_download.bin`
+
+`/.crosspoint/bookorbit_auto_download.bin` is Download Missing Books' memory (Settings >
+BookOrbit Sync): every BookOrbit book id it has seen on the card, downloaded by it or put
+there any other way. A book whose id is listed is never downloaded by it again, so a book
+deleted from the card stays deleted; the catalog still downloads it on request. Turning the
+setting off or on removes the file. At most 8192 ids are kept.
+
+Binary layout (all little-endian):
+
+- `[0-3]` magic: ASCII `BOA1`
+- `[4-7]` id count (`uint32_t`)
+- then each id (`int64_t`), in ascending order
+
+## `bookorbit_new_books.bin`
+
+`/.crosspoint/bookorbit_new_books.bin` lists the books Download Missing Books downloaded,
+newest first, for the BookOrbit Home's "Just downloaded" shelf. A new download goes first
+and pushes the ninth off; opening a book leaves it in place. The Home skips a listed book
+no longer on the card.
+
+Binary layout (all little-endian):
+
+- `[0-3]` magic: ASCII `BON1`
+- `[4]` entry count (`uint8_t`, at most 8)
+- then each entry, 50 bytes: the BookOrbit book id (`int32_t`) and its title (46 bytes,
+  NUL-terminated UTF-8)
+
 ## `peek_page.bin`
 
 `peek_page.bin` is the book's pinned Peek Page, in the book's content-keyed state directory
@@ -1656,9 +1684,11 @@ then renames it into place, so a failed refresh keeps the previous list.
 
 The settings in `bookorbit.json` keep the chosen shelves as two strings, `homeShelfTop` and
 `homeShelfBottom`, each `kind:id:name`: `kind` is 0 Discover, 1 Recently Added, 2 Want to
-Read, 3 collection or 4 SmartScope, and only a collection or SmartScope has an id and a
-name (`3:12:Science fiction`, `2::`). The name runs to the end of the string, so it may
-hold colons. A missing or unreadable value falls back to Discover over Recently Added.
+Read, 3 collection, 4 SmartScope or 5 Just downloaded (`bookorbit_new_books.bin`), and only
+a collection or SmartScope has an id and a name (`3:12:Science fiction`, `2::`). The name runs
+to the end of the string, so it may hold colons. A missing or unreadable value falls back to
+Discover over Recently Added. On the PSRAM boards, which fill Just downloaded, a saved 1 reads
+as 5; the X3 and X4 read a saved 5 as 1. The same kinds head each shelf of the snapshot.
 
 ## `/.crosspoint/wallclock.bin`
 

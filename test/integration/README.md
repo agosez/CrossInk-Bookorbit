@@ -100,7 +100,9 @@ CI runs the scenarios on `x4-classic-simulator`, Joy's device. Scenarios that on
 apply to some profiles carry `@needs(...)` and print `SKIP` on the others: the catalog
 downloads that restart into a network boot of their own run on the ESP32-C3 profiles
 only (`C3_SIM_ENVS`), and the Wi-Fi at Home scenarios (`home_wifi`) and the recent
-books' and sync-on-open positions (`recent_sync`) on the ESP32-S3 ones only.
+books' and sync-on-open positions (`recent_sync`) and the background downloads (`downloads`) on
+the ESP32-S3 ones only. Those take the place there of the C3-only catalog scenarios that go
+through the download boot.
 
 `docker compose ... down -v` resets the server completely; `seed.py` starts
 from a database it recognizes as already seeded without duplicating anything.
@@ -151,6 +153,7 @@ them by area.
 | `home` | [home.py](harness/scenarios/home.py) | The BookOrbit Home theme: the tile's sync and its snapshot, the Library shelves and their sources, a download from a shelf, the sleep sync's refresh. |
 | `catalog` | [catalog.py](harness/scenarios/catalog.py) | Catalog browsing, EPUB-only listings, sort and filter, list sections and the Want to Read shelf, the page window of long listings (#96), downloads and the book action menu. |
 | `local_books` | [local_books.py](harness/scenarios/local_books.py) | Books on the card: the download index (BOD1 migration, past BOD1's cap), "On device" on a 210-book card, the card scan from the sleep sync and the Home tile, moves through the file transfer portal. |
+| `downloads` | [downloads.py](harness/scenarios/downloads.py) | The PSRAM boards' downloads: Download Missing Books in the sleep sync and its Just downloaded shelf, background catalog downloads and "Finishing downloads", a Home shelf's book behind Home, next in series on the card or from BookOrbit. |
 | `book_update` | [book_update.py](harness/scenarios/book_update.py) | A copy BookOrbit has rewritten since: its changes held back, the update offer, highlights carried to the new copy. |
 
 A new scenario is a `scenario_<name>` function in its area's module. A book with

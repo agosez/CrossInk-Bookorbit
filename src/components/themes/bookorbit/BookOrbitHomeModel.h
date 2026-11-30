@@ -57,6 +57,9 @@ class BookOrbitHomeModel {
   // The server book behind an OpenCatalogBook stop.
   const BookOrbitHomeBook* catalogBook(int arg) const;
 
+  // The rows and the shelves' on-card marks again, from the data already loaded.
+  void refreshOnCard() { computeRows(); }
+
   BookOrbitHomeSource data;
   bool showStats = false;
   bool hasAccount = false;

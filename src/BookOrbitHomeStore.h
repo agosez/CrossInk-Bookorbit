@@ -85,6 +85,10 @@ bool load(BookOrbitHomeSnapshot& out);
 // pending time of ReadingDailyMinutes.
 bool refresh(StopCheck shouldStop, const CoverSizes& sizes);
 
+// After the sleep sync's downloads: the snapshot's "Just downloaded" shelves list them, and
+// their covers are fetched. Needs Wi-Fi up. False when no shelf of the snapshot is one.
+bool refreshNewBooksShelf(StopCheck shouldStop, const CoverSizes& sizes);
+
 // False when the snapshot's shelves are not the ones the BookOrbit settings choose, so
 // the next sync would change them. True without a snapshot: there is nothing to follow.
 bool shelvesFollowSettings();

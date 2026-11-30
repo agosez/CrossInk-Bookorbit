@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "BookOrbitCredentialStore.h"
+#include "BookOrbitDownloadIndex.h"
+#include "BookOrbitNewBooks.h"
 #include "BookOrbitStatsQueue.h"
 #include "activities/reader/GlobalReadingStats.h"
 #include "activities/reader/ReadingDailyMinutes.h"
@@ -239,8 +241,37 @@ BookOrbitBookQuery shelfQuery(const BookOrbitHomeShelfSource& source) {
   return query;
 }
 
+// "Just downloaded": the newest of the sleep sync's downloads still on the card. No request:
+// the list is this device's. The covers come from the server like any shelf's.
+void fillNewBooksShelf(BookOrbitHomeShelf& shelf) {
+  BookOrbitNewBooks::Entry entries[BookOrbitNewBooks::MAX_BOOKS];
+  const int count = BookOrbitNewBooks::load(entries);
+  int64_t ids[BookOrbitNewBooks::MAX_BOOKS];
+  for (int i = 0; i < count; i++) ids[i] = entries[i].id;
+  struct Found {
+    bool onCard[BookOrbitNewBooks::MAX_BOOKS] = {};
+  } found;
+  BookOrbitDownloadIndex::lookupAll(
+      ids, static_cast<size_t>(count),
+      [](const size_t i, const std::string&, void* context) { static_cast<Found*>(context)->onCard[i] = true; },
+      &found);
+  shelf.count = 0;
+  for (int i = 0; i < count && shelf.count < BookOrbitHomeShelf::BOOK_COUNT; i++) {
+    if (!found.onCard[i]) continue;
+    BookOrbitHomeBook& out = shelf.books[shelf.count++];
+    out = BookOrbitHomeBook{};
+    out.id = entries[i].id;
+    out.hasCover = true;
+    copyText(out.title, entries[i].title);
+  }
+}
+
 // The first books of a shelf's listing. Discover is the dashboard's to fill.
 bool fetchShelf(BookOrbitHomeShelf& shelf) {
+  if (shelf.source.kind == BookOrbitHomeShelfKind::NEW_ON_READER) {
+    fillNewBooksShelf(shelf);
+    return true;
+  }
   BookOrbitBookPage page;
   if (!BookOrbitCatalogClient::fetchBooks(shelfQuery(shelf.source), 1, page)) return false;
   shelf.count = 0;
@@ -332,6 +363,33 @@ bool refresh(const StopCheck shouldStop, const CoverSizes& sizes) {
 
   fetchMissingCovers(*next, shouldStop, sizes);
   evictCovers(*next, sizes);
+  return true;
+}
+
+bool refreshNewBooksShelf(const StopCheck shouldStop, const CoverSizes& sizes) {
+  auto snapshot = makeUniqueNoThrow<BookOrbitHomeSnapshot>();
+  if (!snapshot) {
+    LOG_ERR("BookOrbit", "Cannot allocate the Home snapshot (%u bytes)", static_cast<unsigned>(sizeof(*snapshot)));
+    return false;
+  }
+  if (!load(*snapshot)) return false;
+  bool listed = false;
+  for (BookOrbitHomeShelf& shelf : snapshot->shelves) {
+    if (shelf.source.kind != BookOrbitHomeShelfKind::NEW_ON_READER) continue;
+    fillNewBooksShelf(shelf);
+    listed = true;
+  }
+  if (!listed) return false;
+  // In place: the year's minutes after the struct stay as they are.
+  HalFile file = Storage.open(PATH, O_RDWR);
+  const bool ok = file && file.seekSet(HEADER_SIZE) &&
+                  file.write(reinterpret_cast<const uint8_t*>(snapshot.get()), sizeof(*snapshot)) == sizeof(*snapshot);
+  if (file) file.close();
+  if (!ok) {
+    LOG_ERR("BookOrbit", "Cannot write the Just downloaded shelf into the Home snapshot");
+    return false;
+  }
+  fetchMissingCovers(*snapshot, shouldStop, sizes);
   return true;
 }
 

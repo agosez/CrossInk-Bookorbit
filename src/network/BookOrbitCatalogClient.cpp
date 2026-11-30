@@ -460,7 +460,8 @@ HttpDownloader::DownloadError BookOrbitCatalogClient::downloadThumbnail(const in
   return HttpDownloader::downloadToFile(url, destPath, nullptr, nullptr, "", "", std::move(options));
 }
 
-bool BookOrbitCatalogClient::fetchBooks(const BookOrbitBookQuery& query, const int page, BookOrbitBookPage& outPage) {
+bool BookOrbitCatalogClient::fetchBooks(const BookOrbitBookQuery& query, const int page, BookOrbitBookPage& outPage,
+                                        const int pageSize) {
   outPage = BookOrbitBookPage{};
   if (!BOOKORBIT_STORE.hasCredentials()) return false;
 
@@ -484,13 +485,16 @@ bool BookOrbitCatalogClient::fetchBooks(const BookOrbitBookQuery& query, const i
   const bool bySeries = sort == "series";
   const bool byDateAdded = sort == "recently_added";
   const bool withLetters = page == 1 && (sort == "title" || sort == "author");
-  const std::string url = booksUrl(query, page, PAGE_SIZE, withLetters);
+  const std::string url = booksUrl(query, page, pageSize, withLetters);
 
   JsonDocument filter;
   bookOrbitSetFilter(filter,
                      R"({"page":true,"total":true,"size":true,"items":[{"id":true,"title":true,"authors":true}]})");
   // Only what the sort's list sections need: a series name per row costs heap.
-  if (bySeries) filter["items"][0]["seriesName"] = true;
+  if (bySeries) {
+    filter["items"][0]["seriesName"] = true;
+    filter["items"][0]["seriesIndex"] = true;
+  }
   if (byDateAdded) filter["items"][0]["addedAt"] = true;
   if (withLetters) {
     filter["buckets"][0]["key"] = true;
@@ -501,12 +505,23 @@ bool BookOrbitCatalogClient::fetchBooks(const BookOrbitBookQuery& query, const i
 
   outPage.page = doc["page"] | page;
   outPage.total = doc["total"] | 0;
-  outPage.pageSize = doc["size"] | PAGE_SIZE;
+  outPage.pageSize = doc["size"] | pageSize;
 
   outPage.books.reserve(doc["items"].size());
   for (JsonObjectConst item : doc["items"].as<JsonArrayConst>()) {
     BookOrbitCatalogBook book = bookFromItem(item);
-    if (bySeries) book.series = std::string(item["seriesName"] | "");
+    if (bySeries) {
+      book.series = std::string(item["seriesName"] | "");
+      // A string from current servers, a number from some.
+      const JsonVariantConst index = item["seriesIndex"];
+      if (index.is<const char*>()) {
+        book.seriesIndex = index.as<const char*>();
+      } else if (index.is<float>()) {
+        char text[16];
+        snprintf(text, sizeof(text), "%g", static_cast<double>(index.as<float>()));
+        book.seriesIndex = text;
+      }
+    }
     if (byDateAdded) book.addedAt = parseUtcTimestamp(item["addedAt"] | "");
     outPage.books.push_back(std::move(book));
   }

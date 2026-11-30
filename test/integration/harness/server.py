@@ -49,6 +49,8 @@ FRESH_BOOK = {
     "bookmark_pull_same_chapter": 50,
     "bookmark_recover_lost": 52,
     "reading": 53,
+    "series_first": 58,
+    "series_second": 59,
 }
 
 
@@ -241,12 +243,19 @@ def stall(sent: int) -> tuple[str, int]:
     return ("stall", sent)
 
 
+def delayed(seconds: float) -> tuple[str, float]:
+    """A fault that holds the answer back for `seconds`, then sends all of it: a slow link
+    that keeps a download under way long enough to act during it."""
+    return ("delay", seconds)
+
+
 @contextlib.contextmanager
 def server_cutting_downloads(faults: list):
     """A local stand-in for the server, yielding its URL and the book downloads it saw: it
     forwards every request to the real one, and breaks the first book downloads with
     faults[i]: an int cuts the connection after that many body bytes, as a lost Wi-Fi link
-    would, DROP closes it before answering, stall() holds it. Each download is recorded as a
+    would, DROP closes it before answering, stall() holds it, delayed() answers late, and
+    None passes it on untouched. Each download is recorded as a
     dict: path, range and if_range (the request's), status, etag and body (the server's
     answer, whole; None when dropped) and sent (the bytes passed on)."""
     upstream = BASE_URL.rstrip("/")
@@ -274,6 +283,9 @@ def server_cutting_downloads(faults: list):
             if fault == DROP:
                 self.close_connection = True
                 return
+            if isinstance(fault, tuple) and fault[0] == "delay":
+                time.sleep(fault[1])
+                fault = None
             request = urllib.request.Request(
                 upstream + self.path,
                 headers={k: v for k, v in self.headers.items() if k.lower() not in dropped})

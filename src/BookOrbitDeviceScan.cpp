@@ -44,7 +44,6 @@ constexpr size_t BATCH = 12;
 // Library books looking for new ones are checked against the download index this many at a
 // time, one pass over it each (see BookOrbitDownloadIndex).
 constexpr size_t CANDIDATES = 32;
-constexpr uint16_t FIRST_SEEN_SATURATED = 0xFFFE;  // the Library's arrival counter stops there
 
 // Books hashed per pass, which bounds the time a sync spends on a card full of new books;
 // the next pass carries on. Files remembered as unrecognised, at 8 bytes of RAM each while
@@ -164,15 +163,13 @@ struct Known {
   uint32_t size;
 };
 
-// Rebuilds the Library index when the card may have changed since it was built, as the
-// Library itself would on its next visit; a cancelled or failed build leaves the previous one.
+// Rebuilds the Library index on every pass: whether the card changed is not known for sure
+// (the refresh flag survives deep sleep and the sync's restarts, and a card filled from a
+// computer leaves it clear), and a stale index hides the books that came in. A cancelled
+// or failed build leaves the previous one.
 bool openLibraryIndex(library::LibraryIndexFile& index, bool (*cancelled)(),
                       const BookOrbitDeviceScan::Progress* progress) {
   const bool metadata = SETTINGS.libraryUseMetadata != 0;
-  if (!library::libraryIndexNeedsRefresh() && index.open(library::libraryIndexPath()) &&
-      index.header().metadataEnabled == static_cast<uint8_t>(metadata)) {
-    return true;
-  }
   index.close();
   const unsigned long startMs = millis();
   library::BuildStats stats;
@@ -201,12 +198,10 @@ void BookOrbitDeviceScan::prepare(bool (*cancelled)(), const Progress* progress)
   FsFile stateFile;
   StateHeader state;
   const bool haveState = openState(stateFile, state);
+  // Every EPUB is a candidate, whenever it arrived: books copied over the very paths the
+  // index holds keep their place's arrival number, and only their size tells them apart.
+  // The watermark is still written, for earlier releases reading this state.
   const uint16_t next = index.header().nextFirstSeen;
-  if (state.watermark == next && next < FIRST_SEEN_SATURATED) {
-    if (haveState) stateFile.close();
-    return;  // nothing arrived since the last pass
-  }
-  if (state.watermark > next) state.watermark = 0;  // the Library index started over
 
   // The files the server did not recognise, so that a pass cut short does not ask again.
   const size_t knownCap = std::min<size_t>(state.count, maxRemembered());
@@ -247,6 +242,7 @@ void BookOrbitDeviceScan::prepare(bool (*cancelled)(), const Progress* progress)
   struct Candidates {
     Candidate items[CANDIDATES];
     std::string paths[CANDIDATES];
+    uint32_t sizes[CANDIDATES];
     bool claimed[CANDIDATES];
     size_t count;
   };
@@ -269,7 +265,7 @@ void BookOrbitDeviceScan::prepare(bool (*cancelled)(), const Progress* progress)
         break;
       }
       std::string& path = batch->paths[batch->count];
-      if (!index.readRecord(i, entry) || entry.firstSeen < state.watermark) continue;
+      if (!index.readRecord(i, entry)) continue;
       if (!index.readPath(entry, path, checkpoints.get(), stride) || path.size() > PATH_MAX_LEN ||
           !FsHelpers::hasEpubExtension(path)) {
         continue;
@@ -280,11 +276,12 @@ void BookOrbitDeviceScan::prepare(bool (*cancelled)(), const Progress* progress)
         asked = known[k].pathHash == pathHash && known[k].size == entry.fileSize;
       }
       if (asked) continue;
+      batch->sizes[batch->count] = entry.fileSize;
       batch->items[batch->count++] = Candidate{i, entry.firstSeen, entry.fileSize, pathHash};
     }
     if (!ok) break;
-    // A file the download index holds is a catalog book already in place: not hashed.
-    BookOrbitDownloadIndex::findPaths(batch->paths, batch->count, batch->claimed);
+    // A file the download index holds at its size is a catalog book already in place: not hashed.
+    BookOrbitDownloadIndex::findPaths(batch->paths, batch->count, batch->claimed, batch->sizes);
     for (size_t k = 0; k < batch->count && ok; k++) {
       const Candidate& candidate = batch->items[k];
       if (batch->claimed[k]) continue;
@@ -315,8 +312,9 @@ void BookOrbitDeviceScan::prepare(bool (*cancelled)(), const Progress* progress)
   header.watermark = watermark;
   ok = ok && work.seek(0) && work.write(&header, sizeof(header)) == sizeof(header);
   work.close();
-  if (!ok) {
-    Storage.remove(WORK_PATH);  // cancelled or failed: the next pass starts over
+  if (!ok || header.count == 0) {
+    // Cancelled or failed: the next pass starts over. Nothing new: run() has no work.
+    Storage.remove(WORK_PATH);
     return;
   }
   LOG_INF("BookOrbit", "Device scan: %u new books of %u in the Library (arrivals %u..%u, %lu ms)",

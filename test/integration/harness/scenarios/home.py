@@ -5,11 +5,12 @@ sleep sync's refresh of the snapshot."""
 from __future__ import annotations
 
 import json
+import re
 import struct
 
 from formats import listings_by_key
 from server import load_seed, server_with_failing_progress, sim_device, want_to_read_epubs
-from sim import (BOOKORBIT_SYNC_FAILED, C3_SIM_ENVS, HOME_TILE_SYNC, UI_THEME_BOOKORBIT, SimFs, needs, run_simulator,
+from sim import (BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, RESTARTS_FOR_DOWNLOAD, UI_THEME_BOOKORBIT, SimFs, run_simulator,
                  sd_card, sleep_sync)
 
 # /.crosspoint/bookorbit_home.bin, BookOrbitHomeSnapshot.
@@ -67,9 +68,10 @@ def scenario_home_theme_refresh() -> None:
         assert not list(covers.glob("*.jpg")), "a cover stayed pending with Wi-Fi off"
 
 
-@needs(*C3_SIM_ENVS)  # downloads through restartForDownload's network boot
 def scenario_home_download_returns_home() -> None:
-    """A book downloaded from a BookOrbit Home shelf ends on Home, not on a catalog listing."""
+    """A book downloaded from a BookOrbit Home shelf ends on Home, not on a catalog listing:
+    after the C3's download boot, or on the S3 boards after the download screen or, with
+    Wi-Fi at Home up, behind Home itself."""
     manifest, _ = load_seed()
     with sd_card(manifest) as fs:
         fs.write_settings(uiTheme=UI_THEME_BOOKORBIT)
@@ -77,8 +79,16 @@ def scenario_home_download_returns_home() -> None:
         assert home_snapshot_header(fs) is not None, "the tile wrote no Home snapshot"
 
         # Library page, then its first stop: the first Discover cover, not on the card yet.
-        output = run_simulator(fs, input_script="3000:RIGHT:120;4500:CONFIRM:120", choice="none", timeout_s=60)
-        assert "Restarting into the download of book" in output, "the shelf book did not start a download"
+        script = "3000:RIGHT:120;4500:CONFIRM:120" + ("" if RESTARTS_FOR_DOWNLOAD else ";40000:QUIT")
+        output = run_simulator(fs, input_script=script, choice="none", timeout_s=60)
+        if not RESTARTS_FOR_DOWNLOAD and "Queued book" in output:
+            # Behind Home: it never left.
+            assert re.search(r"Background download of book \d+ done", output), "the shelf book never downloaded"
+            assert "Listing page" not in output, "the download went through a catalog listing"
+            return
+        assert "Downloading file" in output, "the shelf book did not start a download"
+        if RESTARTS_FOR_DOWNLOAD:
+            assert "Restarting into the download of book" in output, "the shelf book did not start a download"
         downloaded = output.index("Downloading file")
         after = output[downloaded:]
         assert "Card space read" in after, "Home did not open after the download"

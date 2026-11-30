@@ -145,8 +145,19 @@ void BookOrbitHomeModel::computeRows() {
     row.onCard = onCard.has(static_cast<size_t>(i));
   }
   for (int s = 0; s < BookOrbitHomeSnapshot::SHELVES; s++) {
+    BookOrbitHomeShelf& shelf = snapshot->shelves[s];
+    const int books = std::min<int>(shelf.count, OnCard::SHELF_BOOKS);
+    if (shelf.source.kind == BookOrbitHomeShelfKind::NEW_ON_READER) {
+      // Every book here is on the card, so no checkmarks: one deleted since leaves the shelf.
+      int kept = 0;
+      for (int b = 0; b < books; b++) {
+        if (onCard.has(shelfStart[s] + static_cast<size_t>(b))) shelf.books[kept++] = shelf.books[b];
+      }
+      shelf.count = static_cast<uint8_t>(kept);
+      shelfOnCard[s] = 0;
+      continue;
+    }
     uint8_t mask = 0;
-    const int books = std::min<int>(snapshot->shelves[s].count, OnCard::SHELF_BOOKS);
     for (int b = 0; b < books; b++) {
       if (onCard.has(shelfStart[s] + static_cast<size_t>(b))) mask |= static_cast<uint8_t>(1u << b);
     }

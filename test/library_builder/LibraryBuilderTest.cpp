@@ -14,6 +14,7 @@
 #include "LibraryIndexFile.h"
 #include "LibraryMetadataCache.h"
 #include "LibraryScanPolicy.h"
+#include "LibrarySeries.h"
 #include "LibrarySort.h"
 #include "LibraryText.h"
 #include "Memory.h"
@@ -473,6 +474,58 @@ TEST_F(LibraryBuilderTest, SeriesSortUsesNumericOrderThenTitleAndPutsMissingNumb
   EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 4), "/b.epub");
   EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 5), "/a.epub");
   EXPECT_EQ(pathAt(index, SortOrder::SeriesAsc, 6), "/d.epub");
+}
+
+TEST_F(LibraryBuilderTest, NextInSeriesFollowsTheSeriesOrder) {
+  fake::add("/c.epub");
+  fake::add("/d.epub");
+  fake::add("/e.epub");
+  fake::add("/f.epub");
+  fake::add("/g.epub");
+  fake::add("/h.epub");
+  for (const char* path : {"/a.epub", "/b.epub", "/c.epub", "/d.epub", "/e.epub", "/f.epub"})
+    bookMetadata[path].series = "Earthsea";
+  bookMetadata["/a.epub"].seriesIndex = "10";
+  bookMetadata["/b.epub"].seriesIndex = "2.5";
+  bookMetadata["/c.epub"].seriesIndex = "2";
+  bookMetadata["/d.epub"].seriesIndex = "invalid";
+  bookMetadata["/e.epub"].seriesIndex = "2";
+  bookMetadata["/f.epub"].seriesIndex = "1";
+  bookMetadata["/g.epub"].series = "Gormenghast";
+  bookMetadata["/g.epub"].seriesIndex = "1";
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+  LibraryIndexFile index;
+  ASSERT_TRUE(index.open(INDEX));
+
+  SeriesBook book;
+  ASSERT_TRUE(findSeriesOf(index, "/c.epub", book));
+  EXPECT_EQ(book.series, "Earthsea");
+  EXPECT_EQ(book.position, parseSeriesPosition("2"));
+  ASSERT_TRUE(findSeriesOf(index, "/h.epub", book));
+  EXPECT_TRUE(book.series.empty());
+  EXPECT_FALSE(findSeriesOf(index, "/missing.epub", book));
+
+  SeriesBook next;
+  ASSERT_TRUE(findNextInSeries(index, "Earthsea", parseSeriesPosition("1"), next));
+  EXPECT_EQ(next.path, "/c.epub");  // the first of the two number 2s
+  ASSERT_TRUE(findNextInSeries(index, "earthsea", parseSeriesPosition("2"), next));
+  EXPECT_EQ(next.path, "/b.epub");  // the other 2 is passed over, and case does not matter
+  ASSERT_TRUE(findNextInSeries(index, "Earthsea", parseSeriesPosition("2.5"), next));
+  EXPECT_EQ(next.path, "/a.epub");
+  ASSERT_TRUE(findNextInSeries(index, "Earthsea", parseSeriesPosition("10"), next));
+  EXPECT_EQ(next.path, "/d.epub");  // no number: after the numbered ones
+  EXPECT_FALSE(findNextInSeries(index, "Earthsea", CLIX_UNKNOWN_SERIES_POSITION, next));
+  EXPECT_FALSE(findNextInSeries(index, "Gormenghast", parseSeriesPosition("1"), next));  // the end of it
+  EXPECT_FALSE(findNextInSeries(index, "", parseSeriesPosition("1"), next));
+}
+
+TEST(LibrarySeriesTest, ParsesPositionsInNumericOrder) {
+  EXPECT_EQ(parseSeriesPosition(""), CLIX_UNKNOWN_SERIES_POSITION);
+  EXPECT_EQ(parseSeriesPosition("two"), CLIX_UNKNOWN_SERIES_POSITION);
+  EXPECT_EQ(parseSeriesPosition(" 3 "), parseSeriesPosition("3"));
+  EXPECT_LT(parseSeriesPosition("-1"), parseSeriesPosition("0"));
+  EXPECT_LT(parseSeriesPosition("2"), parseSeriesPosition("2.5"));
+  EXPECT_LT(parseSeriesPosition("2.5"), parseSeriesPosition("10"));
 }
 
 TEST_F(LibraryBuilderTest, SeriesAndGenreSortByFullFoldedNameWithMissingValuesLast) {

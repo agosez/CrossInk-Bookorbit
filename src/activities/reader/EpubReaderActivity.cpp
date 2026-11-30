@@ -40,6 +40,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "../browser/bookorbit/BookOrbitCatalogLink.h"
 #include "../settings/BookOrbitSettingsActivity.h"
 #include "../settings/DictionarySelectActivity.h"
 #include "../settings/KOReaderSettingsActivity.h"
@@ -3918,6 +3919,17 @@ void EpubReaderActivity::loop() {
       case EndOfBookOptions::Action::GoHome:
         onGoHome();
         return;
+      case EndOfBookOptions::Action::GetNextInSeries: {
+        // The catalog lists the series, downloads the book after this one and opens it;
+        // Back, or a series with nothing after it, comes back to this book.
+        BookOrbitCatalogLink link;
+        link.series = endOfBookOptions->seriesName();
+        link.seriesAfter = endOfBookOptions->seriesIndex();
+        link.title = link.series;
+        link.returnPath = epub->getPath();
+        activityManager.goToBookOrbitCatalog(std::move(link));
+        return;
+      }
       case EndOfBookOptions::Action::LastPage:
         currentSpineIndex = std::max(epub->getSpineItemsCount() - 1, 0);
         nextPageNumber = 0;
