@@ -40,9 +40,11 @@ class BookOrbitCredentialStore : public PersistableStore<BookOrbitCredentialStor
   std::string cfClientSecret;  // Cloudflare Access service token, Client Secret half
   BookOrbitSyncBehavior syncBehavior = BookOrbitSyncBehavior::ASK_EVERY_TIME;
   bool syncOnSleep = false;
+  bool autoDownload = false;  // Download Missing Books, in the sleep sync
   // Discover over Recently Added, the Library page before shelves could be chosen.
-  BookOrbitHomeShelfSource homeShelves[HOME_SHELF_COUNT] = {{BookOrbitHomeShelfKind::DISCOVER, {}, {}},
-                                                            {BookOrbitHomeShelfKind::RECENTLY_ADDED, {}, {}}};
+  BookOrbitHomeShelfSource homeShelves[HOME_SHELF_COUNT] = {
+      {BookOrbitHomeShelfKind::DISCOVER, {}, {}},
+      {homeShelfKindOnThisBoard(BookOrbitHomeShelfKind::RECENTLY_ADDED), {}, {}}};
 
   BookOrbitCredentialStore() = default;
   ~BookOrbitCredentialStore() = default;
@@ -88,6 +90,16 @@ class BookOrbitCredentialStore : public PersistableStore<BookOrbitCredentialStor
   bool getSyncOnSleep() const {
     ensureLoaded();
     return syncOnSleep;
+  }
+
+  // Download Missing Books: each sleep sync downloads the library's EPUBs not on the card.
+  void setAutoDownload(const bool enabled) {
+    ensureLoaded();
+    autoDownload = enabled;
+  }
+  bool getAutoDownload() const {
+    ensureLoaded();
+    return autoDownload;
   }
 
   // What a Library page shelf lists: index 0 is the top shelf. The Home snapshot only

@@ -39,6 +39,7 @@
 #include "RecentBooksStore.h"
 #include "SavedItemsHomeActivity.h"
 #include "SilentRestart.h"
+#include "activities/browser/bookorbit/BookOrbitBackgroundDownloads.h"
 #include "activities/browser/bookorbit/BookOrbitCatalogLink.h"
 #include "components/UITheme.h"
 #include "components/themes/bookorbit/BookOrbitHomeLayout.h"
@@ -46,6 +47,7 @@
 #include "components/themes/lyra/LyraCarouselTheme.h"
 #include "components/themes/minimal/MinimalTheme.h"
 #include "fontIds.h"
+#include "network/HomeWifi.h"
 
 namespace {
 constexpr uint32_t CAROUSEL_CACHE_MAGIC = 0x43434152;  // "CCAR"
@@ -1141,6 +1143,18 @@ void HomeActivity::openMinimalMenu() {
 
 void HomeActivity::loopBookOrbitHome() {
   if (waitingForInitialFrontRelease()) return;
+#if CROSSINK_APP_BACKGROUND_DOWNLOADS
+  // A shelf's book reached the card: its checkmark.
+  const uint32_t downloads = BookOrbitBackgroundDownloads::changeCount();
+  if (downloads != backgroundDownloadChanges) {
+    backgroundDownloadChanges = downloads;
+    {
+      RenderLock lock;
+      bookOrbitUi->refreshOnCard();
+    }
+    requestUpdate();
+  }
+#endif
 
   const auto movePage = [this](const int delta) {
     bookOrbitUi->movePage(delta);
@@ -1203,6 +1217,26 @@ void HomeActivity::loopBookOrbitHome() {
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [&] { moveSelection(1); });
 }
 
+bool HomeActivity::downloadInBackground(const BookOrbitHomeBook& book) {
+#if CROSSINK_APP_BACKGROUND_DOWNLOADS
+  if (!HomeWifi::isConnected()) return false;
+  const auto queued = BookOrbitBackgroundDownloads::enqueue(book.id, book.title);
+  if (queued == BookOrbitBackgroundDownloads::Enqueued::NoTask) return false;
+  {
+    RenderLock lock;
+    GUI.drawPopup(renderer, queued == BookOrbitBackgroundDownloads::Enqueued::QueueFull
+                                ? tr(STR_BOOKORBIT_DOWNLOAD_QUEUE_FULL)
+                                : tr(STR_DOWNLOADING));
+  }
+  delay(1200);
+  requestUpdate(true);
+  return true;
+#else
+  (void)book;
+  return false;
+#endif
+}
+
 void HomeActivity::activateBookOrbitStop(const BookOrbitHomeUi::Stop& stop) {
   switch (stop.action) {
     case BookOrbitHomeUi::Action::OpenBook:
@@ -1224,6 +1258,8 @@ void HomeActivity::activateBookOrbitStop(const BookOrbitHomeUi::Stop& stop) {
       const bool onCard = BookOrbitDownloadIndex::lookup(book->id, path);
       if (onCard) {
         onSelectBook(path);
+      } else if (downloadInBackground(*book)) {
+        // On Home still: the shelf marks the book once it is on the card.
       } else {
         BookOrbitCatalogLink link;
         link.bookId = book->id;

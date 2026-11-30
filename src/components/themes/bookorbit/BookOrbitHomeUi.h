@@ -43,6 +43,11 @@ class BookOrbitHomeUi final {
   void render(HalDisplay::RefreshMode refreshMode);
 
   // Moves through the current page's tiles, wrapping at either end.
+  // A download changed which shelf books are on the card.
+  void refreshOnCard() {
+    model.refreshOnCard();
+    repaintRequested = true;
+  }
   void moveSelection(const int delta) { stops.moveSelection(delta); }
   void movePage(const int delta) { stops.movePage(delta); }
   // Null when the page has no stop to activate.

@@ -147,6 +147,15 @@ class BookOrbitCatalogBrowserActivity final : public Activity, private BookOrbit
   // from a listing that genuinely loaded empty, where Back must navigate up
   // instead of reloading the same empty listing forever.
   bool listFreedForDownload = false;
+  // BookOrbitBackgroundDownloads::changeCount() as the rows last showed it.
+  uint32_t backgroundChanges = 0;
+  // Queues the book on the PSRAM boards; false when it downloads on the download screen.
+  bool queueInBackground(int64_t bookId, const std::string& title);
+  // The end-of-book screen's "Get the next in series": the series listed by number, the
+  // first book after `after` downloaded and opened.
+  void downloadNextInSeries(const BookOrbitCatalogLink& link);
+  // A queued book finished: its row is marked on the device, and the screen redrawn.
+  void followBackgroundDownloads();
   // Book counts of the on-device root entries, for their badges. On device is counted once
   // a session (-1 until then, and after a download or deletion changed it); In progress at
   // each root, and opening it reserves that many rows.

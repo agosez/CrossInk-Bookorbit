@@ -156,6 +156,11 @@ class HomeActivity final : public Activity {
   void openMinimalMenu();
   void loopBookOrbitHome();
   void activateBookOrbitStop(const BookOrbitHomeUi::Stop& stop);
+  // With Wi-Fi at Home up, a shelf's book not on the card downloads behind Home, under a
+  // short "Downloading..." notice. False when it goes through the catalog instead.
+  bool downloadInBackground(const BookOrbitHomeBook& book);
+  // BookOrbitBackgroundDownloads::changeCount() as the shelves last showed it.
+  uint32_t backgroundDownloadChanges = 0;
   void loadBookOrbitThumbnails();
   void loadAllBookStats();
   void loadRecentCovers(int coverHeight);

@@ -5,6 +5,8 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
+#include <LibraryFormat.h>
+#include <LibrarySeries.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <WiFi.h>
@@ -14,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "BookOrbitBackgroundDownloads.h"
 #include "BookOrbitCatalogListCache.h"
 #include "BookOrbitCatalogRows.h"
 #include "BookOrbitCatalogScreens.h"
@@ -150,6 +153,10 @@ void BookOrbitCatalogBrowserActivity::onEnter() {
 }
 
 void BookOrbitCatalogBrowserActivity::onExit() {
+#if CROSSINK_APP_BACKGROUND_DOWNLOADS
+  // The restart below would drop the downloads under way.
+  BookOrbitBackgroundDownloads::finish(renderer, mappedInput);
+#endif
   Activity::onExit();
   listOptions.reset();
   window.rows().clear();
@@ -208,6 +215,12 @@ void BookOrbitCatalogBrowserActivity::onWifiSelectionComplete(const bool connect
     return;
   }
   sdFontSystem.releaseForNetwork(renderer);
+  if (!entryLink.series.empty()) {
+    const BookOrbitCatalogLink link = std::move(entryLink);
+    entryLink = BookOrbitCatalogLink{};
+    downloadNextInSeries(link);
+    return;
+  }
   if (entryLink.bookId != 0) {
     // Back from the download lands on the listing the Home shelf drew from.
     const BookOrbitCatalogLink link = std::move(entryLink);
@@ -238,6 +251,58 @@ void BookOrbitCatalogBrowserActivity::onWifiSelectionComplete(const bool connect
   }
 }
 
+void BookOrbitCatalogBrowserActivity::downloadNextInSeries(const BookOrbitCatalogLink& link) {
+  // Ends as a Home shelf's download does, back in the book it came from: the new one opens
+  // on success, the finished one on Back.
+  downloadFromHome = true;
+  reopenPath = link.returnPath;
+  navLevel = NavLevel::Books;
+  bookList.query = BookOrbitBookQuery{};
+  bookList.query.sort = "series";
+  bookList.query.series = link.series;
+  bookList.title = link.series;
+  bookList.page = 1;
+  bookList.fromFacet = false;
+  showDownloadScreen(link.series);
+
+  const uint32_t after = library::parseSeriesPosition(link.seriesAfter);
+  const bool afterKnown = after != library::CLIX_UNKNOWN_SERIES_POSITION;
+  int64_t bestId = 0;
+  std::string bestTitle;
+  uint32_t best = library::CLIX_UNKNOWN_SERIES_POSITION;
+  BookOrbitBookPage page;
+  // A series is a few pages at most; the listing stops at the first page past the answer.
+  constexpr int MAX_SERIES_PAGES = 5;
+  for (int number = 1; number <= MAX_SERIES_PAGES; number++) {
+    if (!BookOrbitCatalogClient::fetchBooks(bookList.query, number, page)) {
+      showFetchError();
+      return;
+    }
+    for (const BookOrbitCatalogBook& book : page.books) {
+      const uint32_t position = library::parseSeriesPosition(book.seriesIndex);
+      if (position == library::CLIX_UNKNOWN_SERIES_POSITION) continue;
+      if (afterKnown && position <= after) continue;
+      if (bestId == 0 || position < best) {
+        bestId = book.id;
+        bestTitle = book.title;
+        best = position;
+      }
+    }
+    const int pageSize = std::max(page.pageSize, 1);
+    if (page.books.empty() || number * pageSize >= page.total) break;
+  }
+  if (bestId == 0) {
+    LOG_INF("BookOrbit", "Series \"%s\" has nothing after #%s", link.series.c_str(), link.seriesAfter.c_str());
+    state = BrowserState::ERROR;
+    errorMessage = tr(STR_BOOKORBIT_NO_NEXT_IN_SERIES);
+    requestUpdate();
+    return;
+  }
+  LOG_INF("BookOrbit", "Next in series \"%s\" after #%s: book %lld", link.series.c_str(), link.seriesAfter.c_str(),
+          static_cast<long long>(bestId));
+  downloadBook(bestId, bestTitle, "", /*openExisting=*/true);
+}
+
 void BookOrbitCatalogBrowserActivity::leaveCatalog() {
   if (reopenPath.empty()) {
     onGoHome();
@@ -247,6 +312,9 @@ void BookOrbitCatalogBrowserActivity::leaveCatalog() {
 }
 
 void BookOrbitCatalogBrowserActivity::openLocalBook(const std::string& path) {
+#if CROSSINK_APP_BACKGROUND_DOWNLOADS
+  BookOrbitBackgroundDownloads::finish(renderer, mappedInput);  // the restart skips onExit()
+#endif
   // Pushing the reader here would never survive: onExit() reboots while the
   // radio is still up, so the reader is torn down before onEnter() records
   // the book. Persist the path and let the reboot land on it instead.
@@ -274,6 +342,9 @@ void BookOrbitCatalogBrowserActivity::showFetchError() {
 }
 
 bool BookOrbitCatalogBrowserActivity::preventAutoSleep() {
+#if CROSSINK_APP_BACKGROUND_DOWNLOADS
+  if (BookOrbitBackgroundDownloads::pending() > 0) return true;
+#endif
   switch (state) {
     case BrowserState::CHECK_WIFI:
     case BrowserState::WIFI_SELECTION:
@@ -816,6 +887,7 @@ void BookOrbitCatalogBrowserActivity::loop() {
       if (backRequested) leaveCatalog();
       return;
     case BrowserState::BROWSING:
+      followBackgroundDownloads();
       handleBrowsingInput(backRequested);
       return;
     case BrowserState::DOWNLOADING:
@@ -1194,6 +1266,9 @@ void BookOrbitCatalogBrowserActivity::showDownloadScreen(const std::string& titl
 
 void BookOrbitCatalogBrowserActivity::downloadBook(const int64_t bookId, const std::string& title,
                                                    const std::string& replacePath, const bool openExisting) {
+  // A new book, picked in the catalog itself, joins the queue and the browsing goes on. An
+  // update over an existing copy and a Home shelf's book keep the download screen.
+  if (replacePath.empty() && !downloadFromHome && queueInBackground(bookId, title)) return;
   showDownloadScreen(title);
 
   BookOrbitBookDetail detail;
@@ -1235,6 +1310,51 @@ void BookOrbitCatalogBrowserActivity::downloadBook(const int64_t bookId, const s
 
   if (restartForDownload(bookId, epubFile, title, finalPath)) return;
   transferBook(bookId, epubFile.id, epubFile.downloadVariant, finalPath);
+}
+
+bool BookOrbitCatalogBrowserActivity::queueInBackground(const int64_t bookId, const std::string& title) {
+#if CROSSINK_APP_BACKGROUND_DOWNLOADS
+  switch (BookOrbitBackgroundDownloads::enqueue(bookId, title.c_str())) {
+    case BookOrbitBackgroundDownloads::Enqueued::Added:
+    case BookOrbitBackgroundDownloads::Enqueued::AlreadyQueued:
+      requestUpdate();
+      return true;
+    case BookOrbitBackgroundDownloads::Enqueued::QueueFull: {
+      {
+        RenderLock lock(*this);
+        GUI.drawPopup(renderer, tr(STR_BOOKORBIT_DOWNLOAD_QUEUE_FULL));
+      }
+      delay(1500);
+      requestUpdate(true);
+      return true;
+    }
+    case BookOrbitBackgroundDownloads::Enqueued::NoTask:
+      return false;  // the download screen instead
+  }
+  return false;
+#else
+  (void)bookId;
+  (void)title;
+  return false;
+#endif
+}
+
+void BookOrbitCatalogBrowserActivity::followBackgroundDownloads() {
+#if CROSSINK_APP_BACKGROUND_DOWNLOADS
+  const uint32_t changes = BookOrbitBackgroundDownloads::changeCount();
+  if (changes == backgroundChanges) return;
+  backgroundChanges = changes;
+  char path[256];
+  for (Entry& entry : window.rows()) {
+    if (entry.type != EntryType::BOOK || entry.onDevice) continue;
+    const auto status = BookOrbitBackgroundDownloads::status(entry.bookId, path, sizeof(path));
+    if (status.state != BookOrbitBackgroundDownloads::State::Done || path[0] == '\0') continue;
+    entry.onDevice = true;
+    entry.path = path;
+    localOnDeviceCount = -1;  // recounted by the next root
+  }
+  requestUpdate();
+#endif
 }
 
 bool BookOrbitCatalogBrowserActivity::restartForDownload(const int64_t bookId, const BookOrbitCatalogFile& file,
@@ -1426,6 +1546,11 @@ void BookOrbitCatalogBrowserActivity::buildListScreen(UiApp::ScreenType& screen)
   // rows in memory, so its indices are those rows' own (row - window.start()).
   std::vector<fui::ListItem> items;
   items.reserve(rows.size());
+#if CROSSINK_APP_BACKGROUND_DOWNLOADS
+  // A queued book's row says how far its download is. Pointers into this, for this frame.
+  char queueValues[BookOrbitBackgroundDownloads::MAX_QUEUED][8];
+  int queueValueCount = 0;
+#endif
   for (size_t i = 0; i < rows.size(); i++) {
     const auto& entry = rows[i];
     fui::ListItem item;
@@ -1434,6 +1559,27 @@ void BookOrbitCatalogBrowserActivity::buildListScreen(UiApp::ScreenType& screen)
     // are indistinguishable.
     if (!entry.subtitle.empty()) item.subtitle = entry.subtitle.c_str();
     if (entry.onDevice) item.value = ON_DEVICE_MARKER;
+#if CROSSINK_APP_BACKGROUND_DOWNLOADS
+    if (!entry.onDevice && entry.type == EntryType::BOOK &&
+        queueValueCount < BookOrbitBackgroundDownloads::MAX_QUEUED) {
+      const auto status = BookOrbitBackgroundDownloads::status(entry.bookId);
+      char* value = queueValues[queueValueCount];
+      if (status.state == BookOrbitBackgroundDownloads::State::Queued) {
+        snprintf(value, sizeof(queueValues[0]), "...");
+      } else if (status.state == BookOrbitBackgroundDownloads::State::Active) {
+        snprintf(value, sizeof(queueValues[0]), "%u%%",
+                 static_cast<unsigned>(status.total > 0 ? status.done * 100 / status.total : 0));
+      } else if (status.state == BookOrbitBackgroundDownloads::State::Failed) {
+        snprintf(value, sizeof(queueValues[0]), "!");
+      } else {
+        value = nullptr;
+      }
+      if (value != nullptr) {
+        item.value = value;
+        queueValueCount++;
+      }
+    }
+#endif
     if (sections) item.sectionHeading = window.heading(i);
     item.actionValue = static_cast<int16_t>(i);
     items.push_back(item);

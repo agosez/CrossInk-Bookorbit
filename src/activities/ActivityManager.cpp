@@ -40,6 +40,7 @@
 #include "boot_sleep/BootActivity.h"
 #include "boot_sleep/SleepActivity.h"
 #include "browser/OpdsBookBrowserActivity.h"
+#include "browser/bookorbit/BookOrbitBackgroundDownloads.h"
 #include "browser/bookorbit/BookOrbitCatalogBrowserActivity.h"
 #include "browser/bookorbit/BookOrbitCatalogListCache.h"
 #include "components/TouchRegistry.h"
@@ -1238,6 +1239,10 @@ void ActivityManager::goToReader(std::string path, const bool suppressBackReleas
   // OPDS credentials are unrelated to local reading and may contain several
   // heap-backed strings. Home reloads them lazily when it becomes active.
   OPDS_STORE.release();
+#endif
+#if CROSSINK_APP_BACKGROUND_DOWNLOADS
+  // The reader turns the radio off: a Home shelf's downloads finish first.
+  BookOrbitBackgroundDownloads::finish(renderer, mappedInput);
 #endif
 #if CROSSINK_APP_HOME_WIFI
   // Sync on open: the position comes down before the reader reads it.

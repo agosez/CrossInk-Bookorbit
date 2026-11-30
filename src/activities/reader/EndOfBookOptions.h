@@ -17,7 +17,9 @@ class MappedInputManager;
 // plain-title look and behavior.
 class EndOfBookOptions {
  public:
-  enum class Action { None, Redraw, OpenBook, GoHome, LastPage };
+  // GetNextInSeries: the next book of the series is not on the card; seriesName() and
+  // seriesIndex() say which to fetch from BookOrbit.
+  enum class Action { None, Redraw, OpenBook, GoHome, LastPage, GetNextInSeries };
 
   static constexpr size_t MAX_SUGGESTIONS = 3;
 
@@ -34,6 +36,10 @@ class EndOfBookOptions {
   // True when the suggestion menu is showing and should own the reader's input.
   bool menuActive() const;
 
+  // The finished book's series, for Action::GetNextInSeries.
+  const std::string& seriesName() const { return series; }
+  const std::string& seriesIndex() const { return seriesNumber; }
+
   // Menu input handling, following the standard list idiom: a tap on a row opens it
   // (or Home), side Up/Down and front Left/Right move the selection (wrapping),
   // Confirm opens the selection, and a short Back press returns to the last page of
@@ -49,7 +55,7 @@ class EndOfBookOptions {
   // FreeInkApp hosts the suggestion list (themed rows, touch routing); the title and
   // button hints stay on the legacy UITheme calls. 4 rows (3 suggestions + Home) is
   // the whole interaction surface; 2 handler slots give the row action headroom.
-  using UiApp = freeink::ui::FreeInkApp<6, 2>;
+  using UiApp = freeink::ui::FreeInkApp<7, 2>;
 
   static void listScreen(UiApp::ScreenType& screen, void* user);
   static void onRowEvent(const freeink::ui::ActionEvent& event, void* user);
@@ -62,7 +68,7 @@ class EndOfBookOptions {
   std::vector<std::string> names;
   // Built once with the suggestions so render() does not allocate on each e-ink refresh.
   std::vector<std::string> rowLabels;
-  std::array<freeink::ui::ListItem, MAX_SUGGESTIONS + 1> rowItems{};
+  std::array<freeink::ui::ListItem, MAX_SUGGESTIONS + 2> rowItems{};
   uint16_t rowCount = 0;
   // Input updates may overlap a repaint on the render task.
   std::atomic<int> selector{0};
@@ -74,5 +80,17 @@ class EndOfBookOptions {
   // snapshots against it while this is true (the two run on different tasks).
   std::atomic<bool> uiReady{false};
 
+  // The first row, before the folder's books, when the book is in a series: the next one
+  // on the card, or the offer to get it from BookOrbit.
+  enum class SeriesRow : uint8_t { None, OnCard, Download };
+  SeriesRow seriesRow = SeriesRow::None;
+  std::string series;
+  std::string seriesNumber;
+  std::string seriesNextPath;
+  size_t seriesRows() const { return seriesRow == SeriesRow::None ? 0 : 1; }
+  // What a row does: the series row, a folder book, or Home.
+  Action rowAction(size_t row, std::string* openPath) const;
+
   std::string fullPath(size_t index) const;
+  std::string fullPathOf(const std::string& name) const;
 };

@@ -1562,8 +1562,8 @@ static bool shouldSyncBookOrbitBeforeSleep() {
   const std::string& bookPath = APP_STATE.openEpubPath;
   const bool bookOpen = !bookPath.empty() && FsHelpers::hasEpubExtension(bookPath) && Storage.exists(bookPath.c_str());
   // With no book open there is still the BookOrbit Home to refresh (and, on the PSRAM
-  // boards, the recent books' positions).
-  if (!bookOpen && !UITheme::hasBookOrbitHome()) return false;
+  // boards, the recent books' positions), or the missing books to download.
+  if (!bookOpen && !UITheme::hasBookOrbitHome() && !BOOKORBIT_STORE.getAutoDownload()) return false;
   if (WIFI_STORE.getCredentialCount() == 0) return false;
   const uint16_t battery = powerManager.getBatteryPercentage();
   if (battery < SLEEP_SYNC_MIN_BATTERY_PERCENT && !gpio.isUsbConnected()) {

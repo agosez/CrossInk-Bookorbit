@@ -4,3 +4,10 @@
 # the other languages for completeness. One STR_* key per line; '#' starts a comment.
 STR_BRAND_NAME  # Little Library brand name on the boot and sleep screens
 STR_WIFI_AT_HOME  # Settings > System toggle for background Wi-Fi outside a book
+STR_BOOKORBIT_AUTO_DOWNLOAD
+STR_HOME_NEW_ON_READER
+STR_BOOKORBIT_FINISHING_DOWNLOADS_FORMAT
+STR_BOOKORBIT_DOWNLOAD_QUEUE_FULL
+STR_EOB_NEXT_IN_SERIES_FORMAT
+STR_EOB_GET_NEXT_IN_SERIES
+STR_BOOKORBIT_NO_NEXT_IN_SERIES

@@ -295,6 +295,7 @@ void XtcReaderActivity::loop() {
         requestUpdate();
       }
       return;
+    case EndOfBookOptions::Action::GetNextInSeries:  // XTC books carry no series
     case EndOfBookOptions::Action::None:
       break;
   }

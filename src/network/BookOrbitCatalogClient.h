@@ -42,6 +42,7 @@ struct BookOrbitCatalogBook {
   // the series name under the series sort, and when it was added (UTC epoch seconds, 0
   // unknown) under the date-added sort.
   std::string series;
+  std::string seriesIndex;  // the book's number in it, under the series sort; may be empty
   uint32_t addedAt = 0;
 };
 
@@ -176,7 +177,9 @@ class BookOrbitCatalogClient {
    * @param query Sort and filter fields; empty fields are omitted
    * @param page 1-based page number
    */
-  static bool fetchBooks(const BookOrbitBookQuery& query, int page, BookOrbitBookPage& outPage);
+  // pageSize: rows per page, PAGE_SIZE unless a caller lists more at once (a shelf ignores it).
+  static bool fetchBooks(const BookOrbitBookQuery& query, int page, BookOrbitBookPage& outPage,
+                         int pageSize = PAGE_SIZE);
 
   /** The total of a books listing, read from a single-item page. -1 on failure. */
   static int fetchBookTotal(const BookOrbitBookQuery& query);

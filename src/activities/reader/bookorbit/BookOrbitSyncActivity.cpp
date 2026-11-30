@@ -44,6 +44,7 @@
 #include "components/UITheme.h"
 #include "components/themes/bookorbit/BookOrbitHomeLayout.h"
 #include "fontIds.h"
+#include "network/BookOrbitAutoDownload.h"
 #include "network/SavedWifiConnect.h"
 #include "util/BookContentId.h"
 #include "util/BookSaveTime.h"
@@ -335,6 +336,14 @@ void BookOrbitSyncActivity::runSleepSync() {
   const auto homeCoverSizes = BookOrbitHomeLayout::coverSizes(renderer);
   if (refreshHome && !sleepSyncWakeRequested()) BookOrbitHomeStore::refresh(&sleepSyncWakeRequested, homeCoverSizes);
   if (refreshHome && !sleepSyncWakeRequested()) BookOrbitDeviceScan::run(&sleepSyncWakeRequested);
+  // Download Missing Books, once the scan has filed the books copied to the card, so none of
+  // them comes down a second time. Its own checks (battery, heap, free space) end it early.
+  if (wifiConnectedForSleepSync && BOOKORBIT_STORE.getAutoDownload() && !sleepSyncWakeRequested()) {
+    const BookOrbitAutoDownload::Summary downloads = BookOrbitAutoDownload::run(&sleepSyncWakeRequested);
+    if (refreshHome && downloads.downloaded > 0 && !sleepSyncWakeRequested()) {
+      BookOrbitHomeStore::refreshNewBooksShelf(&sleepSyncWakeRequested, homeCoverSizes);
+    }
+  }
   SavedWifiConnect::disconnect();
   if (refreshHome && !sleepSyncWakeRequested()) {
     BookOrbitHomeStore::decodePendingCovers(&sleepSyncWakeRequested, homeCoverSizes);
