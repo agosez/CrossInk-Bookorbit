@@ -74,6 +74,8 @@ UI_THEME_BOOKORBIT = 8
 BOOKORBIT_SYNC_FAILED = 7  # BookOrbitSyncActivity::SYNC_FAILED
 SYNC_MARKER_MAGIC = 0x424F5359  # "BOSY", BookOrbitSmartSync::MARKER_MAGIC
 SYNC_MARKER_FILE = "bookorbit_sync.bin"
+SAVE_TIME_MAGIC = 0x42535654  # "BSVT", BookSaveTime::MAGIC
+SAVE_TIME_FILE = "saved_at.bin"
 ANNOTATION_STORE = "bookorbit_annotations.bin"
 BOOKMARK_STORE = "bookorbit_bookmarks.bin"
 
@@ -151,6 +153,25 @@ class SimFs:
         if position is not None:
             data += struct.pack("<HHH", *position)
         (state_dir / SYNC_MARKER_FILE).write_bytes(data)
+
+    def write_save_time(self, book_hash: str, epoch: int) -> None:
+        """When this device last moved the book's position (BookSaveTime): saved_at.bin."""
+        state_dir = self.state_dir(book_hash)
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir / SAVE_TIME_FILE).write_bytes(struct.pack("<Iq", SAVE_TIME_MAGIC, epoch))
+
+    def read_save_time(self, book_hash: str) -> int | None:
+        path = self.state_dir(book_hash) / SAVE_TIME_FILE
+        raw = path.read_bytes() if path.exists() else b""
+        if len(raw) != 12 or struct.unpack_from("<I", raw)[0] != SAVE_TIME_MAGIC:
+            return None
+        return struct.unpack_from("<q", raw, 4)[0]
+
+    def write_recent_books(self, sim_paths: list[str]) -> None:
+        """The Home's recent books, newest first."""
+        (self.crosspoint / "recent.json").write_text(json.dumps({
+            "books": [{"path": path, "title": "", "author": "", "coverBmpPath": "", "coverState": 0}
+                      for path in sim_paths]}))
 
     def read_sync_marker(self, book_hash: str) -> dict | None:
         path = self.state_dir(book_hash) / SYNC_MARKER_FILE
