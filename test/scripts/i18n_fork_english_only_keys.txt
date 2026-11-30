@@ -4,6 +4,23 @@
 # the other languages for completeness. One STR_* key per line; '#' starts a comment.
 STR_BRAND_NAME  # Little Library brand name on the boot and sleep screens
 STR_WIFI_AT_HOME  # Settings > System toggle for background Wi-Fi outside a book
+STR_RECAP_AFTER_TIME_AWAY  # Settings > Reader: days away before the "Previously..." card
+STR_RECAP_ONE_DAY  # Recap After Time Away value, one day
+STR_RECAP_DAYS_FORMAT  # Recap After Time Away value, several days
+STR_RECAP_TITLE  # "Previously..." recap card heading
+STR_RECAP_AWAY_ONE_DAY  # recap card, away for one day
+STR_RECAP_AWAY_DAYS_FORMAT  # recap card, away for several days
+STR_SLEEP_AT_CHAPTER_END  # reader menu More tab bedtime timer
+STR_SLEEP_AFTER_ONE_CHAPTER  # Sleep at Chapter End value, one chapter
+STR_SLEEP_AFTER_CHAPTERS_FORMAT  # Sleep at Chapter End value, several chapters
+STR_PEEK_PAGE  # Peek Page shortcut action
+STR_PIN_PEEK_PAGE  # reader menu Location tab, pin the current page
+STR_UNPIN_PEEK_PAGE  # reader menu Location tab, unpin the current page
+STR_GO_TO_PEEK_PAGE  # reader menu Location tab, jump to the pinned page
+STR_LEAVE_PEEK_PAGE  # reader menu Location tab, return from the pinned page
+STR_PEEK_PAGE_PINNED  # toast after pinning
+STR_PEEK_PAGE_UNPINNED  # toast after unpinning
+STR_NO_PEEK_PAGE  # toast when the shortcut finds no pin
 STR_BOOKORBIT_AUTO_DOWNLOAD
 STR_HOME_NEW_ON_READER
 STR_BOOKORBIT_FINISHING_DOWNLOADS_FORMAT

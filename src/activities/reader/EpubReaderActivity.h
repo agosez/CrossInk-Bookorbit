@@ -31,6 +31,7 @@
 #include "FootnoteLinkTargets.h"
 #include "GlobalReadingStats.h"
 #include "ManualPageTurnQueue.h"
+#include "PeekPage.h"
 #include "PluginReaderEvents.h"
 #include "ReaderButtonShortcuts.h"
 #include "ReaderProgressSaveDebouncer.h"
@@ -209,6 +210,39 @@ class EpubReaderActivity final : public Activity {
   bool keptOfferShown = false;
   bool offerKeptPosition();
   void applyKeptPosition(const KeptPosition::Offer& offer);
+
+  // --- This fork's reading features (spec Phase B) ---
+  // "Previously..." recap card: decided in onEnter() from the book's save time, before any
+  // page turn rewrites it, and shown once the first page is on screen.
+  int64_t recapSavedAt = 0;
+  bool recapPending = false;
+  bool recapAwayKnown = false;
+  uint32_t recapAwayDays = 0;
+  void decideRecap();
+  bool showRecapCard();
+  // Peek Page: the book's pin, and the link-stack depth that holds the reading spot while
+  // a peek is open (0 = not peeking). The link stack itself is the footnotes' one.
+  PeekPage::Pin peekPin{};
+  std::atomic<int> peekReturnDepth{0};
+  std::string bookStateDirPath;
+  int peekingDepth() const;
+  bool isOnPeekPage() const;
+  void togglePeekPagePin();
+  void openPeekPage();
+  void closePeekPage();
+  void peekPageShortcut();
+  // Sleep at Chapter End: chapters still to start before the device sleeps (0 = off), and
+  // the chapter whose first page, once shown, puts it to sleep.
+  uint8_t sleepAtChapterEndChapters = 0;
+  int sleepAtChapterEndSpine = -1;
+  void countChapterForSleep(int nextSpine);
+  bool sleepAtChapterEndIfDue();
+  static void setSleepAtChapterEndForReader(void* ctx, uint8_t chapters);
+  // One-line toast for the features above, drawn with the page like the bookmark one.
+  StrId readerNotice = StrId::STR_NONE_OPT;
+  bool pendingReaderNotice = false;
+  unsigned long readerNoticeShowTime = 0UL;
+  void showReaderNotice(StrId message);
   unsigned long pageShownAtMs = 0UL;
   unsigned long lastRenderCompleteMs = 0UL;
 #if CROSSINK_SCALABLE_FONTS

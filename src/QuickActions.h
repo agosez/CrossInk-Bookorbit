@@ -63,7 +63,7 @@ inline constexpr std::array<StrId, CrossPointSettings::QUICK_ACTION_SLOT_ACTION_
 
 // Shared display order for shortcut pickers. The values remain the persisted
 // SHORT_PWRBTN IDs; only their presentation order is centralized here.
-inline constexpr std::array<CrossPointSettings::SHORT_PWRBTN, 37> shortcutActionOrder = {
+inline constexpr std::array<CrossPointSettings::SHORT_PWRBTN, 38> shortcutActionOrder = {
     CrossPointSettings::IGNORE,
     CrossPointSettings::SLEEP,
     CrossPointSettings::PAGE_TURN,
@@ -71,6 +71,7 @@ inline constexpr std::array<CrossPointSettings::SHORT_PWRBTN, 37> shortcutAction
     CrossPointSettings::SELECT_CHAPTER,
     CrossPointSettings::ROTATE_FLIP,
     CrossPointSettings::TOGGLE_BOOKMARK,
+    CrossPointSettings::PEEK_PAGE,
     CrossPointSettings::READING_STATS,
     CrossPointSettings::MARK_FINISHED,
     CrossPointSettings::FORCE_REFRESH,
@@ -119,7 +120,7 @@ inline bool isActionAvailable(const uint8_t action) {
       action == CrossPointSettings::ROTATE_FLIP)
     return true;
   if (action == CrossPointSettings::QUICK_ACTIONS || action == CrossPointSettings::QUICK_LOCK) return true;
-  if (action == CrossPointSettings::BOOKORBIT_SYNC) return true;
+  if (action == CrossPointSettings::BOOKORBIT_SYNC || action == CrossPointSettings::PEEK_PAGE) return true;
   if (action == CrossPointSettings::TOGGLE_FRONTLIGHT) return Frontlight.present();
   if (action == CrossPointSettings::TOGGLE_TOUCHSCREEN || action == CrossPointSettings::TOGGLE_PAGE_TURN_GESTURES)
     return gpio.hasTouch();
@@ -147,6 +148,7 @@ inline StrId actionLabel(const uint8_t action) {
   if (action == CrossPointSettings::TOGGLE_PAGE_TURN_GESTURES) return StrId::STR_DISABLE_PAGE_TURN_GESTURES;
   if (action == CrossPointSettings::QUICK_LOCK) return StrId::STR_QUICK_LOCK;
   if (action == CrossPointSettings::BOOKORBIT_SYNC) return StrId::STR_BOOKORBIT_SYNC;
+  if (action == CrossPointSettings::PEEK_PAGE) return StrId::STR_PEEK_PAGE;
   if (action == CrossPointSettings::PREVIOUS_PAGE) return StrId::STR_PREV_PAGE;
   if (action == CrossPointSettings::NEARBY_POSITION_SYNC) return StrId::STR_NEARBY_POSITION_SYNC;
   if (action == CrossPointSettings::LIBRARY) return StrId::STR_LIBRARY;

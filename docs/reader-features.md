@@ -248,6 +248,41 @@ You can pick any interval from 5 to 120 seconds, and the reader can remember a
 different interval for each book. Open the Reader Menu's **More** tab and select
 **Auto Page Turn** to set it up.
 
+## "Previously…" Recap
+
+Open a book you put down a few days ago and a **Previously…** card shows first: the
+chapter, how long the book was away ("Away for 5 days") and the last lines you read
+before the page you resume on. Any button, or a tap, closes it and goes on reading. The
+card shows once for each time you put the book down; reopening it again, or waking the
+reader before you turn a page, goes straight to the page.
+
+Set how many days count as "away" in **Settings > Reader > Recap After Time Away**: 3
+days by default, from 1 to 30, or Off. The time away is measured from the last time this
+reader (or a sync it took) moved the book's position, so only books read on this
+firmware get a card. When the reader does not know the time, the card still shows once
+but leaves out the "Away for" line.
+
+## Peek Page
+
+Pin one page of a book you keep going back to, such as a map, a family tree or a list of
+characters, and look at it without losing your place. Open the Reader Menu's
+**Location** tab and choose **Pin as Peek Page** on that page; **Unpin Peek Page** removes
+it. Each book has its own pin.
+
+From anywhere in the book, **Go to Peek Page** in the same tab jumps to it, and **Back
+from Peek Page**, Back or the shortcut again returns exactly where you were. Set **Peek
+Page** as a power-button action in **Settings > Controls** to do both with one press. If
+you close the book or the reader sleeps while the peek page is open, it reopens where you
+were reading, not on the peek page.
+
+## Sleep at Chapter End
+
+Read to the end of a chapter, or a few, and let the reader go to sleep there. In the
+Reader Menu's **More** tab, **Sleep at Chapter End** steps through Off, 1 chapter, 2
+chapters and 3 chapters. When you turn into the chapter after the last one counted, the
+reader saves that page and sleeps, so waking it opens the new chapter. The countdown lasts
+until you close the book; turning back or jumping elsewhere does not count chapters.
+
 ## Time Left
 
 CrossInk can show an estimate of the time left in the current chapter or book.

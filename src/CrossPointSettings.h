@@ -302,6 +302,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     // v1.6.0+bookorbit.2 (CrossInk v1.6.1's LIBRARY), then 37 up to v1.6.1+bookorbit.5
     // (CrossInk v2.0.0's BACK_HOME).
     BOOKORBIT_SYNC = 41,
+    // This fork's Peek Page (reader only): jump to the book's pinned page, and back.
+    PEEK_PAGE = 42,
     SHORT_PWRBTN_COUNT
   };
 
@@ -677,6 +679,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t publisherFonts = 1;
   // EPUB section indexing policy. The current chapter keeps its active build.
   uint8_t indexingMethod = defaultIndexingMethod();
+  // "Previously..." recap card (this fork): days a book must be put down before reopening
+  // it shows the card, 0 = off. See src/activities/reader/ReaderRecap.h.
+  static constexpr uint8_t MAX_RECAP_AFTER_DAYS = 30;
+  uint8_t recapAfterDays = 3;
   // Focus Reading - emphasizes the first part of words with bold
   uint8_t focusReadingEnabled = 0;
   // Guide Dots - places a middle dot between words to guide the eye

@@ -4,6 +4,8 @@ Little Library is a personal build of [CrossInk-Bookorbit](https://github.com/ag
 
 **Wi-Fi at Home** (Settings → System, on by default): outside a book the reader joins your saved Wi-Fi in the background and shows a Wi-Fi icon next to the battery. While it shows, the web page, the Calibre plugin and WebDAV answer at http://library.local/, and screens that need Wi-Fi start straight away. It turns off in a book, in sleep, and after 10 minutes without a button press. File Transfer drops Join a Network and Calibre Wireless while it is on, shows OPDS Browser only once a server is saved, and no longer lists the Sync Server rows.
 
+**Reading extras**: a **Previously…** card when you come back to a book after a few days (Settings → Reader → Recap After Time Away), a **Peek Page** you pin from the reader menu's Location tab and open with one press of the power button, and **Sleep at Chapter End** in the menu's More tab. See the [reader features guide](docs/reader-features.md#previously-recap).
+
 > **This is a personal fork of [CrossInk](https://github.com/uxjulia/CrossInk)** that adds [BookOrbit](https://github.com/bookorbit/bookorbit) integration — two-way sync of reading progress, highlights and bookmarks, and a catalog browser for downloading books straight from your own server — plus a working clock on hardware that has no clock chip.
 
 Everything else — fonts, themes, reader features, reading stats, controls, the web server — comes from CrossInk unchanged, with one exception: KOReader Sync is removed to make room (see below). See the [upstream README](https://github.com/uxjulia/CrossInk#readme) for those, and the [docs](./docs/) folder in this repository for the detailed guides.

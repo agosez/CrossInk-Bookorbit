@@ -5304,9 +5304,9 @@ class SimulatorSmokeTest {
                   CrossPointSettings::CHORD_QUICK_ACTIONS) == chordSetting->enumRawValues.end()) {
       fail("Quick Actions is missing from the Power + Up chord setting");
     }
-    // The counts are one past upstream's: this fork's BookOrbit Sync sits after its last action.
+    // The counts are past upstream's: this fork's BookOrbit Sync and Peek Page sit after its last action.
     if (CrossPointSettings::HOME_READER != 36 || CrossPointSettings::SELECT_CHAPTER != 38 ||
-        CrossPointSettings::SHORT_PWRBTN_COUNT != 42 || CrossPointSettings::CHORD_HOME_READER != 32 ||
+        CrossPointSettings::SHORT_PWRBTN_COUNT != 43 || CrossPointSettings::CHORD_HOME_READER != 32 ||
         CrossPointSettings::CHORD_SELECT_CHAPTER != 34 || CrossPointSettings::POWER_CHORD_ACTION_COUNT != 38) {
       fail("Home/Reader changed persisted shortcut IDs or counts");
     }
@@ -5314,6 +5314,7 @@ class SimulatorSmokeTest {
         CrossPointSettings::LONG_MENU_BOOKORBIT_SYNC != 30) {
       fail("BookOrbit Sync changed persisted shortcut IDs without a migration");
     }
+    if (CrossPointSettings::PEEK_PAGE != 42) fail("Peek Page changed its persisted shortcut ID");
     if (QuickActions::actionLabel(CrossPointSettings::HOME_READER) != StrId::STR_HOME_READER) {
       fail("Home/Reader shortcut label mismatch");
     }

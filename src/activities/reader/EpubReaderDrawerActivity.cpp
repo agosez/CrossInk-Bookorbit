@@ -520,9 +520,10 @@ void EpubReaderDrawerActivity::onEnter() {
 #else
   constexpr bool hasKOReaderSync = false;
 #endif
-  const ReaderDrawerCatalog catalog = makeReaderDrawerCatalog(
-      {hasFootnotes, hasDictionary, hasBookmarks, hasClippings, showReadingPaceReset, stablePageCount > 0,
-       !mappedInput.hasTouchHardware(), globalStatsEnabled, bookStatsEnabled, hasKOReaderSync, true});
+  const ReaderDrawerCatalog catalog =
+      makeReaderDrawerCatalog({hasFootnotes, hasDictionary, hasBookmarks, hasClippings, showReadingPaceReset,
+                               stablePageCount > 0, !mappedInput.hasTouchHardware(), globalStatsEnabled,
+                               bookStatsEnabled, hasKOReaderSync, true, true, peekPagePinned, true});
   for (size_t tab = 0; tab < rootRows.size(); ++tab) {
     rootRows[tab].reserve(catalog[tab].count);
     rootRows[tab].assign(catalog[tab].items.begin(), catalog[tab].items.begin() + catalog[tab].count);
@@ -1929,6 +1930,18 @@ void EpubReaderDrawerActivity::activateRow(const RowId row) {
       isBookCompleted = !isBookCompleted;
       closeAndReturn(false, EpubReaderMenuAction::TOGGLE_COMPLETED);
       return;
+    case RowId::PeekPagePin:
+      currentPageIsPeekPage = !currentPageIsPeekPage;
+      closeAndReturn(false, EpubReaderMenuAction::PEEK_PAGE_TOGGLE, !mappedInput.hasTouchHardware());
+      return;
+    case RowId::PeekPageGo:
+      closeAndReturn(false, EpubReaderMenuAction::PEEK_PAGE_GO);
+      return;
+    case RowId::SleepAtChapterEnd:
+      sleepAtChapterEndChapters = static_cast<uint8_t>((sleepAtChapterEndChapters + 1) % 4);
+      if (sleepAtChapterEndChanged) sleepAtChapterEndChanged(readingFeaturesContext, sleepAtChapterEndChapters);
+      requestUpdate();
+      return;
     case RowId::TrackBookStats:
       closeAndReturn(false, EpubReaderMenuAction::TOGGLE_BOOK_STATS_TRACKING, true);
       return;
@@ -3285,6 +3298,12 @@ const char* EpubReaderDrawerActivity::rowLabel(const RowId row) const {
       return tr(STR_INDEXING_METHOD);
     case RowId::ToggleCompleted:
       return isBookCompleted ? tr(STR_MARK_UNFINISHED) : tr(STR_MARK_FINISHED);
+    case RowId::PeekPagePin:
+      return currentPageIsPeekPage ? tr(STR_UNPIN_PEEK_PAGE) : tr(STR_PIN_PEEK_PAGE);
+    case RowId::PeekPageGo:
+      return peekPageOpen ? tr(STR_LEAVE_PEEK_PAGE) : tr(STR_GO_TO_PEEK_PAGE);
+    case RowId::SleepAtChapterEnd:
+      return tr(STR_SLEEP_AT_CHAPTER_END);
     case RowId::TrackBookStats:
       return tr(STR_TRACK_READING_STATS);
     case RowId::Controls:
@@ -3453,6 +3472,11 @@ const char* EpubReaderDrawerActivity::rowValue(const RowId row, char* buffer, co
     case RowId::AutoPageTurn:
       std::snprintf(buffer, bufferSize, "%us", autoPageTurnIntervalSeconds);
       return buffer;
+    case RowId::SleepAtChapterEnd:
+      if (sleepAtChapterEndChapters == 0) return tr(STR_OFF);
+      if (sleepAtChapterEndChapters == 1) return tr(STR_SLEEP_AFTER_ONE_CHAPTER);
+      std::snprintf(buffer, bufferSize, tr(STR_SLEEP_AFTER_CHAPTERS_FORMAT), sleepAtChapterEndChapters);
+      return buffer;
     default:
       return nullptr;
   }
@@ -3486,6 +3510,8 @@ bool EpubReaderDrawerActivity::rowShowsNavigationCaret(const RowId row) const {
   switch (row) {
     case RowId::BookmarkToggle:
     case RowId::ToggleCompleted:
+    case RowId::PeekPagePin:
+    case RowId::PeekPageGo:
     case RowId::Screenshot:
     case RowId::DisplayQr:
     case RowId::Lookup:
