@@ -10,11 +10,11 @@ import re
 import struct
 import time
 import zipfile
-from pathlib import Path
 
-from formats import write_progress_bin
-from server import FRESH_BOOK, admin_book, load_seed, request_json, sim_device
-from sim import HOME_TILE_SYNC, LIBRARY, UI_THEME_BOOKORBIT, SimFs, needs, presses, run_simulator, sd_card, sleep_sync
+from formats import book_listings, write_progress_bin
+from server import (FRESH_BOOK, admin_book, delayed, load_seed, request_json, server_cutting_downloads,
+                    sim_device)
+from sim import HOME_TILE_SYNC, LIBRARY, UI_THEME_BOOKORBIT, SimFs, needs, run_simulator, sd_card, sleep_sync
 
 from .catalog import TO_ALL_BOOKS
 from .home import home_snapshot_shelves
@@ -102,13 +102,15 @@ def scenario_sleep_sync_downloads_missing_books() -> None:
 def scenario_catalog_background_downloads() -> None:
     """In the catalog, Download queues the book and the listing stays usable: two books
     picked one after the other both land where the account's naming template puts them,
-    without the download screen's restart. A third, picked just before leaving the catalog,
-    finishes behind the "Finishing downloads" popup."""
+    without the download screen's restart. A third, picked just before leaving the catalog
+    and slowed down by a stand-in for the server, finishes behind the "Finishing downloads"
+    popup. On another card, Back on that popup cancels a slow download instead."""
     manifest, _ = load_seed()
     server = sim_device(manifest)
-    first_three = [i["id"] for i in server.catalog_page(format="epub", size=3)["items"]]
 
-    with sd_card(manifest, download_folder="/Downloads") as fs:
+    with server_cutting_downloads([None, None, delayed(4)]) as (url, _), \
+            sd_card(manifest, download_folder="/Downloads") as fs:
+        fs.update_bookorbit(serverUrl=url)
         script = ";".join([
             *TO_ALL_BOOKS,
             "16000:CONFIRM",                      # first book -> queued
@@ -119,18 +121,42 @@ def scenario_catalog_background_downloads() -> None:
         ])
         output = run_simulator(fs, input_script=script, choice="none", timeout_s=90)
         assert "Restarting into the download of book" not in output, "a download restarted into its own boot"
+        # The listing's first three rows, as the device listed them (All books' own order).
+        listings = book_listings(fs.list_caches())
+        assert listings and len(listings[0]["items"]) >= 3, "no book listing was cached"
+        first_three = [item["id"] for item in listings[0]["items"][:3]]
         queued = [int(i) for i in re.findall(r"Queued book (\d+) for download", output)]
         assert queued == first_three, f"queued {queued}, the listing's first books are {first_three}"
         done = [int(i) for i in re.findall(r"Background download of book (\d+) done", output)]
         assert sorted(done) == sorted(first_three), f"downloads done: {done}"
         assert "Finishing 1 downloads" in output, "leaving the catalog did not wait for the third book"
-        index = {book_id: path for book_id, path, _ in fs.read_download_index()}
+        assert output.index(f"Background download of book {first_three[2]} done") < \
+            output.index("Exiting activity: BookOrbitCatalogBrowser"), "the catalog closed before the third book was in"
+        index = {book_id: path for book_id, path, _ in fs.read_download_index(url)}
         for book_id in first_three:
             device_path = next(f for f in server.catalog_book_detail(book_id)["files"]
                                if f["format"].lower() == "epub")["devicePath"]
             assert index.get(book_id) == f"/Downloads/{device_path}", \
                 f"book {book_id} is at {index.get(book_id)}, not at the template's {device_path}"
             assert fs.path(index[book_id]).exists(), f"book {book_id} is not on the card"
+
+    with server_cutting_downloads([delayed(8)]) as (url, _), sd_card(manifest, download_folder="/Downloads") as fs:
+        fs.update_bookorbit(serverUrl=url)
+        script = ";".join([
+            *TO_ALL_BOOKS,
+            "16000:CONFIRM",                      # first book -> queued, slow
+            "16300:BACK", "16500:BACK",           # out of the catalog: "Finishing downloads"
+            "18500:BACK",                         # cancels it
+            "30000:QUIT",
+        ])
+        output = run_simulator(fs, input_script=script, choice="none", timeout_s=60)
+        queued = re.search(r"Queued book (\d+) for download", output)
+        assert queued and "Finishing 1 downloads" in output, "leaving the catalog did not wait for the book"
+        assert "Background downloads cancelled" in output, "Back did not cancel the download"
+        assert f"Background download of book {queued.group(1)} failed" in output, "the cancelled download finished"
+        assert not fs.download_index.exists() or \
+            int(queued.group(1)) not in [book_id for book_id, _, _ in fs.read_download_index(url)], \
+            "the cancelled book was indexed"
 
 
 @needs(*PSRAM_SIM_ENVS)
@@ -199,7 +225,11 @@ def scenario_series_next_on_card() -> None:
         one = series_copy(fs, books[55], "/books/Saga/one.epub", "1")
         series_copy(fs, books[56], "/books/Other/three.epub", "3")
         two = series_copy(fs, books[57], "/books/Elsewhere/two.epub", "2")
-        sleep_sync(fs)  # the device scan builds the Library index
+        # The device scan files the library's books where the catalog puts them, then the
+        # next sleep sync's rebuilds the Library index over their new places.
+        moved = dict(re.findall(r"Moved (\S+) -> (.+)", sleep_sync(fs)))
+        one, two = moved.get(one, one).strip(), moved.get(two, two).strip()
+        sleep_sync(fs)
         finished(fs, one)
         output = run_simulator(fs, input_script="9000:CONFIRM:120;16000:QUIT", choice="none", timeout_s=40,
                                wake_into_reader=True)

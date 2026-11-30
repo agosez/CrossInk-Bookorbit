@@ -41,6 +41,9 @@ SIM_ENV = os.environ.get("CROSSINK_SIM_ENV", "simulator")
 # (BookOrbitCatalogBrowserActivity::restartForDownload, FREEINK_MCU_C3 only). The S3
 # profiles, x4-classic-simulator among them, download in place.
 C3_SIM_ENVS = ("simulator", "simulator-X3")
+# The S3 profiles queue a catalog download in the background instead and stay on the
+# listing (BookOrbitBackgroundDownloads, CROSSINK_APP_BACKGROUND_DOWNLOADS).
+RESTARTS_FOR_DOWNLOAD = SIM_ENV in C3_SIM_ENVS
 
 
 class Skip(Exception):
@@ -258,8 +261,9 @@ class SimFs:
     def list_caches(self) -> list[dict]:
         return read_list_caches(self.crosspoint / "bookorbit_lists")
 
-    def read_download_index(self) -> list[tuple[int, str, int]]:
-        return read_download_index(self.download_index, BASE_URL)
+    def read_download_index(self, server_url: str = BASE_URL) -> list[tuple[int, str, int]]:
+        """The download index, kept for server_url (a stand-in's, when serverUrl points at one)."""
+        return read_download_index(self.download_index, server_url)
 
     def write_download_index(self, entries: list[tuple[int, str, int]], version: int) -> None:
         write_download_index(self.download_index, BASE_URL, entries, version)
