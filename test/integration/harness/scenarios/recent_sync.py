@@ -36,7 +36,8 @@ def scenario_sleep_sync_recent_books() -> None:
     peer = peer_device(manifest)
     now = int(time.time())
     peer.put_progress(pulled["hash"], "/body/DocFragment[5]/body/p[1]/text().0", 0.9, timestamp=now)
-    peer.put_progress(pushed["hash"], "/body/DocFragment[1]/body/p[1]/text().0", 0.05, timestamp=now - 3600)
+    # Dated now: the server keeps the newest save, and an earlier run left the device's there.
+    peer.put_progress(pushed["hash"], "/body/DocFragment[1]/body/p[1]/text().0", 0.05, timestamp=now)
 
     with sd_card(manifest) as fs:
         fs.enable_sync_on_sleep()
