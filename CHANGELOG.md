@@ -24,9 +24,13 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - **"Previously…" recap.** Opening a book after 3 or more days away first shows a card with the chapter, how long the book was put down and the last lines read before your page. Any button closes it. It shows once per time away, only for books read on this firmware, and leaves out the time away when the clock is not known. Change the days, or turn it off, in Settings > Reader > Recap After Time Away.
 - **Peek Page.** Pin a page you keep going back to (a map, a cast list) from the reader menu's Location tab, then jump to it and back to exactly where you were. Set **Peek Page** as a power-button action to do both with one press. Each book keeps its own pin.
 - **Sleep at Chapter End**, in the reader menu's More tab: after 1, 2 or 3 chapters, turning into the next chapter saves that page and puts the reader to sleep, so it wakes at the start of the new chapter.
+- **Device PIN** (Settings > System > Device). A 4-digit PIN asked every time the reader is turned on or woken, before your book or Home shows. Up or Right raises the digit, Down or Left lowers it, Confirm moves to the next box, Back steps back. Set it by typing it twice; the same row changes it or turns it off after asking for the current one. Five wrong tries mean a 30-second wait. A forgotten PIN is removed by deleting `.crosspoint/device_pin.bin` from the SD card on a computer: the PIN locks the screens, it does not encrypt the card.
+- **Search** from the BookOrbit Home: a search button sits in the Home page's title row (press Up from the current book to reach it) and opens the Library on its keyboard.
+- **Battery Use** (Settings > System > Device): how much battery the reader uses asleep (per day), awake (per hour) and for each sleep sync, from your recent use. Time on the charger is left out.
 
 ### Changed
 
+- Library search now covers the whole Library, even from Recently Opened, and also matches series names. On the X4 Classic, Right in the Library opens Search straight away; Settings and Refresh Library moved to the end of the Left list.
 - Sync on Sleep no longer leaves a book's position for a manual sync when its rules cannot decide: the newest save wins, comparing BookOrbit's timestamp with the time the reader last moved the position (a new `saved_at.bin` beside the book's progress). A never-synced book with a time missing on one side takes the further position. A position the web reader only re-dated still never pulls the reader back.
 - Sync on Sleep also runs with no book open when the BookOrbit Home theme is in use, so its tile, shelves and stats stay fresh, and when Download Missing Books is on.
 - Joining Wi-Fi at Home sets the clock from the internet each time.

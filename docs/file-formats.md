@@ -1434,6 +1434,43 @@ under it.
 seconds, 8 bytes) the "Previously…" card was last shown for. The card shows again only
 after a newer save. A missing or short file means it has not been shown.
 
+## `/.crosspoint/device_pin.bin`
+
+The Device PIN (Settings > System > Device > Device PIN). Present only while a PIN is set;
+turning the PIN off removes it. **Delete it from a computer to remove a forgotten PIN**:
+the PIN locks the reader's screens, it does not encrypt the card. A file of another length,
+magic or version is ignored (no PIN) and logged.
+
+Binary layout (little-endian), 53 bytes:
+
+- `[0-3]` magic (`uint32_t`, `0x4E495044`, ASCII `DPIN` on disk)
+- `[4]` version (`uint8_t`, 1)
+- `[5-20]` salt (16 random bytes, new each time a PIN is set)
+- `[21-52]` digest (32 bytes): SHA-256 of the salt and the four digits as ASCII, then
+  999 more rounds of SHA-256 over the salt and the previous digest
+
+## `/.crosspoint/battery_usage.bin`
+
+Battery Use (Settings > System > Device > Battery Use). The reader records an event when it
+wakes, goes to sleep, and starts and ends a sleep sync. The time and battery drop between
+two events is one interval: Wake to Sleep is awake, Sleep or sync end to Wake or sync start
+is asleep, and sync start to sync end is one sleep sync. Other pairs, and intervals that saw
+the charger, a rising percentage, an unset clock or more than 30 days, are not kept. The
+screen sums the kept intervals. Delete the file to start the figures over.
+
+Binary layout (little-endian), a 16-byte header then a ring of 128 intervals of 8 bytes:
+
+- `[0-3]` magic (`uint32_t`, `0x45535542`, ASCII `BUSE` on disk)
+- `[4]` version (`uint8_t`, 1)
+- `[5]` last event (`uint8_t`: 1 wake, 2 sleep, 3 sleep sync start, 4 sleep sync end)
+- `[6]` battery percentage at the last event (`uint8_t`)
+- `[7]` charger connected at the last event (`uint8_t`, 0 or 1)
+- `[8-11]` time of the last event (`uint32_t`, UTC epoch seconds)
+- `[12-13]` next ring slot to write (`uint16_t`)
+- `[14-15]` intervals kept (`uint16_t`, at most 128; slots 0 to count-1 are valid)
+- each interval: `uint32_t` seconds, `uint8_t` kind (1 asleep, 2 awake, 3 sleep sync),
+  `uint8_t` percentage points used, `uint16_t` zero
+
 ## `orphaned_clippings.bin`
 
 ### Version 1

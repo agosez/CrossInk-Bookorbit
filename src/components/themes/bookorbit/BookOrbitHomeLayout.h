@@ -56,6 +56,9 @@ Rect cell(const Grid& grid, int column, int row, int columns = 1, int rows = 1);
 // A tile of the Stats page, whose rows are not the grid's (see the definition).
 Rect statsCell(const Grid& grid, int column, int row, int columns = 1);
 
+// The Home page's Search button, in the title row left of the page dots.
+Rect searchButtonRect(const GfxRenderer& renderer, int pageCount);
+
 Rect currentBookTile(const Grid& grid);
 Rect alsoReadingTile(const Grid& grid, bool showStats);
 Rect bookRowRect(const Rect& tile, int rowIndex);

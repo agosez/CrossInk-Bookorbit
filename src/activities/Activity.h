@@ -78,6 +78,10 @@ class Activity {
   // Lists use spatial menu directions; text-selection/keyboard screens keep their own navigation rules.
   virtual bool usesMenuButtonOrientation() const { return !isBookReaderActivity(); }
   virtual bool isHomeActivity() const { return false; }
+  // The Device PIN prompt standing between a wake and the reader (DevicePinActivity).
+  // A sleep from it keeps the last sleep's lastSleepFromReader, and only the sleep,
+  // refresh and light power actions run while it is up.
+  virtual bool isDeviceLock() const { return false; }
   // Wi-Fi at Home joins and serves the web page while this screen is current (HomeWifi).
   // Home and the library, file and settings screens opt in; a book, a network screen
   // and anything that must come first (a PIN prompt) stay out.

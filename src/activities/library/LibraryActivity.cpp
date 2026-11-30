@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <optional>
 
 #include "CrossPointState.h"
 #include "FilenameFontSystem.h"
@@ -81,10 +82,11 @@ bool hasValidGridThumb(const std::string& path, const int width, const int heigh
 }
 }  // namespace
 
-LibraryActivity::LibraryActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
+LibraryActivity::LibraryActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const bool openSearch)
     : Activity("Library", renderer, mappedInput),
       uiTarget(makeUiTarget(renderer)),
-      app(uiTarget, uiTarget.deviceContext()) {}
+      app(uiTarget, uiTarget.deviceContext()),
+      searchOnEnter(openSearch) {}
 
 void LibraryActivity::onEnter() {
   {
@@ -484,6 +486,7 @@ void LibraryActivity::applyFilter() {
   std::string name;
   std::string path;
   std::string cachePath;
+  std::string series;
   std::string combined;
   std::string folded;
   // Blob fields are byte-length-prefixed. Reserve once for the entire scan,
@@ -493,8 +496,9 @@ void LibraryActivity::applyFilter() {
   name.reserve(UINT8_MAX);
   path.reserve(256);
   cachePath.reserve(64);
-  combined.reserve(2 * UINT8_MAX + 1);
-  folded.reserve(2 * UINT8_MAX + 1);
+  series.reserve(UINT8_MAX);
+  combined.reserve(3 * UINT8_MAX + 2);
+  folded.reserve(3 * UINT8_MAX + 2);
   const auto readIndexedPath = [&](const library::ClixRecord& record) {
     if (!folderOffsets) {
       folderOffsets = makeUniqueNoThrow<uint32_t[]>(library::LibraryIndexFile::FOLDER_CHECKPOINT_COUNT);
@@ -528,9 +532,14 @@ void LibraryActivity::applyFilter() {
       break;
     }
     if (!needle.empty()) {
+      // A series name matches too: "dune" finds every book of the Dune series. Indexes
+      // older than format 3 carry no series.
+      if (!index.readSeries(record, series)) series.clear();
       combined.assign(title);
       combined.push_back(' ');
       combined.append(author);
+      combined.push_back(' ');
+      combined.append(series);
       library::foldInto(combined, folded);
     }
     // Only matching books need their completion state read from the SD card.
@@ -641,7 +650,19 @@ void LibraryActivity::openSortPicker(const int selectedIndex) {
                                       StrId::STR_LIBRARY_SERIES,
                                       StrId::STR_LIBRARY_GENRE};
   const bool buttonOnly = !mappedInput.hasTouchHardware();
+  // Button boards: Right opens Search, so Settings and Refresh Library end this list.
+  constexpr int SETTINGS_OPTION = 8;
+  constexpr int REFRESH_OPTION = 9;
   auto onSelect = [this, buttonOnly](const int selected) {
+    if (buttonOnly && selected == SETTINGS_OPTION) {
+      openSettings();
+      return;
+    }
+    if (buttonOnly && selected == REFRESH_OPTION) {
+      refreshLibrary();
+      return;
+    }
+    searchLeftRecent = false;
     if (buttonOnly && selected == 0) {
       descending = !descending;
     } else {
@@ -661,38 +682,60 @@ void LibraryActivity::openSortPicker(const int selectedIndex) {
   if (buttonOnly) {
     const char* options[] = {descending ? "Z-A" : "A-Z", I18N.get(choices[0]), I18N.get(choices[1]),
                              I18N.get(choices[2]),       I18N.get(choices[3]), I18N.get(choices[4]),
-                             I18N.get(choices[5]),       I18N.get(choices[6])};
-    actionPopup.show(tr(STR_LIBRARY_SORT_BY), options, 8, selectedIndex < 0 ? 0 : selectedIndex, std::move(onSelect));
+                             I18N.get(choices[5]),       I18N.get(choices[6]), tr(STR_SETTINGS_SHORT),
+                             tr(STR_LIBRARY_RESCAN)};
+    static_assert(sizeof(options) / sizeof(options[0]) == REFRESH_OPTION + 1, "Library Left list rows");
+    actionPopup.show(tr(STR_LIBRARY_SORT_BY), options, REFRESH_OPTION + 1, selectedIndex < 0 ? 0 : selectedIndex,
+                     std::move(onSelect));
     actionPopup.setDividerAfterOption(0);
   } else {
     actionPopup.show(StrId::STR_LIBRARY_SORT_BY, choices, 7, static_cast<int>(sort), std::move(onSelect));
   }
   if (index.isOpen() && index.header().formatVersion < 4)
-    actionPopup.setDisabledOptions(buttonOnly ? std::vector<bool>{false, false, false, false, false, false, true, true}
-                                              : std::vector<bool>{false, false, false, false, false, true, true});
-  requestUpdate();
-}
-
-void LibraryActivity::openMenu() {
-  static constexpr StrId choices[] = {StrId::STR_SEARCH, StrId::STR_SETTINGS_SHORT, StrId::STR_LIBRARY_RESCAN};
-  actionPopup.show(StrId::STR_MENU, choices, 3, 0, [this](const int selected) {
-    if (selected == 0) openSearch();
-    if (selected == 1) openSettings();
-    if (selected == 2) refreshLibrary();
-  });
+    actionPopup.setDisabledOptions(
+        buttonOnly ? std::vector<bool>{false, false, false, false, false, false, true, true, false, false}
+                   : std::vector<bool>{false, false, false, false, false, true, true});
   requestUpdate();
 }
 
 void LibraryActivity::openSearch() {
+  LOG_INF("LIB", "Library search opened");
+#ifdef SIMULATOR
+  // Integration scenarios cannot type on the keyboard: this text answers it.
+  if (const char* simQuery = std::getenv("CROSSINK_SIM_LIBRARY_QUERY")) {
+    std::optional<RenderLock> lock;
+    if (!RenderLock::heldByCurrentTask()) lock.emplace();
+    setQuery(simQuery);
+    requestUpdate();
+    return;
+  }
+#endif
   openDialog(
       makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_SEARCH), query, 48, InputType::Text),
       [this](const ActivityResult& result) {
         const auto* text = std::get_if<KeyboardResult>(&result.data);
         if (result.isCancelled || !text) return;
-        query = text->text;
-        applyFilter();
-        resetViewport();
+        setQuery(text->text);
       });
+}
+
+void LibraryActivity::setQuery(std::string text) {
+  query = std::move(text);
+  if (!query.empty() && sort == Sort::RecentlyRead) {
+    searchLeftRecent = true;
+    sort = Sort::Title;
+    descending = false;
+    refreshIndexIfNeeded(true);
+  } else if (query.empty() && searchLeftRecent) {
+    searchLeftRecent = false;
+    sort = Sort::RecentlyRead;
+    descending = SETTINGS.librarySortDescending != 0;
+    refreshIndexIfNeeded();
+  } else {
+    applyFilter();
+  }
+  LOG_INF("LIB", "Library search: \"%s\" matches=%d", query.c_str(), rowCount());
+  resetViewport();
 }
 
 void LibraryActivity::refreshLibrary() {
@@ -871,6 +914,11 @@ void LibraryActivity::latchInput() {
 }
 
 void LibraryActivity::loop() {
+  if (searchOnEnter) {
+    searchOnEnter = false;
+    openSearch();
+    return;
+  }
   if (actionPopup.isActive()) {
     pendingInput.clear();
     touchTracking = false;
@@ -954,9 +1002,7 @@ void LibraryActivity::handleInput(const LibraryInputBuffer::Event& input) {
   if (input.type == Type::BackRelease) {
     pendingInput.clear();
     if (!query.empty()) {
-      query.clear();
-      applyFilter();
-      resetViewport();
+      setQuery({});
       requestUpdate();
     } else
       onGoHome();
@@ -1005,7 +1051,7 @@ void LibraryActivity::handleInput(const LibraryInputBuffer::Event& input) {
     }
     if (input.type == Type::RightRelease) {
       pendingInput.clear();
-      openMenu();
+      openSearch();
       return;
     }
   }
@@ -1605,7 +1651,7 @@ void LibraryActivity::render(RenderLock&&) {
   const auto labels =
       mappedInput.mapLabels(mappedInput.withBackArrow(query.empty() ? tr(STR_HOME) : tr(STR_BACK)), confirmLabel,
                             mappedInput.hasTouchHardware() ? tr(STR_DIR_UP) : tr(STR_SORT),
-                            mappedInput.hasTouchHardware() ? tr(STR_DIR_DOWN) : tr(STR_MENU));
+                            mappedInput.hasTouchHardware() ? tr(STR_DIR_DOWN) : tr(STR_SEARCH));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   char footer[32];
   snprintf(footer, sizeof(footer), tr(STR_LIBRARY_FILES_COUNT), static_cast<unsigned>(rowCount()));

@@ -15,6 +15,7 @@
 #include "activities/reader/GlobalReadingStats.h"
 #include "components/UiAppHelpers.h"
 #include "components/icons/bookOrbitHomeIcons.h"
+#include "components/icons/listIcons.h"
 #include "components/icons/streak.h"
 #include "fontIds.h"
 
@@ -32,6 +33,7 @@ using BookOrbitHomeLayout::kIconSize;
 using BookOrbitHomeLayout::kPad;
 using BookOrbitHomeLayout::kRingOutset;
 using BookOrbitHomeLayout::kTileRadius;
+using BookOrbitHomeLayout::searchButtonRect;
 using BookOrbitHomeText::copyInitial;
 
 constexpr int kBookRadius = 12;
@@ -317,6 +319,8 @@ void addStops(const BookOrbitHomePageContext& context, BookOrbitHomeStops& stops
       stops.add(bookRowRect(also, i), 6, 0, Action::OpenCatalogBook, row.remoteArg);
     }
   }
+  // Last, so Up from the current book wraps straight to it.
+  stops.add(searchButtonRect(context.renderer, context.pageCount), 8, 0, Action::OpenSearch);
 }
 
 void draw(const BookOrbitHomePageContext& context) {
@@ -329,7 +333,10 @@ void draw(const BookOrbitHomePageContext& context) {
   } else {
     snprintf(title, sizeof(title), "%s", heading);
   }
-  context.tiles.drawTitleRow(title, context.pageCount, context.currentPage);
+  const Rect search = searchButtonRect(context.renderer, context.pageCount);
+  context.tiles.drawTitleRow(title, context.pageCount, context.currentPage, search.width + 4);
+  drawLucideIcon(context.renderer, icon_search_24, search.x + (search.width - icon_search_24.w) / 2,
+                 search.y + (search.height - icon_search_24.h) / 2);
 
   drawCurrentBook(context, currentBookTile(grid));
   if (model.showStats) {

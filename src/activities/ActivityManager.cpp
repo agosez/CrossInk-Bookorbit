@@ -1098,8 +1098,8 @@ void ActivityManager::goToFileBrowser(std::string path) {
   replaceActivity(std::make_unique<FileBrowserActivity>(renderer, mappedInput, std::move(path)));
 }
 
-void ActivityManager::goToLibrary() {
-  auto library = makeUniqueNoThrow<LibraryActivity>(renderer, mappedInput);
+void ActivityManager::goToLibrary(const bool openSearch) {
+  auto library = makeUniqueNoThrow<LibraryActivity>(renderer, mappedInput, openSearch);
   if (!library) {
     LOG_ERR("ACT", "Cannot allocate Library activity");
     return;
@@ -1382,6 +1382,8 @@ bool ActivityManager::requiresExclusiveStorageLoop() const {
 bool ActivityManager::blocksGlobalInput() const { return currentActivity && currentActivity->blocksGlobalInput(); }
 
 bool ActivityManager::isHomeActivity() const { return currentActivity && currentActivity->name == "Home"; }
+
+bool ActivityManager::isDeviceLock() const { return currentActivity && currentActivity->isDeviceLock(); }
 
 bool ActivityManager::allowsHomeWifi() const {
   if (!currentActivity || !currentActivity->allowsHomeWifi()) return false;
