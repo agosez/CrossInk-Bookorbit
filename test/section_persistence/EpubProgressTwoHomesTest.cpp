@@ -18,8 +18,10 @@ class EpubProgressTwoHomesTest : public testing::Test {
 
 TEST_F(EpubProgressTwoHomesTest, EverySaveReachesBothHomes) {
   ASSERT_TRUE(EpubReaderUtils::saveProgress(epub, 1, 2, 10, 123));
-  EXPECT_EQ(Storage.writeOpens, 2U);
+  // Both homes, then the save time beside the content-keyed one.
+  EXPECT_EQ(Storage.writeOpens, 3U);
   EXPECT_EQ(Storage.bytes("/cache/progress.bin"), Storage.bytes("/state/progress.bin"));
+  EXPECT_EQ(Storage.bytes("/state/saved_at.bin").size(), BookSaveTime::SIZE);
 }
 
 TEST_F(EpubProgressTwoHomesTest, IdenticalSavesWriteNeitherHome) {
@@ -39,7 +41,8 @@ TEST_F(EpubProgressTwoHomesTest, OnlyTheHomeThatFellBehindIsRewritten) {
   Storage.remove("/cache/progress.bin");
   const auto writes = Storage.writeOpens;
   ASSERT_TRUE(EpubReaderUtils::saveProgress(epub, 1, 2, 10, 123));
-  EXPECT_EQ(Storage.writeOpens, writes + 1);
+  // That home, and the save time.
+  EXPECT_EQ(Storage.writeOpens, writes + 2);
   EXPECT_EQ(Storage.bytes("/cache/progress.bin"), Storage.bytes("/state/progress.bin"));
 }
 
