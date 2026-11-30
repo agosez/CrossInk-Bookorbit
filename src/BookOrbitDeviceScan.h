@@ -60,4 +60,9 @@ void prepare(bool (*cancelled)(), const Progress* progress = nullptr);
 // library changed, the files it did not recognise before), then files the recognised books.
 Summary run(bool (*cancelled)(), const Progress* progress = nullptr);
 
+// After the sleep sync's downloads: rebuilds the Library index when it is stale, so the
+// Library opens on the new books without a "Reading card" pass. Offline; polls
+// `cancelled`, and a cancelled build leaves the index marked for rebuilding.
+void refreshLibraryIndex(bool (*cancelled)());
+
 }  // namespace BookOrbitDeviceScan

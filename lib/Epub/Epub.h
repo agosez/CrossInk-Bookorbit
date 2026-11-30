@@ -168,6 +168,9 @@ class Epub {
   const std::string& getLanguage() const;
   // True when parsed EPUB metadata identifies a cover image. Requires load().
   bool hasCoverImage() const;
+  // hasCoverImage(), in a format the thumbnail and cover converters can read (JPEG, PNG,
+  // GIF). Home stops asking for a thumb of any other cover.
+  bool hasDecodableCoverImage() const;
   std::string getCoverBmpPath(bool cropped = false, ImageToneProfile toneProfile = ImageToneProfile::Legacy) const;
   bool generateCoverBmp(bool cropped = false, const GfxRenderer* renderer = nullptr, int readerFontId = 0,
                         ImageToneProfile toneProfile = ImageToneProfile::Legacy) const;

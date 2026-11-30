@@ -1269,6 +1269,12 @@ bool Epub::hasCoverImage() const {
   return bookMetadataCache && bookMetadataCache->isLoaded() && !bookMetadataCache->coreMetadata.coverItemHref.empty();
 }
 
+bool Epub::hasDecodableCoverImage() const {
+  if (!hasCoverImage()) return false;
+  const std::string& href = bookMetadataCache->coreMetadata.coverItemHref;
+  return FsHelpers::hasJpgExtension(href) || FsHelpers::hasPngExtension(href) || FsHelpers::hasGifExtension(href);
+}
+
 std::string Epub::getCoverBmpPath(bool cropped, ImageToneProfile toneProfile) const {
   const auto coverFileName = std::string("cover") + (cropped ? "_crop" : "") + coverToneSuffix(toneProfile);
   return cachePath + "/" + coverFileName + "_v2.bmp";

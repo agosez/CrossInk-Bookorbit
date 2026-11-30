@@ -30,6 +30,7 @@ BookOrbitHomeUi::BookOrbitHomeUi(GfxRenderer& renderer, const MappedInputManager
 
 void BookOrbitHomeUi::begin(const Source& source) {
   showRing = !mappedInput.hasTouch();
+  coverCache.begin();
   // SETTINGS is read here and in render(), never in the model: GCC inlines a store's
   // getInstance(), static constructor and all, into a file that calls it only once,
   // which costs the C3 about 500 bytes of flash per such file.
@@ -50,8 +51,13 @@ void BookOrbitHomeUi::begin(const Source& source) {
 }
 
 BookOrbitHomePageContext BookOrbitHomeUi::pageContext() const {
-  return BookOrbitHomePageContext{renderer,          BookOrbitHomeTiles(renderer), model, layout, showRing,
-                                  stops.pageCount(), stops.currentPageIndex()};
+  return BookOrbitHomePageContext{renderer,
+                                  BookOrbitHomeTiles(renderer, &coverCache),
+                                  model,
+                                  layout,
+                                  showRing,
+                                  stops.pageCount(),
+                                  stops.currentPageIndex()};
 }
 
 Rect BookOrbitHomeUi::coverSlot(const int bookIndex) const {

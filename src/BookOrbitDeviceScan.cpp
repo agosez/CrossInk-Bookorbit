@@ -188,6 +188,13 @@ bool openLibraryIndex(library::LibraryIndexFile& index, bool (*cancelled)(),
 
 }  // namespace
 
+void BookOrbitDeviceScan::refreshLibraryIndex(bool (*cancelled)()) {
+  if (!library::libraryIndexNeedsRefresh()) return;
+  library::LibraryIndexFile index;
+  openLibraryIndex(index, cancelled, nullptr);
+  index.close();
+}
+
 void BookOrbitDeviceScan::prepare(bool (*cancelled)(), const Progress* progress) {
   Storage.remove(WORK_PATH);
   if (!BOOKORBIT_STORE.hasCredentials()) return;

@@ -54,6 +54,8 @@ class HomeActivity final : public Activity {
   std::atomic<int> lyraMenuPageItems{0};
   bool recentsLoading = false;
   bool recentsLoaded = false;
+  // BookOrbit Home: recent books whose thumb this visit already tried to make.
+  uint8_t bookOrbitThumbTried = 0;
   // Set by the BookOrbit theme's first paint; upstream no longer tracks it for its themes.
   bool firstRenderDone = false;
   // Silent restarts keep the panel's previous frame. The first Home paint may
