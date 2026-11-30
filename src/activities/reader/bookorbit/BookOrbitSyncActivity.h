@@ -101,8 +101,9 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncReport
   // The sync that runs behind the sleep screen (NetworkBootTarget::BOOKORBIT_SLEEP_SYNC).
   // Nothing is drawn, so the sleep screen stays on the panel; the whole attempt runs
   // inside the first loop() and ends in deep sleep. With nobody there to answer the choice
-  // screen, progress follows smart sync's rules and is left alone when they cannot
-  // decide. Power is the only input: the press that would wake the device cancels it.
+  // screen, progress follows smart sync's rules, and where they would ask, the newest
+  // save wins (BookOrbitSmartSync::decideNewestSave). Power is the only input: the press that would wake the device
+  // cancels it. With no book open (epubPath empty) it syncs the recent books and the Home alone.
   bool sleepSync = false;
   void runSleepSync();
   // True once the sync has been abandoned for a wake press; the device is rebooting.
@@ -156,6 +157,8 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncReport
   bool touchOverrideActive = false;
 
   void onWifiSelectionComplete(bool success);
+  // Wi-Fi is up: full-speed radio, the font memory handed to the network, the clock from NTP.
+  void prepareNetworkSession();
   void performSync();
   // The reading stats, then the highlights and bookmarks, on the session performSync()
   // opened. False when a wake press ended the sleep sync on the way.

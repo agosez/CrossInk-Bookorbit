@@ -11,6 +11,7 @@
 #include "ProgressRecord.h"
 #include "sync/ProgressBookIterator.h"
 #include "util/BookContentId.h"
+#include "util/BookSaveTime.h"
 #include "util/InPlaceFileWrite.h"
 
 namespace EpubReaderUtils {
@@ -79,14 +80,17 @@ inline bool progressIsFurther(const Progress& a, const Progress& b) {
 // CrossInk reads and writes, so a firmware revert keeps working. When both exist, the
 // further position wins: a detour through stock firmware never rewinds the fork's
 // position, and vice versa. Each home is a pair of slots (ProgressRecord.h).
-inline bool loadProgress(const Epub& epub, Progress& progress, const char* moduleName = "ERS") {
+// bookPath and cachePath: the book's file and its render cache dir (Epub::getCachePath(),
+// or Epub::resolveCachePathForFilePath() for a book that is not loaded).
+inline bool loadProgress(const std::string& bookPath, const std::string& cachePath, Progress& progress,
+                         const char* moduleName = "ERS") {
   Progress pathCopy;
-  const bool hasPathCopy = loadProgressPath(epub.getCachePath() + "/progress.bin", pathCopy, moduleName);
+  const bool hasPathCopy = loadProgressPath(cachePath + "/progress.bin", pathCopy, moduleName);
 
   Progress stateCopy;
   bool hasStateCopy = false;
   // Name-only lookup: reading must not create directories for every book a list renders.
-  const std::string stateDir = BookContentId::bookStateDirName(epub.getPath());
+  const std::string stateDir = BookContentId::bookStateDirName(bookPath);
   if (!stateDir.empty()) {
     hasStateCopy = loadProgressPath(stateDir + "/progress.bin", stateCopy, moduleName);
   }
@@ -104,6 +108,10 @@ inline bool loadProgress(const Epub& epub, Progress& progress, const char* modul
     return true;
   }
   return false;
+}
+
+inline bool loadProgress(const Epub& epub, Progress& progress, const char* moduleName = "ERS") {
+  return loadProgress(epub.getPath(), epub.getCachePath(), progress, moduleName);
 }
 
 // Writes one progress home: the older of its two slots is overwritten in place, and an
@@ -144,10 +152,13 @@ inline bool saveProgress(const Epub& epub, int spineIndex, int pageNumber, int p
   // Lets progress sync find the book from its cache without walking the card.
   if (pathWritten) ProgressBookIterator::rememberPath(epub.getPath(), epub.getCachePath());
   bool stateOk = true;
+  bool stateWritten = false;
   const std::string stateDir = BookContentId::bookStateDir(epub.getPath());
   if (!stateDir.empty()) {
-    stateOk = saveProgressPath(stateDir + "/progress.bin", fields);
+    stateOk = saveProgressPath(stateDir + "/progress.bin", fields, &stateWritten);
   }
+  // The position moved: when, for the syncs where the newest save wins.
+  if (pathWritten || stateWritten) BookSaveTime::recordNow(stateDir);
   return pathOk && stateOk;
 }
 

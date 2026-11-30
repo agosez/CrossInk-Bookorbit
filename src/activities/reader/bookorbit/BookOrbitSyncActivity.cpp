@@ -21,6 +21,7 @@
 #include "BookOrbitDeviceScan.h"
 #include "BookOrbitDownloadIndex.h"
 #include "BookOrbitHomeStore.h"
+#include "BookOrbitRecentBooksSync.h"
 #include "BookOrbitRemotePosition.h"
 #include "BookOrbitStatsUpload.h"
 #include "BookOrbitSyncMarkerFile.h"
@@ -45,6 +46,7 @@
 #include "fontIds.h"
 #include "network/SavedWifiConnect.h"
 #include "util/BookContentId.h"
+#include "util/BookSaveTime.h"
 
 // This file mirrors src/activities/reader/KOReaderSyncActivity.cpp; see that file's
 // comments for the rationale behind the heap/TLS-related steps. Kept as a separate,
@@ -173,9 +175,12 @@ void BookOrbitSyncActivity::saveProgressAndReturn(const CrossPointPosition& posi
     return;
   }
   RecentBookProgress::saveCachedEpubPercent(*epub, position.spineIndex, position.pageNumber, pageCount);
+  const std::string stateDir = BookContentId::bookStateDir(epubPath);
+  // The position here is now the server's save, of the server's date.
+  BookSaveTime::record(stateDir, remoteProgress.timestamp);
   // Manual applies record the marker too, so the history smart sync reads is
   // already there the day the option gets switched on.
-  BookOrbitSyncMarkerFile::write(BookContentId::bookStateDir(epubPath), remoteProgress.timestamp,
+  BookOrbitSyncMarkerFile::write(stateDir, remoteProgress.timestamp,
                                  {position.spineIndex, position.pageNumber, pageCount});
   returnToReader();
 }
@@ -303,12 +308,23 @@ void BookOrbitSyncActivity::runSleepSync() {
   bool wifiConnectedForSleepSync = false;
   if (SavedWifiConnect::connect(&sleepSyncWakeRequested)) {
     wifiConnectedForSleepSync = true;
-    // The whole sync runs synchronously from here, decisions included.
-    onWifiSelectionComplete(true);
+    if (epubPath.empty()) {
+      // No book open: the clock, then the recent books and the Home below.
+      prepareNetworkSession();
+    } else {
+      // The whole sync runs synchronously from here, decisions included.
+      onWifiSelectionComplete(true);
+    }
   } else if (!stopIfWoken()) {
     LOG_INF("BookOrbit", "Sleep sync skipped: no saved network answered");
   }
   syncSession.reset();
+#if CROSSINK_APP_SYNC_RECENT_BOOKS
+  // The other recent books' positions, before the Home draws their progress.
+  if (wifiConnectedForSleepSync && !sleepSyncWakeRequested()) {
+    BookOrbitRecentBooksSync::syncRecentBooks(renderer, epubPath, &sleepSyncWakeRequested);
+  }
+#endif
   // The BookOrbit Home draws from what this boot's network leaves behind. Each step is
   // retried by the next sync, so a wake press can end it anywhere. Its tile dates the
   // snapshot as the last sync: a sync that failed for the book leaves it as it was, or
@@ -339,6 +355,17 @@ bool BookOrbitSyncActivity::stopIfWoken() {
   return true;
 }
 
+void BookOrbitSyncActivity::prepareNetworkSession() {
+  WiFi.setSleep(false);
+  sdFontSystem.releaseForNetwork(renderer);
+  // Capture the pre-NTP clock so WallClock can compute this power era's correction
+  // delta; queued stats stamped before this moment get fixed to exact time below.
+  uint32_t epochBeforeNtp = 0;
+  WallClock::now(epochBeforeNtp);
+  syncTimeWithNTP();
+  WallClock::markNtpSynced(epochBeforeNtp);
+}
+
 bool BookOrbitSyncActivity::consumeInitialConfirmRelease() {
   if (!lockInitialConfirmRelease) {
     return false;
@@ -359,9 +386,6 @@ void BookOrbitSyncActivity::onWifiSelectionComplete(const bool success) {
   }
 
   LOG_DBG("BookOrbit", "WiFi connected, starting sync");
-  WiFi.setSleep(false);
-  sdFontSystem.releaseForNetwork(renderer);
-
   {
     RenderLock lock(*this);
     state = SYNCING;
@@ -369,12 +393,7 @@ void BookOrbitSyncActivity::onWifiSelectionComplete(const bool success) {
   }
   requestUpdate(true);
 
-  // Capture the pre-NTP clock so WallClock can compute this power era's correction
-  // delta; queued stats stamped before this moment get fixed to exact time below.
-  uint32_t epochBeforeNtp = 0;
-  WallClock::now(epochBeforeNtp);
-  syncTimeWithNTP();
-  WallClock::markNtpSynced(epochBeforeNtp);
+  prepareNetworkSession();
   if (stopIfWoken()) return;
 
   setStatus(tr(STR_CALC_HASH));
@@ -604,7 +623,12 @@ bool BookOrbitSyncActivity::decideAutomatically(const BookOrbitSmartSync::Positi
           local.spineIndex, local.pageNumber, remote.spineIndex, remote.pageNumber, remote.pageCount,
           (long long)remoteProgress.timestamp, (long long)lastSync.timestamp, (unsigned)lastSync.spineIndex,
           (unsigned)lastSync.pageNumber, (unsigned)lastSync.pageCount);
-  switch (BookOrbitSmartSync::decide(local, remote, remoteProgress.timestamp, lastSync)) {
+  // Behind the sleep screen nobody answers the choice screen: the newest save wins there.
+  const BookOrbitSmartSync::Decision decision =
+      sleepSync ? BookOrbitSmartSync::decideNewestSave(local, remote, remoteProgress.timestamp,
+                                                       BookSaveTime::read(stateDir), lastSync)
+                : BookOrbitSmartSync::decide(local, remote, remoteProgress.timestamp, lastSync);
+  switch (decision) {
     case BookOrbitSmartSync::Decision::AlreadySynced:
       // Both sides agree; refresh the marker so the next visit still knows
       // whether the server moved in the meantime.

@@ -99,8 +99,8 @@ python3 test/integration/harness/run_scenarios.py
 CI runs the scenarios on `x4-classic-simulator`, Joy's device. Scenarios that only
 apply to some profiles carry `@needs(...)` and print `SKIP` on the others: the catalog
 downloads that restart into a network boot of their own run on the ESP32-C3 profiles
-only (`C3_SIM_ENVS`), and the Wi-Fi at Home scenarios (`home_wifi`) on the ESP32-S3
-ones only.
+only (`C3_SIM_ENVS`), and the Wi-Fi at Home scenarios (`home_wifi`) and the recent
+books' and sync-on-open positions (`recent_sync`) on the ESP32-S3 ones only.
 
 `docker compose ... down -v` resets the server completely; `seed.py` starts
 from a database it recognizes as already seeded without duplicating anything.

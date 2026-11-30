@@ -621,6 +621,18 @@ bool startGlobalBookOrbitSync(const bool networkBootReady, const uint32_t payloa
 
   const std::string epubPath = APP_STATE.openEpubPath;
   if (epubPath.empty() || !FsHelpers::hasEpubExtension(epubPath) || !Storage.exists(epubPath.c_str())) {
+    if (sleepSync) {
+      // No book open: the sleep sync still brings the recent books and the Home up to date.
+      auto syncActivity = makeUniqueNoThrow<BookOrbitSyncActivity>(renderer, mappedInputManager, std::string(), 0, 0, 1,
+                                                                   KOReaderPosition{}, std::string(), std::nullopt,
+                                                                   true, CrossPointSettings::ORIENTATION_COUNT, true);
+      if (!syncActivity) {
+        LOG_ERR("MAIN", "OOM: BookOrbit sleep sync (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+        return false;
+      }
+      activityManager.replaceActivity(std::move(syncActivity));
+      return true;
+    }
     if (networkBootReady) return false;
     LOG_DBG("MAIN", "No syncable EPUB open, opening BookOrbit settings instead");
     activityManager.pushActivity(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInputManager));
@@ -1548,7 +1560,10 @@ static bool shouldSyncBookOrbitBeforeSleep() {
   if (sleepSyncBoot) return false;
   if (!BOOKORBIT_STORE.getSyncOnSleep() || !BOOKORBIT_STORE.hasCredentials()) return false;
   const std::string& bookPath = APP_STATE.openEpubPath;
-  if (bookPath.empty() || !FsHelpers::hasEpubExtension(bookPath) || !Storage.exists(bookPath.c_str())) return false;
+  const bool bookOpen = !bookPath.empty() && FsHelpers::hasEpubExtension(bookPath) && Storage.exists(bookPath.c_str());
+  // With no book open there is still the BookOrbit Home to refresh (and, on the PSRAM
+  // boards, the recent books' positions).
+  if (!bookOpen && !UITheme::hasBookOrbitHome()) return false;
   if (WIFI_STORE.getCredentialCount() == 0) return false;
   const uint16_t battery = powerManager.getBatteryPercentage();
   if (battery < SLEEP_SYNC_MIN_BATTERY_PERCENT && !gpio.isUsbConnected()) {

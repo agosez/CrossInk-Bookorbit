@@ -149,4 +149,23 @@ constexpr Decision decide(const Position& local, const Position& remote, const i
   return Decision::AskConflict;
 }
 
+// The syncs nobody watches (the sleep sync, and the pull as a book opens) have no choice
+// screen to fall back on. Where decide() would ask, the most recent save of a position
+// wins: the server's timestamp against localSavedAt, when this device last moved its own
+// position (BookSaveTime; 0 = not known). A server that was only dated again never pulls
+// this device back (onlyRedated). A book never synced with a date missing on either side
+// goes to the further position. Anything else (a synced book whose local save time is
+// not known) is left for a manual sync.
+constexpr Decision decideNewestSave(const Position& local, const Position& remote, const int64_t remoteTimestamp,
+                                    const int64_t localSavedAt, const Marker& marker) {
+  const Decision byHistory = decide(local, remote, remoteTimestamp, marker);
+  if (byHistory != Decision::AskNoHistory && byHistory != Decision::AskConflict) return byHistory;
+  if (remoteTimestamp > 0 && onlyRedated(remote, marker)) return Decision::UploadLocal;
+  if (remoteTimestamp > 0 && localSavedAt > 0) {
+    return remoteTimestamp > localSavedAt ? Decision::ApplyRemote : Decision::UploadLocal;
+  }
+  if (marker.timestamp <= 0) return isAhead(local, remote) ? Decision::UploadLocal : Decision::ApplyRemote;
+  return byHistory;
+}
+
 }  // namespace BookOrbitSmartSync

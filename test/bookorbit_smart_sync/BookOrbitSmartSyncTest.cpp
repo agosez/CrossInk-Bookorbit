@@ -11,6 +11,7 @@
 namespace {
 
 using BookOrbitSmartSync::decide;
+using BookOrbitSmartSync::decideNewestSave;
 using BookOrbitSmartSync::Decision;
 using BookOrbitSmartSync::makeMarker;
 using BookOrbitSmartSync::Marker;
@@ -228,4 +229,41 @@ TEST(BookOrbitSmartSyncMarker, APositionItCannotHoldIsRecordedAsADateAlone) {
   ASSERT_TRUE(unknownCount.hasPosition());
   EXPECT_EQ(unknownCount.pageCount, 1);
   EXPECT_EQ(makeMarker(kLastSync, {3, 4, 90000}).pageCount, UINT16_MAX);
+}
+
+TEST(BookOrbitSmartSyncNewestSave, FollowsTheHistoryWhenItDecides) {
+  const Marker marker = makeMarker(kLastSync, {5, 12, 30});
+  EXPECT_EQ(decideNewestSave({5, 12, 30}, {5, 12, 30}, kLater, 0, marker), Decision::AlreadySynced);
+  EXPECT_EQ(decideNewestSave({5, 12, 30}, {7, 0, 28}, kLater, kLater + 60, marker), Decision::ApplyRemote);
+  EXPECT_EQ(decideNewestSave({6, 2, 25}, {5, 12, 28}, kLastSync, 0, marker), Decision::UploadLocal);
+}
+
+TEST(BookOrbitSmartSyncNewestSave, TheNewerSaveWinsAConflict) {
+  const Marker marker = makeMarker(kLastSync, {3, 0, 20});
+  // Both read on past the last sync, this device the furthest. The other reader saved last.
+  EXPECT_EQ(decideNewestSave({8, 0, 20}, {6, 0, 20}, kLater + 60, kLater, marker), Decision::ApplyRemote);
+  // This device saved last.
+  EXPECT_EQ(decideNewestSave({8, 0, 20}, {6, 0, 20}, kLater, kLater + 60, marker), Decision::UploadLocal);
+}
+
+TEST(BookOrbitSmartSyncNewestSave, ANeverSyncedBookGoesByDatesThenByTheFurtherPosition) {
+  EXPECT_EQ(decideNewestSave({2, 0, 20}, {8, 0, 20}, kLater, kLater + 60, Marker{}), Decision::UploadLocal);
+  EXPECT_EQ(decideNewestSave({8, 0, 20}, {2, 0, 20}, kLater + 60, kLater, Marker{}), Decision::ApplyRemote);
+  // A date missing on one side: the further position.
+  EXPECT_EQ(decideNewestSave({2, 0, 20}, {8, 0, 20}, kLater, 0, Marker{}), Decision::ApplyRemote);
+  EXPECT_EQ(decideNewestSave({8, 0, 20}, {2, 0, 20}, 0, kLater, Marker{}), Decision::UploadLocal);
+  EXPECT_EQ(decideNewestSave({8, 0, 20}, {2, 0, 20}, 0, 0, Marker{}), Decision::UploadLocal);
+}
+
+TEST(BookOrbitSmartSyncNewestSave, AServerOnlyDatedAgainNeverPullsThisDeviceBack) {
+  // This device went back to the start of the synced chapter after the last sync, and the
+  // web reader opened the book where that sync left it: a newer server date that says nothing.
+  const Marker marker = makeMarker(kLastSync, {5, 12, 30});
+  EXPECT_EQ(decideNewestSave({5, 0, 30}, {5, 12, 30}, kLater + 600, kLater, marker), Decision::UploadLocal);
+}
+
+TEST(BookOrbitSmartSyncNewestSave, ASyncedBookWithoutALocalSaveTimeIsLeftAlone) {
+  const Marker marker = makeMarker(kLastSync, {2, 0, 1});
+  EXPECT_EQ(decideNewestSave({4, 0, 1}, {3, 0, 1}, kLater, 0, marker), Decision::AskConflict);
+  EXPECT_EQ(decideNewestSave({4, 0, 1}, {0, 0, 1}, kLater, 0, makeMarker(kLastSync, {3, 0, 1})), Decision::AskConflict);
 }
