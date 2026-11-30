@@ -4,7 +4,10 @@
 
 #if CROSSINK_APP_HOME_WIFI
 
+#include <string>
+
 class Activity;
+class GfxRenderer;
 
 // Wi-Fi at Home (Settings > System > Wi-Fi at Home, SETTINGS.wifiAtHome).
 //
@@ -31,6 +34,10 @@ void onUserInput();
 void onActivityEntering(const Activity& activity);
 // Sleep, or a book: the web page and the radio off. The next opted-in screen rejoins.
 void stop();
+// A book is about to open: while connected, the book's BookOrbit position is pulled
+// first and taken when that save is the newer one, so the reader opens there. Blocks for
+// the request; the radio goes off right after, as the reader becomes current.
+void beforeOpeningBook(GfxRenderer& renderer, const std::string& path);
 // Settings > System > Wi-Fi Networks closed after a manual join. True when Wi-Fi at Home
 // takes the connection over, so the caller leaves the radio on.
 bool keepManualConnection();

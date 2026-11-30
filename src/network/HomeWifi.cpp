@@ -4,12 +4,14 @@
 
 #include <Arduino.h>
 #include <Logging.h>
+#include <TrustedTime.h>
 #include <WiFi.h>
 
 #include <algorithm>
 #include <string>
 #include <vector>
 
+#include "BookOrbitCredentialStore.h"
 #include "CrossPointSettings.h"
 #include "HomeWebServer.h"
 #include "SavedWifiConnect.h"
@@ -17,6 +19,7 @@
 #include "WifiUtils.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
+#include "activities/reader/bookorbit/BookOrbitRecentBooksSync.h"
 
 namespace {
 // SavedWifiConnect's figures for one join and one scan.
@@ -98,6 +101,8 @@ void connected() {
   backoffMs = FIRST_BACKOFF_MS;
   setState(State::Connected);
   LOG_INF("HOMEWIFI", "Joined %s (%s)", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+  // Save times decide which position wins a sync: keep the clock right on every join.
+  trustedtime::startSync();
 }
 
 // The next candidate, then the scan once the first ones are used up.
@@ -283,6 +288,18 @@ bool HomeWifi::keepManualConnection() {
   if (!SETTINGS.wifiAtHome || !hasActiveStationWifiConnection()) return false;
   connected();
   return true;
+}
+
+void HomeWifi::beforeOpeningBook(GfxRenderer& renderer, const std::string& path) {
+  if (!isConnected() || !BOOKORBIT_STORE.hasCredentials()) return;
+  // The web page's buffers go back to the heap before the TLS session takes its share.
+  HomeWebServer::stop();
+#if CROSSINK_APP_SYNC_RECENT_BOOKS
+  BookOrbitRecentBooksSync::pullBeforeOpening(renderer, path);
+#else
+  (void)renderer;
+  (void)path;
+#endif
 }
 
 bool HomeWifi::isConnected() { return state == State::Connected && lostSince == 0; }

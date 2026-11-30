@@ -1239,6 +1239,10 @@ void ActivityManager::goToReader(std::string path, const bool suppressBackReleas
   // heap-backed strings. Home reloads them lazily when it becomes active.
   OPDS_STORE.release();
 #endif
+#if CROSSINK_APP_HOME_WIFI
+  // Sync on open: the position comes down before the reader reads it.
+  HomeWifi::beforeOpeningBook(renderer, path);
+#endif
   replaceActivity(std::make_unique<ReaderActivity>(renderer, mappedInput, std::move(path), suppressBackRelease,
                                                    allowFastInitialRefresh, cleanImageBaseOnEntry, keepWakeFrame));
 }
