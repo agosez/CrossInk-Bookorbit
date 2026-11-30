@@ -208,3 +208,44 @@ def scenario_sleep_sync_failure_keeps_home() -> None:
         assert "Restarting into the BookOrbit sleep sync" in output, "sleep did not hand over to the sleep sync"
         assert "Sleep sync over (state=%d)" % BOOKORBIT_SYNC_FAILED in output, "the sleep sync did not fail"
         assert home_snapshot_header(fs) is None, "a failed sleep sync wrote a Home snapshot"
+
+
+def scenario_home_menu_back_returns_to_menu() -> None:
+    """Under the BookOrbit theme, Back from a screen opened from the Home menu lands on that
+    menu with the entry still selected, and Back again closes the menu onto Home. Two runs
+    from a boot with no open book. The Library, its first entry, returns in place. The
+    BookOrbit catalog, its third entry, restarts the reader on the way out: the entry rides
+    through that restart."""
+    manifest, _ = load_seed()
+    with sd_card(manifest) as fs:
+        fs.write_settings(uiTheme=UI_THEME_BOOKORBIT)
+        script = ";".join([
+            "3000:BACK:120",                         # Home -> the menu, on its first entry
+            "4500:CONFIRM:120",                      # Library
+            "8000:BACK:120",                         # back to the menu, on Library
+            "10000:BACK:120",                        # the menu closes onto Home
+            "11500:QUIT",
+        ])
+        output = run_simulator(fs, input_script=script, choice="none", timeout_s=30)
+        assert "Menu entry 0 opened" in output, "the menu did not open the Library"
+        opened = output.index("Menu entry 0 opened")
+        assert "Back to the menu on entry 0" in output[opened:], "Back from the Library did not reopen the menu"
+        returned = output.index("Back to the menu on entry 0", opened)
+        assert "Menu closed" in output[returned:], "Back on the reopened menu did not close it"
+
+        script = ";".join([
+            "3000:BACK:120",                         # Home -> the menu
+            "4000:DOWN:120", "4500:DOWN:120",        # Library, Browse Files, BookOrbit
+            "5500:CONFIRM:120",                      # the catalog
+            "14000:BACK:120",                        # Back on its root leaves it, by a restart
+            "30000:QUIT",                            # only reached if no restart dropped it
+        ])
+        output = run_simulator(fs, input_script=script, choice="none", timeout_s=60,
+                               after_reboot_script="6000:BACK:120;8000:QUIT")
+        assert "Menu entry 2 opened" in output, "the menu's third entry did not open (is it still BookOrbit?)"
+        opened = output.index("Menu entry 2 opened")
+        assert any("sections" in c for c in fs.list_caches()), "the catalog never loaded its root"
+        assert "Back to the menu on entry 2" in output[opened:], \
+            "Back from the catalog did not reopen the menu on BookOrbit after the restart"
+        returned = output.index("Back to the menu on entry 2", opened)
+        assert "Menu closed" in output[returned:], "Back on the reopened menu did not close it"

@@ -338,6 +338,30 @@ HomeMenuAction homeActionForInitialMenuItem(HomeMenuItem item) {
   }
 }
 
+// The entry Back from the screen an action opens returns to (see
+// ActivityManager::setHomeMenuReturn); NONE for the entries that open over Home.
+HomeMenuItem menuReturnForAction(const HomeMenuAction action) {
+  switch (action) {
+    case HomeMenuAction::BrowseFiles:
+      return HomeMenuItem::FILE_BROWSER;
+    case HomeMenuAction::Library:
+      return HomeMenuItem::LIBRARY;
+    case HomeMenuAction::BookOrbitCatalog:
+      return HomeMenuItem::BOOKORBIT_BROWSER;
+    case HomeMenuAction::Plugins:
+      return HomeMenuItem::PLUGINS;
+    case HomeMenuAction::FileTransfer:
+      return HomeMenuItem::FILE_TRANSFER;
+    case HomeMenuAction::Settings:
+      return HomeMenuItem::SETTINGS_MENU;
+    case HomeMenuAction::ReadingStats:
+    case HomeMenuAction::Bookmarks:
+    case HomeMenuAction::ContinueReading:
+      return HomeMenuItem::NONE;
+  }
+  return HomeMenuItem::NONE;
+}
+
 int findMenuActionIndex(const HomeMenuEntries& items, HomeMenuAction action) {
   for (int i = 0; i < items.size(); ++i) {
     if (items[i].action == action) {
@@ -347,9 +371,10 @@ int findMenuActionIndex(const HomeMenuEntries& items, HomeMenuAction action) {
   return -1;
 }
 
-// The Minimal and BookOrbit menu reopens on the entry last opened from it, in RAM only: a
-// restart, such as the C3's into the BookOrbit catalog, starts it over on the first entry.
-// That menu never holds Continue Reading, which stands for "none yet".
+// The Minimal and BookOrbit menu reopens on the entry last opened from it, in RAM only. A
+// restart on the way back from that entry's screen keeps it through the Home menu return
+// (ActivityManager::setHomeMenuReturn), which sets it again; any other restart starts it
+// over on the first entry. That menu never holds Continue Reading, which stands for "none yet".
 HomeMenuAction lastMinimalMenuAction = HomeMenuAction::ContinueReading;
 
 // The BookOrbit theme draws its own Home; should that UI fail to allocate, it is Minimal.
@@ -937,10 +962,21 @@ void HomeActivity::onEnter() {
     }
   }
 
-  if (usesMinimalHomeInteraction() && initialMenuItem == HomeMenuItem::PLUGINS && hasPlugins) {
-    minimalMenuOpen = true;
+  // Back from a screen opened from the menu: the menu again, on that entry; Back there goes
+  // Home. Plugins also asks for its entry directly (goHome(PLUGINS)).
+  HomeMenuItem reopenMenuOn = activityManager.takeHomeMenuReturn();
+  if (reopenMenuOn == HomeMenuItem::NONE && initialMenuItem == HomeMenuItem::PLUGINS) {
+    reopenMenuOn = HomeMenuItem::PLUGINS;
+  }
+  if (usesMinimalHomeInteraction() && reopenMenuOn != HomeMenuItem::NONE) {
     const auto menuItems = buildMinimalMenuItems(hasPlugins, hasReadingStats, hasBookmarks, hasClippings);
-    minimalMenuIndex = findMenuActionIndex(menuItems, HomeMenuAction::Plugins);
+    const int menuIndex = findMenuActionIndex(menuItems, homeActionForInitialMenuItem(reopenMenuOn));
+    if (menuIndex >= 0) {
+      minimalMenuOpen = true;
+      minimalMenuIndex = menuIndex;
+      lastMinimalMenuAction = menuItems[menuIndex].action;
+      LOG_INF("HOME", "Back to the menu on entry %d", menuIndex);
+    }
   }
 
   if (isCarouselTheme && hasValidCarouselDiskCache(recentBooks, renderer, getHighlightedBookIndex())) {
@@ -1743,6 +1779,8 @@ void HomeActivity::loop() {
 
       auto activateMinimalMenuAction = [this, &menuItems]() {
         lastMinimalMenuAction = menuItems[minimalMenuIndex].action;
+        activityManager.setHomeMenuReturn(menuReturnForAction(lastMinimalMenuAction));
+        LOG_INF("HOME", "Menu entry %d opened", minimalMenuIndex);
         switch (menuItems[minimalMenuIndex].action) {
           case HomeMenuAction::BrowseFiles:
             onFileBrowserOpen();
@@ -1808,6 +1846,7 @@ void HomeActivity::loop() {
       if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
         minimalMenuOpen = false;
         minimalHomeNavIndex = -1;
+        LOG_INF("HOME", "Menu closed");
         requestUpdate();
         return;
       }

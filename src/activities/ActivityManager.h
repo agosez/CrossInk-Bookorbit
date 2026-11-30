@@ -55,6 +55,11 @@ struct LiveLightSwipeState {
 enum class RequestUpdateResult { Rendered, Rejected };
 enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, BOOKORBIT_BROWSER, FILE_TRANSFER, SETTINGS_MENU, PLUGINS };
 
+// A HomeMenuItem stored as a number (a silent-restart payload): NONE for anything out of range.
+constexpr HomeMenuItem homeMenuItemFromValue(const uint32_t value) {
+  return value <= static_cast<uint32_t>(HomeMenuItem::PLUGINS) ? static_cast<HomeMenuItem>(value) : HomeMenuItem::NONE;
+}
+
 /**
  * ActivityManager
  *
@@ -110,6 +115,9 @@ class ActivityManager {
   // is intentionally not persisted as recent-book order.
   std::string preferredHomeBookPath;
   bool returningHomeThroughSettings = false;
+
+  // The Home menu entry the screen on display was opened from (see setHomeMenuReturn()).
+  HomeMenuItem homeMenuReturn = HomeMenuItem::NONE;
 
   // Task to render and display the activity
   TaskHandle_t renderTaskHandle = nullptr;
@@ -199,6 +207,20 @@ class ActivityManager {
   void goToCrashReport();
   void goHome(HomeMenuItem initialMenuItem = HomeMenuItem::NONE,
               HalDisplay::RefreshMode initialRefreshMode = HalDisplay::FAST_REFRESH);
+
+  // Back from a screen opened from the Home menu (Library, Browse Files, BookOrbit, File
+  // Transfer, Settings, Plugins) lands on that menu with the entry still selected, and Back
+  // there goes Home. The menu sets the entry as it opens it; Home takes it when it opens.
+  // Opening a book or going to sleep clears it, so leaving a book still goes Home. It rides
+  // through silent restarts in their payload (SILENT_RESTART_HOME_MENU_*), since the
+  // catalog, Plugins and the network screens restart on the way in or out.
+  void setHomeMenuReturn(const HomeMenuItem item) { homeMenuReturn = item; }
+  HomeMenuItem homeMenuReturnItem() const { return homeMenuReturn; }
+  HomeMenuItem takeHomeMenuReturn() {
+    const HomeMenuItem item = homeMenuReturn;
+    homeMenuReturn = HomeMenuItem::NONE;
+    return item;
+  }
 
   // This will move current activity to stack instead of deleting it
   void pushActivity(std::unique_ptr<Activity>&& activity);
