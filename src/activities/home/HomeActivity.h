@@ -169,6 +169,7 @@ class HomeActivity final : public Activity {
         initialRefreshMode(initialRefreshModeValue),
         initialMenuItem(initialMenuItemValue),
         initialBookPath(std::move(initialBookPathValue)) {}
+  bool allowsHomeWifi() const override { return true; }
   void onEnter() override;
   void onExit() override;
   void loop() override;

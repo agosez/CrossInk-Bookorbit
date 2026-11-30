@@ -63,6 +63,7 @@
 #include "components/UiAppHelpers.h"
 #include "components/icons/frontlightHeaderIcons.h"
 #include "fontIds.h"
+#include "network/HomeWifi.h"
 #include "util/DictionaryRegistry.h"
 #include "util/FrontlightSchedule.h"
 
@@ -1651,6 +1652,10 @@ void SettingsActivity::toggleCurrentSetting() {
                                  // Settings only manages credentials; no parent needs the connection.
                                  // Cancelled selections already stop WiFi in the picker.
                                  if (WiFi.getMode() == WIFI_MODE_NULL) return;
+#if CROSSINK_APP_HOME_WIFI
+                                 // With Wi-Fi at Home on, the network joined here stays up.
+                                 if (HomeWifi::keepManualConnection()) return;
+#endif
                                  WiFi.disconnect(false);
                                  delay(30);
                                  if (!WiFi.mode(WIFI_OFF)) {

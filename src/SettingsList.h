@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "AppCapabilities.h"
 #include "BookOrbitCredentialStore.h"
 #include "CrossPointSettings.h"
 #include "DeviceCapabilities.h"
@@ -622,10 +623,9 @@ inline SettingInfo buildSideButtonActionSetting(const StrId nameId, uint8_t Cros
 // The count is this fork's: upstream's 112 common entries less its five two-finger and
 // eight Sync Server account entries, plus the seven BookOrbit ones and the clock latch
 // toggle. Publisher Fonts is compiled only on
-// scalable-font builds; ten entries (nine two-finger and edge gestures, and Word Hold
-// Action) only for touch devices; the eight Sync Server account entries only with its
-// build switch; Two-tone Text AA only on the EEGO A4.
-// getBaseSettingsCapacity() adds the four persisted IMU entries and the slide switch.
+// scalable-font builds; Wi-Fi at Home only on the PSRAM boards; ten entries (nine two-finger and edge gestures, and
+// Word Hold Action) only for touch devices; the eight Sync Server account entries only with its build switch; Two-tone
+// Text AA only on the EEGO A4. getBaseSettingsCapacity() adds the four persisted IMU entries and the slide switch.
 #if CROSSINK_APP_CAP_KOREADER_SYNC
 inline constexpr size_t BASE_SETTINGS_KOREADER_ENTRIES = 8;
 #else
@@ -641,9 +641,10 @@ inline constexpr size_t BASE_SETTINGS_EEGO_ENTRIES = 1;
 #else
 inline constexpr size_t BASE_SETTINGS_EEGO_ENTRIES = 0;
 #endif
+inline constexpr size_t BASE_SETTINGS_HOME_WIFI_ENTRIES = CROSSINK_APP_HOME_WIFI ? 1 : 0;
 inline constexpr size_t BASE_SETTINGS_CAPACITY = 107 + BASE_SETTINGS_SCALABLE_FONT_ENTRIES +
                                                  (CROSSINK_APP_CAP_TOUCH ? 10 : 0) + BASE_SETTINGS_KOREADER_ENTRIES +
-                                                 BASE_SETTINGS_EEGO_ENTRIES;
+                                                 BASE_SETTINGS_EEGO_ENTRIES + BASE_SETTINGS_HOME_WIFI_ENTRIES;
 
 #if FREEINK_DEVICE_PICCO
 inline constexpr size_t SLIDE_SWITCH_SETTINGS_COUNT = 1;
@@ -1160,13 +1161,16 @@ inline std::vector<SettingInfo> buildDisplaySleepSettingsList(const std::vector<
 
 inline std::vector<SettingInfo> buildSystemSettingsParentList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> systemSettings;
-  // Upstream's twelve, plus BookOrbit Sync and Include Release Candidates.
+  // Upstream's twelve, plus BookOrbit Sync and Wi-Fi at Home.
   systemSettings.reserve(14);
   systemSettings.push_back(SettingInfo::Submenu(StrId::STR_SYSTEM_DEVICE, SettingAction::SystemDevice));
   systemSettings.push_back(SettingInfo::Submenu(StrId::STR_SYSTEM_FILES_CACHE, SettingAction::SystemFilesCache));
   systemSettings.push_back(SettingInfo::Submenu(StrId::STR_READING_STATS, SettingAction::SystemReadingStats));
   systemSettings.push_back(SettingInfo::Submenu(StrId::STR_SYSTEM_ADVANCED, SettingAction::SystemAdvanced));
   systemSettings.push_back(SettingInfo::Action(StrId::STR_WIFI_NETWORKS, SettingAction::Network));
+#if CROSSINK_APP_HOME_WIFI
+  addSettingByName(systemSettings, allSettings, StrId::STR_WIFI_AT_HOME);
+#endif
 #if CROSSINK_APP_CAP_KOREADER_SYNC
   systemSettings.push_back(SettingInfo::Action(StrId::STR_SYNC_SERVER, SettingAction::KOReaderSync));
 #endif

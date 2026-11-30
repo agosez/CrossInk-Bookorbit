@@ -717,6 +717,10 @@ void CrossPointWebServer::stop() {
   LOG_DBG("WEB", "[MEM] Free heap final: %d bytes", ESP.getFreeHeap());
 }
 
+bool CrossPointWebServer::isTransferInProgress() const {
+  return running && (wsUploadInProgress || upload.file || fontUpload.file || pluginFsUpload.file.isOpen());
+}
+
 void CrossPointWebServer::handleClient() {
   static unsigned long lastDebugPrint = 0;
 

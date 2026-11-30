@@ -23,6 +23,7 @@ class SavedItemsHomeActivity final : public Activity {
  public:
   SavedItemsHomeActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
+  bool allowsHomeWifi() const override { return true; }
   void onEnter() override;
   void onExit() override;
   void loop() override;

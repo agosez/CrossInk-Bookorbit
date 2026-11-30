@@ -78,6 +78,10 @@ class Activity {
   // Lists use spatial menu directions; text-selection/keyboard screens keep their own navigation rules.
   virtual bool usesMenuButtonOrientation() const { return !isBookReaderActivity(); }
   virtual bool isHomeActivity() const { return false; }
+  // Wi-Fi at Home joins and serves the web page while this screen is current (HomeWifi).
+  // Home and the library, file and settings screens opt in; a book, a network screen
+  // and anything that must come first (a PIN prompt) stay out.
+  virtual bool allowsHomeWifi() const { return false; }
   // The open book uses its vertical swipe actions across the entire page;
   // dialogs and lists retain their normal edge or scroll gestures.
   virtual bool usesFullScreenReaderVerticalSwipes() const { return false; }

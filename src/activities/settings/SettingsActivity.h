@@ -387,6 +387,7 @@ class SettingsActivity final : public Activity {
   SettingAction simulatorActiveSubmenu() const { return activeSubmenu; }
   bool simulatorLanguageDownloadsOpen() const { return languageDownloadsOpen && optionPopup.isActive(); }
 #endif
+  bool allowsHomeWifi() const override { return true; }
   void onEnter() override;
   void onExit() override;
   void loop() override;

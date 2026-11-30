@@ -51,6 +51,7 @@
 #include "home/RecentBookProgress.h"
 #include "library/LibraryActivity.h"
 #include "network/CrossPointWebServerActivity.h"
+#include "network/HomeWifi.h"
 #include "network/NearbyBookTransferActivity.h"
 #include "network/NearbyStatsSyncActivity.h"
 #include "network/UsbDriveActivity.h"
@@ -686,6 +687,11 @@ void ActivityManager::processPendingActivities() {
         // any parent (including Settings) before its first measurement/redraw.
         filenameFontSystem.ensureLoaded(renderer);
 
+#if CROSSINK_APP_HOME_WIFI
+        // A parent that runs its own network gets port 80 back before its result
+        // handler can start a server; a book underneath turns the radio off.
+        HomeWifi::onActivityEntering(*currentActivity);
+#endif
         if (closedFrontlightPanel) currentActivity->onFrontlightPanelClosed();
 
         // Handle result if necessary
@@ -951,6 +957,9 @@ void ActivityManager::exitActivity(const RenderLock& lock) {
 }
 
 void ActivityManager::enterCurrentActivity() {
+#if CROSSINK_APP_HOME_WIFI
+  HomeWifi::onActivityEntering(*currentActivity);
+#endif
   {
     RenderLock lock;
     mappedInput.setMenuMode(currentActivity->usesMenuButtonOrientation());
@@ -1350,7 +1359,12 @@ void ActivityManager::popActivity() {
   pendingAction = PendingAction::Pop;
 }
 
-bool ActivityManager::preventAutoSleep() const { return currentActivity && currentActivity->preventAutoSleep(); }
+bool ActivityManager::preventAutoSleep() const {
+#if CROSSINK_APP_HOME_WIFI
+  if (HomeWifi::keepsDeviceAwake()) return true;
+#endif
+  return currentActivity && currentActivity->preventAutoSleep();
+}
 
 bool ActivityManager::requiresExclusiveStorageLoop() const {
   return currentActivity && currentActivity->requiresExclusiveStorageLoop();
@@ -1359,6 +1373,12 @@ bool ActivityManager::requiresExclusiveStorageLoop() const {
 bool ActivityManager::blocksGlobalInput() const { return currentActivity && currentActivity->blocksGlobalInput(); }
 
 bool ActivityManager::isHomeActivity() const { return currentActivity && currentActivity->name == "Home"; }
+
+bool ActivityManager::allowsHomeWifi() const {
+  if (!currentActivity || !currentActivity->allowsHomeWifi()) return false;
+  return std::none_of(stackActivities.begin(), stackActivities.end(),
+                      [](const std::unique_ptr<Activity>& activity) { return activity->isBookReaderActivity(); });
+}
 
 bool ActivityManager::canSyncOpenEpubOverUsb() const {
   return pendingAction == PendingAction::None && currentActivity && currentActivity->isEpubReaderActivity();
@@ -1515,7 +1535,13 @@ void ActivityManager::endGlobalSettingsEdit() {
   if (auto* reader = findEpubReader()) reader->onFrontlightGlobalSettingsClosed();
 }
 
-bool ActivityManager::skipLoopDelay() const { return currentActivity && currentActivity->skipLoopDelay(); }
+bool ActivityManager::skipLoopDelay() const {
+#if CROSSINK_APP_HOME_WIFI
+  // A file arriving at the web page is read at full speed, as on the File Transfer screen.
+  if (HomeWifi::keepsDeviceAwake()) return true;
+#endif
+  return currentActivity && currentActivity->skipLoopDelay();
+}
 
 uint8_t ActivityManager::inputPollDelayMs() const { return currentActivity ? currentActivity->inputPollDelayMs() : 10; }
 
