@@ -19,7 +19,8 @@
 
 class LibraryActivity final : public Activity {
  public:
-  LibraryActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  // openSearch: open on the search keyboard, as Home's Search does.
+  LibraryActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool openSearch = false);
   bool allowsHomeWifi() const override { return true; }
   void onEnter() override;
   void onExit() override;
@@ -103,6 +104,12 @@ class LibraryActivity final : public Activity {
   bool pendingCacheDeletedFeedback = false;
   unsigned long cacheDeletedFeedbackShowTime = 0;
   std::string query;
+  // Set until the first loop() opens the search keyboard (Home's Search).
+  bool searchOnEnter = false;
+  // Search covers the whole Library. Recently Opened lists only the recent books, so a
+  // search started there shows its matches by title, and clearing it goes back.
+  bool searchLeftRecent = false;
+  void setQuery(std::string text);
   // Searches and filters keep one bit per indexed book plus a running count per
   // 256-book block: about 4 KiB at the format ceiling, where a u16 per match
   // would need 64 KiB of contiguous C3 heap. Bits are positions in filterOrder.
@@ -173,7 +180,6 @@ class LibraryActivity final : public Activity {
   void reloadAfterBookAction();
   void openBook(int row);
   void openSortPicker(int selectedIndex = -1);
-  void openMenu();
   void refreshLibrary();
   void openSearch();
   void openSettings();

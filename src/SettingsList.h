@@ -1202,8 +1202,13 @@ inline std::vector<SettingInfo> buildSystemAdvancedSettingsList(const std::vecto
 
 inline std::vector<SettingInfo> buildSystemDeviceSettingsList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> settings;
-  settings.reserve(11);
+  settings.reserve(13);
   addSettingByName(settings, allSettings, StrId::STR_DEVICE_NAME);
+#if !CROSSINK_APP_CAP_TOUCH
+  // Button boards only: the PIN prompt has no touch number pad.
+  settings.push_back(SettingInfo::Action(StrId::STR_DEVICE_PIN, SettingAction::DevicePin));
+#endif
+  settings.push_back(SettingInfo::Action(StrId::STR_BATTERY_USE, SettingAction::BatteryUse));
   addSettingByName(settings, allSettings, StrId::STR_TIME_TO_SLEEP);
   addSettingByName(settings, allSettings, StrId::STR_CUSTOM_BOOTSCREEN);
   settings.push_back(SettingInfo::Action(StrId::STR_LANGUAGE, SettingAction::Language));

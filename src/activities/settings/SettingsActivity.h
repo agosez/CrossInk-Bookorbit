@@ -64,6 +64,8 @@ enum class SettingAction {
   DownloadFonts,
   TtfRendering,
   ClockSync,
+  DevicePin,
+  BatteryUse,
 };
 
 struct SettingInfo {
@@ -302,6 +304,11 @@ class SettingsActivity final : public Activity {
   bool languageDownloadsOpen = false;
   bool languageRestartRequired = false;
   bool pendingLanguageDownloads = false;
+  // The Device PIN row's next screen, opened from loop() once a result handler returned.
+  enum class DevicePinStep : uint8_t { None, SetNew, VerifyToChange, VerifyToTurnOff };
+  DevicePinStep pendingDevicePinStep = DevicePinStep::None;
+  void openDevicePin();
+  void runDevicePinStep(DevicePinStep step);
   bool openLanguageDownloadsPending = false;
   bool pendingLanguageDownloadConnect = false;
   bool pendingLanguageDownloadAction = false;

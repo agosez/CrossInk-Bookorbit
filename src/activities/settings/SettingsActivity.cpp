@@ -19,6 +19,7 @@
 #include "AppCapabilities.h"
 #include "AppVersion.h"
 #include "BackupStatsActivity.h"
+#include "BatteryUseActivity.h"
 #include "BookOrbitSettingsActivity.h"
 #include "ButtonRemapActivity.h"
 #include "ClearCacheActivity.h"
@@ -27,6 +28,8 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "DeviceCapabilities.h"
+#include "DevicePinActivity.h"
+#include "DevicePinStore.h"
 #include "FilenameFontSystem.h"
 #include "FontSelectionActivity.h"
 #include "HyphenationManagerActivity.h"
@@ -1231,6 +1234,12 @@ void SettingsActivity::loop() {
     openLanguageDownloads();
     return;
   }
+  if (pendingDevicePinStep != DevicePinStep::None) {
+    const DevicePinStep step = pendingDevicePinStep;
+    pendingDevicePinStep = DevicePinStep::None;
+    runDevicePinStep(step);
+    return;
+  }
   if (pendingLanguageDownloadAction) {
     pendingLanguageDownloadAction = false;
     selectLanguageDownload();
@@ -1736,6 +1745,16 @@ void SettingsActivity::toggleCurrentSetting() {
       case SettingAction::ClockSync:
         startActivityForResult(std::make_unique<ClockSyncActivity>(renderer, mappedInput), resultHandler);
         break;
+      case SettingAction::DevicePin:
+        openDevicePin();
+        return;
+      case SettingAction::BatteryUse:
+        if (auto battery = makeUniqueNoThrow<BatteryUseActivity>(renderer, mappedInput)) {
+          startActivityForResult(std::move(battery), [this](const ActivityResult&) { requestUpdate(); });
+        } else {
+          LOG_ERR("SET", "OOM: Battery Use activity");
+        }
+        break;
       case SettingAction::QuickActions:
         startActivityForResult(std::make_unique<QuickActionsActivity>(renderer, mappedInput), resultHandler);
         break;
@@ -1898,6 +1917,9 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
   }
   if (setting.type == SettingType::ACTION && setting.action == SettingAction::Language) {
     return I18N.getName();
+  }
+  if (setting.type == SettingType::ACTION && setting.action == SettingAction::DevicePin) {
+    return DevicePinStore::isSet() ? tr(STR_ON) : tr(STR_OFF);
   }
   if (setting.type == SettingType::STRING) {
     if (setting.nameId == StrId::STR_DEVICE_NAME) return SETTINGS.getEffectiveDeviceName();
@@ -2195,3 +2217,35 @@ void SettingsActivity::simulatorOpenFrontButtons() {
   openSubmenu(SettingAction::ControlsFrontButtons);
 }
 #endif
+
+void SettingsActivity::openDevicePin() {
+  if (!DevicePinStore::isSet()) {
+    runDevicePinStep(DevicePinStep::SetNew);
+    return;
+  }
+  static constexpr StrId OPTIONS[] = {StrId::STR_DEVICE_PIN_CHANGE, StrId::STR_DEVICE_PIN_TURN_OFF, StrId::STR_CANCEL};
+  optionPopup.show(StrId::STR_DEVICE_PIN, OPTIONS, 3, 0, [this](const int idx) {
+    if (idx == 0) pendingDevicePinStep = DevicePinStep::VerifyToChange;
+    if (idx == 1) pendingDevicePinStep = DevicePinStep::VerifyToTurnOff;
+  });
+  requestUpdate();
+}
+
+void SettingsActivity::runDevicePinStep(const DevicePinStep step) {
+  // Changing or removing the PIN asks for the current one first.
+  const auto mode = step == DevicePinStep::SetNew ? DevicePinActivity::Mode::SetNew : DevicePinActivity::Mode::Verify;
+  auto pin = makeUniqueNoThrow<DevicePinActivity>(renderer, mappedInput, mode);
+  if (!pin) {
+    LOG_ERR("SET", "OOM: Device PIN activity");
+    return;
+  }
+  startActivityForResult(std::move(pin), [this, step](const ActivityResult& result) {
+    if (!result.isCancelled) {
+      if (step == DevicePinStep::VerifyToChange) pendingDevicePinStep = DevicePinStep::SetNew;
+      if (step == DevicePinStep::VerifyToTurnOff && !DevicePinStore::clear()) {
+        LOG_ERR("SET", "Device PIN stayed on");
+      }
+    }
+    requestUpdate();
+  });
+}

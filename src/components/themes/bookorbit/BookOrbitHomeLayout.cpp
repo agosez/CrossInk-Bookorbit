@@ -54,6 +54,14 @@ BookOrbitHomeStore::CoverSizes coverSizes(const GfxRenderer& renderer) {
   return sizes;
 }
 
+Rect searchButtonRect(const GfxRenderer& renderer, const int pageCount) {
+  // A 24 px icon with room for the ring around it, centred on the page dots' line.
+  constexpr int kSize = 36;
+  const int dotsLeft = renderer.getScreenWidth() - kMargin - (pageCount * 15 + 8);
+  const int top = kTitleRowTop + UITheme::getTopStatusBarInset(renderer) - 1;
+  return Rect{dotsLeft - kSize, top, kSize, kSize};
+}
+
 Rect cell(const Grid& grid, const int column, const int row, const int columns, const int rows) {
   const int x = kMargin + column * (grid.columnWidth + kGap);
   const int y = grid.top + row * (grid.rowHeight + kGap);

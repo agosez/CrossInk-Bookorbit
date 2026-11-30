@@ -98,9 +98,11 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 
 #include "AppVersion.h"
 #include "BookOrbitCredentialStore.h"
+#include "BootRoute.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "DeviceCapabilities.h"
+#include "DevicePinStore.h"
 #include "FilenameFontSystem.h"
 #include "GlobalActions.h"
 #include "HyphenationPackStore.h"
@@ -125,6 +127,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "activities/reader/bookorbit/BookOrbitSyncActivity.h"
 #include "activities/settings/AssetDownloadActivity.h"
 #include "activities/settings/BookOrbitSettingsActivity.h"
+#include "activities/settings/DevicePinActivity.h"
 #include "activities/settings/FontDownloadActivity.h"
 #include "activities/settings/KOReaderAuthActivity.h"
 #include "activities/settings/KOReaderSettingsActivity.h"
@@ -136,6 +139,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "network/HomeWifi.h"
 #include "network/UsbSerialFileTransfer.h"
 #include "platform/UsbSerialJtagHandoff.h"
+#include "util/BatteryUsage.h"
 #include "util/PluginBundle.h"
 #ifdef SIMULATOR
 #include <SimulatorLifecycle.h>
@@ -786,8 +790,23 @@ void notifyQuickLockChanged() {
   }
 }
 
+// While the Device PIN prompt is up, Power may only sleep, refresh or work the light.
+static bool powerActionAllowedAtDeviceLock(const CrossPointSettings::SHORT_PWRBTN action) {
+  switch (action) {
+    case CrossPointSettings::SHORT_PWRBTN::SLEEP:
+    case CrossPointSettings::SHORT_PWRBTN::SLEEP_ONLY:
+    case CrossPointSettings::SHORT_PWRBTN::WAKE_ONLY:
+    case CrossPointSettings::SHORT_PWRBTN::FORCE_REFRESH:
+    case CrossPointSettings::SHORT_PWRBTN::TOGGLE_FRONTLIGHT:
+      return true;
+    default:
+      return false;
+  }
+}
+
 bool handleGlobalPowerButtonAction(const CrossPointSettings::SHORT_PWRBTN action,
                                    const QuickLockTrigger quickLockTrigger) {
+  if (activityManager.isDeviceLock() && !powerActionAllowedAtDeviceLock(action)) return false;
   switch (action) {
     case CrossPointSettings::SHORT_PWRBTN::SLEEP:
     case CrossPointSettings::SHORT_PWRBTN::SLEEP_ONLY:
@@ -900,6 +919,7 @@ bool handleGlobalPowerButtonAction(const CrossPointSettings::SHORT_PWRBTN action
 }
 
 bool dispatchShortcutAction(const CrossPointSettings::SHORT_PWRBTN action) {
+  if (activityManager.isDeviceLock() && !powerActionAllowedAtDeviceLock(action)) return false;
   if (action == CrossPointSettings::SHORT_PWRBTN::READING_STATS && !SETTINGS.shouldTrackReadingStats()) return false;
   // An EPUB reader may have a per-book orientation that is restored during
   // teardown. Let it hand off Sync Progress before the global restart drops
@@ -1429,7 +1449,9 @@ void enterDeepSleep(bool fromTimeout) {
   gpio.stopButtonCapture();
 #endif
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
-  APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
+  // The PIN prompt stands in for where the wake was going: keep that.
+  if (!activityManager.isDeviceLock()) APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
+  BatteryUsage::record(BatteryUsage::Event::Sleep);
   // A long-press sleep fires while Power is still down (see BOOKORBIT_SLEEP_SYNC_PAYLOAD_POWER_HELD).
   const bool powerHeldAtSleep = gpio.isPressed(HalGPIO::BTN_POWER);
 
@@ -1493,6 +1515,8 @@ static void powerDownForDeepSleep([[maybe_unused]] const bool monochromeSleepFra
   // Last chance to sample: startDeepSleep() cuts the SD rail on X3, so nothing
   // can be written again until the next wake.
   BatteryDiagnosticLog::record(BatteryDiagnosticLog::Event::Sleep, BoardConfig::ACTIVE.name);
+  // An ordinary sleep was recorded in enterDeepSleep(); this one ends a sleep sync.
+  if (sleepSyncBoot) BatteryUsage::record(BatteryUsage::Event::SyncEnd);
   std::optional<RenderLock> storageSleepLock;
   if (!RenderLock::heldByCurrentTask()) storageSleepLock.emplace();
   libraryScanSleepToken.save(!library::libraryIndexNeedsRefresh());
@@ -1736,6 +1760,41 @@ void setupDisplayAndFonts(const bool seamless, const bool loadReaderResources, c
   }
   // Startup notices and minimal-network screens use translated UI text too.
   filenameFontSystem.ensureLoaded(renderer);
+}
+
+// Where an ordinary boot or wake goes once the Device PIN, if any, is entered.
+struct PendingBootRoute {
+  bool reader = false;
+  HalDisplay::RefreshMode homeRefreshMode = HalDisplay::FAST_REFRESH;
+  bool allowFastInitialReaderRefresh = false;
+  bool quickResumeFrameVisible = false;
+};
+static PendingBootRoute pendingBootRoute;
+
+static bool deviceLockApplies() {
+#if CROSSINK_APP_CAP_TOUCH
+  // Touch boards have no number pad for the prompt yet, so they never show it.
+  return false;
+#else
+  return DevicePinStore::isSet();
+#endif
+}
+
+void finishBootRoute() {
+  if (!pendingBootRoute.reader) {
+    LOG_INF("BOOT", "Boot route: home");
+    activityManager.goHome(HomeMenuItem::NONE, pendingBootRoute.homeRefreshMode);
+    return;
+  }
+  // Clear app state to avoid getting into a boot loop if the epub doesn't load. Done
+  // here rather than before the PIN prompt, so a sleep at the prompt keeps the book.
+  const auto path = APP_STATE.openEpubPath;
+  LOG_INF("BOOT", "Boot route: reader");
+  APP_STATE.openEpubPath = "";
+  APP_STATE.readerActivityLoadCount++;
+  APP_STATE.saveToFile();
+  activityManager.goToReader(path, false, pendingBootRoute.allowFastInitialReaderRefresh, false,
+                             pendingBootRoute.quickResumeFrameVisible);
 }
 
 void setup() {
@@ -2003,6 +2062,13 @@ void setup() {
   // Needs SETTINGS for the clock's UTC offset, so it cannot run any earlier.
   BatteryDiagnosticLog::record(BatteryDiagnosticLog::Event::Wake, BoardConfig::ACTIVE.name,
                                sleepSyncBoot ? "SleepSync" : wakeupRouteName(wakeupReason));
+  // Battery Use: a sleep sync starts, or the reader sees the device come on. A silent or
+  // network restart happens while awake and changes nothing.
+  if (sleepSyncBoot) {
+    BatteryUsage::record(BatteryUsage::Event::SyncStart);
+  } else if (!isSilentReboot) {
+    BatteryUsage::record(BatteryUsage::Event::Wake);
+  }
   const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
   I18N.begin(SETTINGS.languageCode, SETTINGS.languageCacheGeneration);
   HyphenationPackStore::begin();
@@ -2307,23 +2373,40 @@ void setup() {
     // by network screens. Keep X3's existing full refresh behavior unchanged.
     const auto homeRefreshMode = gpio.deviceIsX3() ? HalDisplay::FULL_REFRESH : HalDisplay::HALF_REFRESH;
     activityManager.goHome(HomeMenuItem::NONE, homeRefreshMode);
-  } else if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader ||
-             mappedInputManager.isPressed(MappedInputManager::Button::Back) || APP_STATE.readerActivityLoadCount > 0) {
-    // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
-    // crashed (indicated by readerActivityLoadCount > 0)
-    // Use the first Home paint to clean any retained sleep image without a restored baseline.
-    const auto homeRefreshMode = x3WakeNeedsRefresh || (resume == BootResume::SplashlessWake &&
-                                                        shouldClearX4WakeGhosting() && !x4WakeCanFastPaint)
-                                     ? HalDisplay::HALF_REFRESH
-                                     : HalDisplay::FAST_REFRESH;
-    activityManager.goHome(HomeMenuItem::NONE, homeRefreshMode);
   } else {
-    // Clear app state to avoid getting into a boot loop if the epub doesn't load
-    const auto path = APP_STATE.openEpubPath;
-    APP_STATE.openEpubPath = "";
-    APP_STATE.readerActivityLoadCount++;
-    APP_STATE.saveToFile();
-    activityManager.goToReader(path, false, allowFastInitialReaderRefresh, false, quickResumeFrameVisible);
+    if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader ||
+        mappedInputManager.isPressed(MappedInputManager::Button::Back) || APP_STATE.readerActivityLoadCount > 0) {
+      // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader
+      // activity crashed (indicated by readerActivityLoadCount > 0)
+      // Use the first Home paint to clean any retained sleep image without a restored baseline.
+      pendingBootRoute.reader = false;
+      pendingBootRoute.homeRefreshMode = x3WakeNeedsRefresh || (resume == BootResume::SplashlessWake &&
+                                                                shouldClearX4WakeGhosting() && !x4WakeCanFastPaint)
+                                             ? HalDisplay::HALF_REFRESH
+                                             : HalDisplay::FAST_REFRESH;
+    } else {
+      pendingBootRoute.reader = true;
+      pendingBootRoute.allowFastInitialReaderRefresh = allowFastInitialReaderRefresh;
+      pendingBootRoute.quickResumeFrameVisible = quickResumeFrameVisible;
+    }
+    // An ordinary boot or wake: the Device PIN comes first when one is set. The silent
+    // and network restarts above, the crash report and the sleep sync never lock.
+    if (deviceLockApplies()) {
+      auto lock = makeUniqueNoThrow<DevicePinActivity>(renderer, mappedInputManager, DevicePinActivity::Mode::Unlock);
+      if (lock) {
+        // The prompt repaints the panel, so the retained sleep frame is no baseline for
+        // the first page after it.
+        pendingBootRoute.allowFastInitialReaderRefresh = false;
+        pendingBootRoute.quickResumeFrameVisible = false;
+        pendingBootRoute.homeRefreshMode = HalDisplay::FAST_REFRESH;
+        activityManager.replaceActivity(std::move(lock));
+      } else {
+        LOG_ERR("MAIN", "OOM: Device PIN prompt; opening without it");
+        finishBootRoute();
+      }
+    } else {
+      finishBootRoute();
+    }
   }
 
   // The sleep sync paints nothing: the sleep screen stays on the panel.

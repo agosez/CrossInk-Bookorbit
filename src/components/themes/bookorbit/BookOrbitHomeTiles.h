@@ -19,8 +19,9 @@ class BookOrbitHomeTiles {
   // Empty when the book has no cover file to draw.
   static std::string coverPath(const RecentBook& book, int width, int height);
 
-  // The page's title, then a dot per page with the current one filled.
-  void drawTitleRow(const char* title, int pageCount, int currentPage) const;
+  // The page's title, then a dot per page with the current one filled. reservedRight
+  // keeps that much room free left of the dots (the Home page's Search button).
+  void drawTitleRow(const char* title, int pageCount, int currentPage, int reservedRight = 0) const;
 
   void drawFitted(int fontId, int x, int y, const char* text, int maxWidth, bool bold = false, bool black = true) const;
   void drawRightAligned(int fontId, int right, int y, const char* text, bool bold = false) const;

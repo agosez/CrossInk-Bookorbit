@@ -41,9 +41,10 @@ std::string BookOrbitHomeTiles::coverPath(const RecentBook& book, const int widt
   return UITheme::getCoverThumbPath(book.coverBmpPath, width, height);
 }
 
-void BookOrbitHomeTiles::drawTitleRow(const char* title, const int pageCount, const int currentPage) const {
+void BookOrbitHomeTiles::drawTitleRow(const char* title, const int pageCount, const int currentPage,
+                                      const int reservedRight) const {
   const int y = kTitleRowTop + UITheme::getTopStatusBarInset(renderer);
-  const int titleWidth = renderer.getScreenWidth() - 2 * kMargin - (pageCount * 15 + 8);
+  const int titleWidth = renderer.getScreenWidth() - 2 * kMargin - (pageCount * 15 + 8) - reservedRight;
   drawFitted(UI_12_FONT_ID, kMargin, y, title, titleWidth, true);
   constexpr int dotRadius = 4;
   int centerX = renderer.getScreenWidth() - kMargin - dotRadius;

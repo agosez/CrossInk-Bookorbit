@@ -1245,6 +1245,9 @@ void HomeActivity::activateBookOrbitStop(const BookOrbitHomeUi::Stop& stop) {
     case BookOrbitHomeUi::Action::OpenLibrary:
       onLibraryOpen();
       break;
+    case BookOrbitHomeUi::Action::OpenSearch:
+      activityManager.goToLibrary(/*openSearch=*/true);
+      break;
     case BookOrbitHomeUi::Action::OpenStats:
       onReadingStatsOpen();
       break;
