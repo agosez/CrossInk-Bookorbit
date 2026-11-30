@@ -532,6 +532,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Wi-Fi at Home (PSRAM boards): join a saved network in the background outside a book
   // and serve the web page there. See src/network/HomeWifi.h.
   uint8_t wifiAtHome = 1;
+  // Performance Mode (Settings > System, this fork): stay at full CPU speed and the
+  // activity's quick button polling while idle, instead of dropping to the low-power
+  // clock and 50 ms polling after a second without input. On by default: page turns and
+  // menus answer at once. Off trades that for longer battery life. See main.cpp loop().
+  uint8_t performanceMode = 1;
   // Set once an NTP sync succeeds. Used to skip re-syncing on every WiFi connect.
   // Resetting to 0 (e.g. via the web UI) forces a re-sync on next WiFi connect.
   uint8_t clockHasBeenSynced = 0;

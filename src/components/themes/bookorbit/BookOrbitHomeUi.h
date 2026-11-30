@@ -8,6 +8,7 @@
 #include "BookOrbitHomeLayout.h"
 #include "BookOrbitHomeModel.h"
 #include "BookOrbitHomeStops.h"
+#include "components/HomeCoverCache.h"
 #include "components/themes/BaseTheme.h"
 
 class GfxRenderer;
@@ -48,6 +49,8 @@ class BookOrbitHomeUi final {
     model.refreshOnCard();
     repaintRequested = true;
   }
+  // New artwork is on the card: the next render() repaints the page.
+  void requestRepaint() { repaintRequested = true; }
   void moveSelection(const int delta) { stops.moveSelection(delta); }
   void movePage(const int delta) { stops.movePage(delta); }
   // Null when the page has no stop to activate.
@@ -73,6 +76,8 @@ class BookOrbitHomeUi final {
 
   GfxRenderer& renderer;
   const MappedInputManager& mappedInput;
+  // PSRAM copies of the covers painted so far; freed with Home, so before a book opens.
+  mutable KeyedCoverCache coverCache{renderer};
   BookOrbitHomeModel model;
   BookOrbitHomeLayout::Grid layout;
   BookOrbitHomeStops stops;

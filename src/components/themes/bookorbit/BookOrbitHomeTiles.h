@@ -4,6 +4,7 @@
 #include <string>
 
 class GfxRenderer;
+class KeyedCoverCache;
 struct RecentBook;
 struct Rect;
 namespace freeink {
@@ -14,7 +15,8 @@ struct Icon;
 // bars and charts, covers, and the title row over each page.
 class BookOrbitHomeTiles {
  public:
-  explicit BookOrbitHomeTiles(GfxRenderer& renderer) : renderer(renderer) {}
+  explicit BookOrbitHomeTiles(GfxRenderer& renderer, KeyedCoverCache* coverCache = nullptr)
+      : renderer(renderer), coverCache(coverCache) {}
 
   // Empty when the book has no cover file to draw.
   static std::string coverPath(const RecentBook& book, int width, int height);
@@ -42,4 +44,5 @@ class BookOrbitHomeTiles {
 
  private:
   GfxRenderer& renderer;
+  KeyedCoverCache* coverCache;  // PSRAM copies of painted covers; null draws from the card
 };

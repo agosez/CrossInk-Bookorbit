@@ -11,6 +11,7 @@
 #include "BookOrbitHomeLayout.h"
 #include "BookOrbitHomeText.h"
 #include "RecentBooksStore.h"
+#include "components/HomeCoverCache.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "components/icons/listIcons.h"
@@ -167,6 +168,14 @@ void BookOrbitHomeTiles::drawCover(const RecentBook& book, const Rect& slot, con
 }
 
 void BookOrbitHomeTiles::drawCoverFile(const char* path, const Rect& slot, const bool onBlack) const {
+  // A cover already painted this Home visit comes back from PSRAM, with no SD read.
+  const uint32_t key = path[0] != '\0' && coverCache ? KeyedCoverCache::keyFor(path, onBlack) : 0;
+  const auto uiRect = [](const Rect& r) {
+    return freeink::ui::Rect{static_cast<int16_t>(r.x), static_cast<int16_t>(r.y), static_cast<int16_t>(r.width),
+                             static_cast<int16_t>(r.height)};
+  };
+  const freeink::ui::Rect cacheSlot = uiRect(slot);
+  if (key != 0 && coverCache->restore(key, cacheSlot)) return;
   if (path[0] != '\0' && Storage.exists(path)) {
     HalFile file;
     if (Storage.openFileForRead("HOME", path, file)) {
@@ -177,6 +186,7 @@ void BookOrbitHomeTiles::drawCoverFile(const char* path, const Rect& slot, const
         renderer.drawBitmap(bitmap, fitted.x, fitted.y, fitted.width, fitted.height);
         renderer.drawRect(fitted.x, fitted.y, fitted.width, fitted.height, !onBlack);
         file.close();
+        if (key != 0) coverCache->store(key, cacheSlot, uiRect(fitted));
         return;
       }
       file.close();

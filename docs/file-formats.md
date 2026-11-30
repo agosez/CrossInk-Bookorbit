@@ -1408,6 +1408,57 @@ Binary layout (all little-endian):
 - then each entry, 50 bytes: the BookOrbit book id (`int32_t`) and its title (46 bytes,
   NUL-terminated UTF-8)
 
+## `card_space.bin`
+
+`/.crosspoint/card_space.bin` remembers the card's size and used space for the BookOrbit
+Home, so an exFAT card is not measured again after every wake. It is reused only while
+the Library index is current and unchanged (same size and book count); otherwise the card
+is measured again and the file rewritten.
+
+Binary layout (the device's byte order, little-endian on every current reader):
+
+- `[0-3]` magic: ASCII `CCS1`
+- `[4-7]` Library index size in bytes (`uint32_t`)
+- `[8-11]` book count (`uint32_t`)
+- `[12-15]` padding
+- `[16-23]` card size in bytes (`uint64_t`)
+- `[24-31]` used bytes (`uint64_t`)
+
+## `wifi_join_hint.bin`
+
+`/.crosspoint/wifi_join_hint.bin` holds the channel and access point (BSSID) of the last
+successful join of a saved network, so the next join skips the all-channel scan. A join
+that fails with it deletes the file and retries with a full scan.
+
+Binary layout (the device's byte order):
+
+- `[0-3]` magic: ASCII `WJH1`
+- `[4-36]` SSID (33 bytes, NUL-terminated)
+- `[37-42]` BSSID (6 bytes)
+- `[43]` channel (`uint8_t`)
+
+## `glyph_cache.bin`
+
+`/.crosspoint/glyph_cache.bin` (S3 scalable fonts only) keeps the letters drawn in the last
+session across deep sleep. It is written just before the sleep screen (so before a sleep
+sync's restart) and read once per boot: when a font face opens, the section whose
+fingerprint matches the face (its content hash and render options) fills that face's
+empty cache slots. A file from another firmware revision or with another glyph record size
+is ignored. The file is capped at 256 KiB; a session with no open face deletes it.
+
+Binary layout (the device's byte order, little-endian on every current reader):
+
+- header, 16 bytes: magic `GLC1` (`uint32_t` `0x31434C47`), format version (`uint32_t`,
+  1), font adapter revision (`uint32_t`), glyph record size (`uint16_t`,
+  `sizeof(EpdGlyph)`), face count (`uint16_t`, at most 16)
+- face table, 16 bytes per face: fingerprint (`uint32_t`), section offset from the file
+  start (`uint32_t`), section bytes (`uint32_t`), metric count (`uint16_t`), letter count
+  (`uint16_t`)
+- each section: its metric records (glyph or codepoint `uint32_t`, point size `uint8_t`,
+  3 padding bytes, then the `EpdGlyph`), then its letter records (glyph or codepoint
+  `uint32_t`, point size `uint8_t`, 1 padding byte, coverage bytes `uint16_t`, then that
+  many bytes of 2-bit coverage)
+
 ## `peek_page.bin`
 
 `peek_page.bin` is the book's pinned Peek Page, in the book's content-keyed state directory

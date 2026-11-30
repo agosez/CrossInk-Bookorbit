@@ -116,14 +116,14 @@ class Epub {
     Complete,
   };
 
-  bool findContentOpfFile(std::string* contentOpfFile) const;
+  bool findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip = nullptr) const;
   bool parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, bool writeSpineEntries = true,
                        bool collectCssFiles = true, bool metadataOnly = false, std::string* seriesIndex = nullptr,
-                       SyncMetadata* syncMetadata = nullptr);
-  bool parseTocNcxFile() const;
-  bool parseTocNavFile() const;
+                       SyncMetadata* syncMetadata = nullptr, ZipFile* sharedZip = nullptr);
+  bool parseTocNcxFile(ZipFile* sharedZip = nullptr) const;
+  bool parseTocNavFile(ZipFile* sharedZip = nullptr) const;
   CssParseStatus parseCssFiles(bool forceRebuild = false) const;
-  void discoverCssFilesFromZip();
+  void discoverCssFilesFromZip(ZipFile* sharedZip = nullptr);
   void releaseCssFileList();
 
  public:
@@ -168,6 +168,9 @@ class Epub {
   const std::string& getLanguage() const;
   // True when parsed EPUB metadata identifies a cover image. Requires load().
   bool hasCoverImage() const;
+  // hasCoverImage(), in a format the thumbnail and cover converters can read (JPEG, PNG,
+  // GIF). Home stops asking for a thumb of any other cover.
+  bool hasDecodableCoverImage() const;
   std::string getCoverBmpPath(bool cropped = false, ImageToneProfile toneProfile = ImageToneProfile::Legacy) const;
   bool generateCoverBmp(bool cropped = false, const GfxRenderer* renderer = nullptr, int readerFontId = 0,
                         ImageToneProfile toneProfile = ImageToneProfile::Legacy) const;

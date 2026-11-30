@@ -158,12 +158,15 @@ void advanceJoin() {
   const wl_status_t status = WiFi.status();
   if (status == WL_CONNECTED) {
     WIFI_STORE.setLastConnectedSsid(candidates[next - 1]);
+    SavedWifiConnect::noteJoinResult(true);
     connected();
     return;
   }
   if (SavedWifiConnect::isJoinFailure(status) || static_cast<long>(millis() - deadline) >= 0) {
     LOG_INF("HOMEWIFI", "Could not join %s (status=%d)", candidates[next - 1].c_str(), static_cast<int>(status));
     WiFi.disconnect();
+    // A failed fast join gets one plain retry before the next candidate.
+    if (SavedWifiConnect::noteJoinResult(false)) --next;
     tryNext();
   }
 }

@@ -8,6 +8,7 @@
 #endif
 #include <HalClock.h>
 #include <I18n.h>
+#include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <WallClock.h>
@@ -26,6 +27,7 @@
 #include "BookOrbitStatsUpload.h"
 #include "BookOrbitSyncMarkerFile.h"
 #include "BookOrbitSyncScreens.h"
+#include "BookPrep.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "KOReaderDocumentId.h"
@@ -340,6 +342,8 @@ void BookOrbitSyncActivity::runSleepSync() {
   // them comes down a second time. Its own checks (battery, heap, free space) end it early.
   if (wifiConnectedForSleepSync && BOOKORBIT_STORE.getAutoDownload() && !sleepSyncWakeRequested()) {
     const BookOrbitAutoDownload::Summary downloads = BookOrbitAutoDownload::run(&sleepSyncWakeRequested);
+    // The Library must list the new books even if this sync ends before its rebuild below.
+    if (downloads.downloaded > 0) library::invalidateLibraryIndex();
     if (refreshHome && downloads.downloaded > 0 && !sleepSyncWakeRequested()) {
       BookOrbitHomeStore::refreshNewBooksShelf(&sleepSyncWakeRequested, homeCoverSizes);
     }
@@ -348,6 +352,10 @@ void BookOrbitSyncActivity::runSleepSync() {
   if (refreshHome && !sleepSyncWakeRequested()) {
     BookOrbitHomeStore::decodePendingCovers(&sleepSyncWakeRequested, homeCoverSizes);
   }
+  // Offline, behind the sleep screen: the Library index and the newest books' first-open
+  // work (book.bin, CSS, Home thumbs), so neither waits on a "Loading" screen later.
+  if (!sleepSyncWakeRequested()) BookOrbitDeviceScan::refreshLibraryIndex(&sleepSyncWakeRequested);
+  if (bookOrbitHome && !sleepSyncWakeRequested()) BookPrep::prepareNewBooks(renderer, &sleepSyncWakeRequested);
   LOG_INF("BookOrbit", "Sleep sync over (state=%d)", static_cast<int>(state));
 #ifdef SIMULATOR
   endSimulatorScenarioIfRequested(static_cast<int>(state));

@@ -1299,50 +1299,49 @@ void HomeActivity::activateBookOrbitStop(const BookOrbitHomeUi::Stop& stop) {
 }
 
 void HomeActivity::loadBookOrbitThumbnails() {
+  // No "Loading" popup: Home is already on the panel, with a book icon where a thumb is
+  // missing. Each render pass makes at most one thumb, then repaints to show it, so
+  // input is answered between them. The reader usually made the current book's thumbs
+  // already (EpubReaderActivity::tickHomeCoverPrep).
   recentsLoading = true;
-  bool showingLoading = false;
-  Rect popupRect;
-  const auto showLoadingProgress = [&](const int value) {
-    if (!showingLoading) {
-      showingLoading = true;
-      popupRect = GUI.drawPopup(renderer, tr(STR_LOADING));
-    }
-    GUI.fillPopupProgress(renderer, popupRect, value);
-    renderer.displayBuffer();
-  };
   const int count = std::min(static_cast<int>(recentBooks.size()), BookOrbitHomeUi::MAX_BOOKS);
   for (int i = 0; i < count; i++) {
     RecentBook& book = recentBooks[static_cast<size_t>(i)];
+    if (bookOrbitThumbTried & (1u << i)) continue;
     if (book.coverState == RecentBook::CoverState::Missing || !Storage.exists(book.path.c_str())) continue;
     const Rect slot = bookOrbitUi->coverSlot(i);
     const std::string path = BookOrbitHomeUi::coverPath(book, slot.width, slot.height);
     if (path.empty() || Storage.exists(path.c_str())) continue;
-    showLoadingProgress(100 * i / count);
+    bookOrbitThumbTried |= 1u << i;
     if (FsHelpers::hasEpubExtension(book.path)) {
       Epub epub(book.path, "/.crosspoint");
       if (!epub.load(true, true, Epub::XLocationLoadMode::Skip)) {
         LOG_ERR("HOME", "Cannot load EPUB cache for thumbnail: %s", book.path.c_str());
-        continue;
-      }
-      if (!epub.generateAdaptiveThumbBmp(slot.width, slot.height, &renderer, SETTINGS.getReaderFontId()) &&
-          !epub.hasCoverImage()) {
+      } else if (!epub.hasDecodableCoverImage()) {
+        // No cover, or one in a format nothing here decodes: stop asking for it.
         markCoverMissing(book);
+      } else {
+        epub.generateAdaptiveThumbBmp(slot.width, slot.height, &renderer, SETTINGS.getReaderFontId());
       }
     } else if (FsHelpers::hasXtcExtension(book.path)) {
       Xtc xtc(book.path, "/.crosspoint");
       if (xtc.load()) xtc.generateThumbBmp(static_cast<uint16_t>(slot.width), static_cast<uint16_t>(slot.height));
     }
+    recentsLoading = false;
+    bookOrbitUi->requestRepaint();
+    requestUpdate();
+    return;
   }
   // Covers a sync fetched but had no heap to decode. Wi-Fi is off here, and nothing but a
   // thumbnail generation competes for the heap.
-  if (BookOrbitHomeStore::hasPendingCovers()) {
-    showLoadingProgress(100);
-    BookOrbitHomeStore::decodePendingCovers(nullptr, BookOrbitHomeLayout::coverSizes(renderer));
-  }
+  const bool pendingCovers = BookOrbitHomeStore::hasPendingCovers();
+  if (pendingCovers) BookOrbitHomeStore::decodePendingCovers(nullptr, BookOrbitHomeLayout::coverSizes(renderer));
   recentsLoaded = true;
   recentsLoading = false;
-  // The popup is still in the framebuffer, and BookOrbitHomeUi repaints when it finds that.
-  if (showingLoading) requestUpdate();
+  if (pendingCovers) {
+    bookOrbitUi->requestRepaint();
+    requestUpdate();
+  }
 }
 
 void HomeActivity::onExit() {

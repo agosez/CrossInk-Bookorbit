@@ -85,6 +85,12 @@ class HalScalableFont {
                           FontLoadError* error = nullptr);
   static uint32_t renderingRevision();
   uint32_t fingerprint() const { return hash_; }
+  // Letters drawn this session, saved before deep sleep and restored per face
+  // (by fingerprint) when the same face opens again after waking.
+  static constexpr const char* GlyphCachePath = "/.crosspoint/glyph_cache.bin";
+  static bool saveGlyphCache(const char* path = GlyphCachePath);
+  // Tests point restore at a temporary file; firmware keeps the default.
+  static void setGlyphCacheRestorePath(const char* path);
   // Reads metadata through the already-owned source; never reopens an SD reader.
   bool copyFamilyName(char* name, size_t capacity);
   const EpdFont* atSize(uint8_t points);

@@ -1165,8 +1165,8 @@ inline std::vector<SettingInfo> buildDisplaySleepSettingsList(const std::vector<
 
 inline std::vector<SettingInfo> buildSystemSettingsParentList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> systemSettings;
-  // Upstream's twelve, plus BookOrbit Sync and Wi-Fi at Home.
-  systemSettings.reserve(14);
+  // Upstream's twelve, plus BookOrbit Sync, Wi-Fi at Home and Performance Mode.
+  systemSettings.reserve(15);
   systemSettings.push_back(SettingInfo::Submenu(StrId::STR_SYSTEM_DEVICE, SettingAction::SystemDevice));
   systemSettings.push_back(SettingInfo::Submenu(StrId::STR_SYSTEM_FILES_CACHE, SettingAction::SystemFilesCache));
   systemSettings.push_back(SettingInfo::Submenu(StrId::STR_READING_STATS, SettingAction::SystemReadingStats));
@@ -1175,6 +1175,7 @@ inline std::vector<SettingInfo> buildSystemSettingsParentList(const std::vector<
 #if CROSSINK_APP_HOME_WIFI
   addSettingByName(systemSettings, allSettings, StrId::STR_WIFI_AT_HOME);
 #endif
+  addSettingByName(systemSettings, allSettings, StrId::STR_PERFORMANCE_MODE);
 #if CROSSINK_APP_CAP_KOREADER_SYNC
   systemSettings.push_back(SettingInfo::Action(StrId::STR_SYNC_SERVER, SettingAction::KOReaderSync));
 #endif

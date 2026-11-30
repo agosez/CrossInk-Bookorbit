@@ -32,10 +32,67 @@ struct OnCard {
 static_assert(OnCard::BOOKS <= 32, "one bit per book");
 static_assert(OnCard::SHELF_BOOKS <= 8, "one bit per shelf entry");
 
+// The last count, kept on the card so that waking from sleep does not count again. It
+// is tied to the Library index it was counted with: a clean index of the same size and
+// book count means no book came or went since (each such change dirties the index).
+struct SavedCardSpace {
+  static constexpr uint32_t MAGIC = 0x31534343;  // "CCS1"
+  uint32_t magic = 0;
+  uint32_t indexSize = 0;
+  uint32_t bookCount = 0;
+  uint64_t total = 0;
+  uint64_t used = 0;
+};
+constexpr const char* CARD_SPACE_PATH = "/.crosspoint/card_space.bin";
+
+// The current Library index, or zeros when it is stale or missing (count again).
+SavedCardSpace currentIndexKey(const int bookCount) {
+  SavedCardSpace key;
+  if (bookCount < 0 || library::libraryIndexNeedsRefresh()) return key;
+  HalFile index = Storage.open(library::libraryIndexPath());
+  if (!index) return key;
+  key.indexSize = static_cast<uint32_t>(index.fileSize());
+  index.close();
+  key.bookCount = static_cast<uint32_t>(bookCount);
+  return key;
+}
+
+bool loadSavedCardSpace(const SavedCardSpace& key, uint64_t& total, uint64_t& used) {
+  if (key.indexSize == 0 || !Storage.exists(CARD_SPACE_PATH)) return false;
+  HalFile file;
+  if (!Storage.openFileForRead("HOME", CARD_SPACE_PATH, file)) return false;
+  SavedCardSpace saved;
+  const bool ok = file.read(reinterpret_cast<uint8_t*>(&saved), sizeof(saved)) == static_cast<int>(sizeof(saved));
+  file.close();
+  if (!ok || saved.magic != SavedCardSpace::MAGIC || saved.indexSize != key.indexSize ||
+      saved.bookCount != key.bookCount || saved.total == 0) {
+    return false;
+  }
+  total = saved.total;
+  used = saved.used;
+  return true;
+}
+
+void saveCardSpace(SavedCardSpace key, const uint64_t total, const uint64_t used) {
+  if (key.indexSize == 0 || total == 0) {
+    if (Storage.exists(CARD_SPACE_PATH)) Storage.remove(CARD_SPACE_PATH);
+    return;
+  }
+  key.magic = SavedCardSpace::MAGIC;
+  key.total = total;
+  key.used = used;
+  HalFile file;
+  if (!Storage.openFileForWrite("HOME", CARD_SPACE_PATH, file)) return;
+  if (file.write(reinterpret_cast<const uint8_t*>(&key), sizeof(key)) != sizeof(key)) {
+    LOG_ERR("HOME", "Could not save the card space count");
+  }
+  file.close();
+}
+
 // Counting the used space froze Home at every start on slow FAT32 cards (#110), so only
-// exFAT cards get a storage bar (see CardSpace). The card is asked once per boot; every
-// download and file transfer ends in a restart, which renews it.
-void readCardSpace(uint64_t& total, uint64_t& used) {
+// exFAT cards get a storage bar (see CardSpace). The card is asked once per boot, and a
+// wake from sleep reuses the last count while the books on the card are the same.
+void readCardSpace(uint64_t& total, uint64_t& used, const int bookCount) {
   static bool read = false;
   static uint64_t cachedTotal = 0;
   static uint64_t cachedUsed = 0;
@@ -45,9 +102,15 @@ void readCardSpace(uint64_t& total, uint64_t& used) {
 #ifndef SIMULATOR
     // The host storage shim does not expose card capacity.
     if (CardSpace::isQuickToCount()) {
-      cachedTotal = Storage.totalBytes();
-      cachedUsed = Storage.usedBytes();
+      const SavedCardSpace key = currentIndexKey(bookCount);
+      if (!loadSavedCardSpace(key, cachedTotal, cachedUsed)) {
+        cachedTotal = Storage.totalBytes();
+        cachedUsed = Storage.usedBytes();
+        saveCardSpace(key, cachedTotal, cachedUsed);
+      }
     }
+#else
+    (void)bookCount;
 #endif
     LOG_DBG("HOME", "Card space read in %lu ms (used=%llu total=%llu)", millis() - start,
             static_cast<unsigned long long>(cachedUsed), static_cast<unsigned long long>(cachedTotal));
@@ -75,7 +138,7 @@ void BookOrbitHomeModel::load(const BookOrbitHomeSource& source, const bool trac
     library::LibraryIndexFile index;
     if (index.open(library::libraryIndexPath())) cardBookCount = index.bookCount();
   }
-  if (snapshot) readCardSpace(cardTotalBytes, cardUsedBytes);
+  if (snapshot) readCardSpace(cardTotalBytes, cardUsedBytes, cardBookCount);
 
   bookProgress.fill(-1.0f);
   if (data.books != nullptr) {

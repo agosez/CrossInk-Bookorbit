@@ -27,8 +27,15 @@ void disconnect();
 // Home drops the CPU to its idle speed after a second without input, and a radio
 // started at that speed fails to join on the device. False on low memory.
 bool startStation();
-// Starts joining one saved network; poll WiFi.status() for the outcome.
+// Starts joining one saved network; poll WiFi.status() for the outcome. When the network
+// was joined before, it goes straight to the channel and access point it answered on
+// (see noteJoinResult()), skipping the all-channel scan: about 1 to 2 s per join.
 void beginJoin(const WifiCredential& credential);
+// Tells the fast join how the last beginJoin() went. A join remembers its channel and
+// access point (in /.crosspoint/wifi_join_hint.bin, written only when they change). A
+// failed fast join forgets them, so the next beginJoin() scans every channel again.
+// Returns true when that failed join was a fast one, so it is worth trying again at once.
+bool noteJoinResult(bool joined);
 // A status that means this join will not succeed, so the next network can be tried.
 bool isJoinFailure(wl_status_t status);
 // From a finished scan of `found` networks: the saved ones, strongest first, leaving

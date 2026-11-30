@@ -27,6 +27,7 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - **Device PIN** (Settings > System > Device). A 4-digit PIN asked every time the reader is turned on or woken, before your book or Home shows. Up or Right raises the digit, Down or Left lowers it, Confirm moves to the next box, Back steps back. Set it by typing it twice; the same row changes it or turns it off after asking for the current one. Five wrong tries mean a 30-second wait. A forgotten PIN is removed by deleting `.crosspoint/device_pin.bin` from the SD card on a computer: the PIN locks the screens, it does not encrypt the card.
 - **Search** from the BookOrbit Home: a search button sits in the Home page's title row (press Up from the current book to reach it) and opens the Library on its keyboard.
 - **Battery Use** (Settings > System > Device): how much battery the reader uses asleep (per day), awake (per hour) and for each sleep sync, from your recent use. Time on the charger is left out.
+- **Performance Mode** (Settings > System, on by default). The reader no longer slows its processor down after a minute without a button press, so the first page turn or menu after a pause is as quick as the rest. Turn it off to save a little battery.
 
 ### Changed
 
@@ -40,6 +41,14 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - Joining a network by hand in Settings > System > WiFi Networks now leaves Wi-Fi on when Wi-Fi at Home is on.
 - File Transfer lists **OPDS Browser** only once an OPDS server is saved.
 - The web page is titled Little Library, shows the open-book logo, and answers at **http://library.local/** instead of crosspoint.local. Routers list the reader as **LittleLibrary-&lt;MAC&gt;**. The hotspot name stays CrossPoint-Reader.
+- **Faster reading and Home.** While you rest on a page, the reader draws the next page ahead of time and, after a moment, lays out the next three chapters a little at a time, so turning into a new chapter does not stop on "Indexing". Any button press pauses this work.
+- The letters drawn while reading are kept across sleep (in `.crosspoint/glyph_cache.bin`), and the reader keeps eight times as many in memory, so the first pages after waking draw as quickly as the rest.
+- Each sleep sync gets the five newest downloaded books ready to open (their layout data and Home covers) and brings the Library up to date with the books it downloaded, so neither stops on a "Loading" or "Reading card" screen later.
+- The BookOrbit Home no longer shows a "Loading" popup for covers: a cover it has not made yet shows the book icon and appears once ready, one at a time, and covers already shown come back instantly. A book you are reading gets its Home covers made after a few seconds on a page. A book whose cover picture cannot be read keeps the book icon instead of being tried again.
+- Book covers decode at a smaller size when the thumbnail is small, which makes new covers several times faster to make.
+- Joining your saved Wi-Fi is quicker: the reader remembers the channel and access point it last joined and goes straight to them, falling back to a full scan if that fails.
+- The card's used and free space shown on Home is remembered across sleep and only measured again when the card's books change.
+- Two speed-ups from CrossInk: page drawing does less work on the X4 Classic, and opening a book for the first time reuses the open EPUB file instead of reopening it for every part.
 
 ### Removed
 
@@ -53,6 +62,7 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - A damaged recent-books, Wi-Fi or reader state file on the SD card no longer crashes the reader or leaves it restarting at boot. Saved text that is too long or cut short is now rejected, and the reader carries on without that file.
 - Number settings that can go above 127, such as Line Spacing, now wrap back to their lowest value after the highest. Stepping them used to skip past the top and land on a wrong, very low value.
 - A settings file that cannot be opened for saving is now reported in the log.
+- Syncing from the reader menu while the chapter is still being laid out, or while later chapters are being prepared, now closes those half-written files first, so the restart that follows cannot leave a damaged chapter cache.
 
 ## [v2.0.0+bookorbit.1] - 2026-11-26
 

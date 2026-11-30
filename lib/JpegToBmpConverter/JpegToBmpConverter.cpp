@@ -775,9 +775,29 @@ bool JpegToBmpConverter::jpegFileToBmpStreamInternal(FsFile& jpegFile, Print& bm
     return false;
   }
 
-  const int effectiveSrcW = progressive ? (srcWidth + 7) / 8 : srcWidth;
-  const int effectiveSrcH = progressive ? (srcHeight + 7) / 8 : srcHeight;
-  const int decodeFlags = progressive ? JPEG_SCALE_EIGHTH : 0;
+  // Baseline JPEGs can also be decoded at 1/2, 1/4 or 1/8 size by the DCT
+  // itself. When the cover is much bigger than the thumbnail, that skips most
+  // of the IDCT and colour work and shrinks the MCU row buffer by the same
+  // factor. Keep every decoded extent at least as large as the biggest output
+  // box so the scaler below never has to upscale.
+  int scaleShift = progressive ? 3 : 0;
+  if (!progressive) {
+    const int needW = second ? std::max(targetWidth, second->width) : targetWidth;
+    const int needH = second ? std::max(targetHeight, second->height) : targetHeight;
+    while (scaleShift < 3 && needW > 0 && needH > 0 && (srcWidth >> (scaleShift + 1)) >= needW &&
+           (srcHeight >> (scaleShift + 1)) >= needH) {
+      ++scaleShift;
+    }
+  }
+  const int scaleRound = (1 << scaleShift) - 1;
+  const int effectiveSrcW = (srcWidth + scaleRound) >> scaleShift;
+  const int effectiveSrcH = (srcHeight + scaleRound) >> scaleShift;
+  constexpr int SCALE_FLAGS[] = {0, JPEG_SCALE_HALF, JPEG_SCALE_QUARTER, JPEG_SCALE_EIGHTH};
+  const int decodeFlags = SCALE_FLAGS[scaleShift];
+  if (scaleShift > 0 && !progressive) {
+    LOG_DBG("JPG", "Scaled baseline decode 1/%d: %dx%d -> %dx%d", 1 << scaleShift, srcWidth, srcHeight, effectiveSrcW,
+            effectiveSrcH);
+  }
 
   Arena scratch;
   BmpConvertCtx ctx{};

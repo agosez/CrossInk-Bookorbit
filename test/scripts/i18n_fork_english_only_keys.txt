@@ -4,6 +4,7 @@
 # the other languages for completeness. One STR_* key per line; '#' starts a comment.
 STR_BRAND_NAME  # Little Library brand name on the boot and sleep screens
 STR_WIFI_AT_HOME  # Settings > System toggle for background Wi-Fi outside a book
+STR_PERFORMANCE_MODE  # Settings > System toggle: no low-power clock while idle
 STR_RECAP_AFTER_TIME_AWAY  # Settings > Reader: days away before the "Previously..." card
 STR_RECAP_ONE_DAY  # Recap After Time Away value, one day
 STR_RECAP_DAYS_FORMAT  # Recap After Time Away value, several days
