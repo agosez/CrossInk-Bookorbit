@@ -33,6 +33,7 @@
 #include "activities/reader/GlobalReadingStats.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "network/BookRatings.h"
 #include "network/ReadingSyncUpload.h"
 #include "sync/BookSyncFile.h"
 #include "sync/SyncPending.h"
@@ -41,8 +42,6 @@
 
 #if CROSSINK_APP_BOOK_RATINGS
 #include <KOReaderDocumentId.h>
-
-#include "network/BookRatings.h"
 #endif
 
 namespace BookActions {
@@ -106,12 +105,18 @@ std::vector<FileBrowserActionActivity::MenuItem> buildBookActionItems(const std:
 
 std::vector<std::string> ratingOptions() {
   std::vector<std::string> options;
-  options.reserve(6);
+  options.reserve(BookRatings::MAX_QUARTERS / BookRatings::STEP_QUARTERS + 1);
   options.emplace_back(tr(STR_RATING_NONE));
-  options.emplace_back(tr(STR_RATING_ONE_STAR));
-  for (unsigned stars = 2; stars <= 5; ++stars) {
-    char label[32];
-    snprintf(label, sizeof(label), tr(STR_RATING_STARS_FORMAT), stars);
+  for (uint8_t quarters = BookRatings::STEP_QUARTERS; quarters <= BookRatings::MAX_QUARTERS;
+       quarters += BookRatings::STEP_QUARTERS) {
+    if (quarters == BookRatings::QUARTERS_PER_STAR) {
+      options.emplace_back(tr(STR_RATING_ONE_STAR));
+      continue;
+    }
+    char stars[BookRatings::STARS_TEXT_LENGTH + 1];
+    char label[48];
+    snprintf(label, sizeof(label), tr(STR_RATING_STARS_FORMAT),
+             BookRatings::formatStars(quarters, stars, sizeof(stars)));
     options.emplace_back(label);
   }
   return options;
@@ -120,24 +125,30 @@ std::vector<std::string> ratingOptions() {
 uint8_t savedRating(const std::string& fullPath) {
 #if CROSSINK_APP_BOOK_RATINGS
   const std::string hash = KOReaderDocumentId::calculate(fullPath);
-  if (BookRatings::isHash(hash.c_str(), hash.size())) return BookRatings::savedStars(hash);
+  if (BookRatings::isHash(hash.c_str(), hash.size())) {
+    // An older quarter-star rating opens on the half star above it.
+    return static_cast<uint8_t>((BookRatings::savedQuarters(hash) + BookRatings::STEP_QUARTERS - 1) /
+                                BookRatings::STEP_QUARTERS);
+  }
 #else
   (void)fullPath;
 #endif
   return 0;
 }
 
-bool saveRating(const GfxRenderer& renderer, const std::string& fullPath, const uint8_t stars) {
+bool saveRating(const GfxRenderer& renderer, const std::string& fullPath, const uint8_t option) {
 #if CROSSINK_APP_BOOK_RATINGS
+  const uint8_t quarters =
+      static_cast<uint8_t>(std::min<unsigned>(option * BookRatings::STEP_QUARTERS, BookRatings::MAX_QUARTERS));
   const std::string hash = KOReaderDocumentId::calculate(fullPath);
-  if (BookRatings::isHash(hash.c_str(), hash.size()) && BookRatings::saveStars(hash, fullPath, stars)) {
+  if (BookRatings::isHash(hash.c_str(), hash.size()) && BookRatings::saveQuarters(hash, fullPath, quarters)) {
     drawToast(renderer, tr(STR_EOB_RATING_SAVED));
     return true;
   }
   LOG_ERR("BookActions", "Could not rate %s", fullPath.c_str());
 #else
   (void)fullPath;
-  (void)stars;
+  (void)option;
 #endif
   drawToast(renderer, tr(STR_RATING_NOT_SAVED));
   return false;

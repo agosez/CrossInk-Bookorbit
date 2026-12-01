@@ -31,14 +31,14 @@ uint8_t epubRenderModeDisplayIndex(uint8_t renderMode);
 uint8_t epubRenderModeForDisplayIndex(uint8_t displayIndex);
 std::string confirmationHeading(StrId actionLabelId);
 bool isBookCompleted(const std::string& fullPath);
-// Rate Book (PSRAM boards): the picker's choices, "No rating" then 1 to 5 stars, so a
-// choice's index is its stars.
+// Rate Book (PSRAM boards): the picker's choices, "No rating" then half a star to 5 stars in
+// half steps, so a choice's index is its rating in half stars.
 std::vector<std::string> ratingOptions();
-// The book's rating on the card (0: none).
+// The picker's choice for the book's rating on the card (0: none).
 uint8_t savedRating(const std::string& fullPath);
-// Saves the picked rating (sent to BookOrbit at once when Wi-Fi is up, else by the next
-// sleep sync) and shows a toast. False when it could not be saved.
-bool saveRating(const GfxRenderer& renderer, const std::string& fullPath, uint8_t stars);
+// Saves the picked choice of ratingOptions() (sent to BookOrbit at once when Wi-Fi is up, else
+// by the next sleep sync) and shows a toast. False when it could not be saved.
+bool saveRating(const GfxRenderer& renderer, const std::string& fullPath, uint8_t option);
 // Read-only, log-quiet variant for list rows: never migrates cache folders or
 // stats files, and skips books that have no cache folder.
 bool isBookCompletedForList(const std::string& fullPath);

@@ -146,6 +146,9 @@ std::unique_ptr<Table> load() {
   char chunk[MAX_LINE_LENGTH * 2];
   size_t kept = 0;
   bool readFailed = false;
+  const auto takeLine = [&](const char* begin, const char* end) {
+    if (parseLine(begin, end, table->entries[table->count])) ++table->count;
+  };
   while (table->count < MAX_ENTRIES) {
     const int read = file.read(chunk + kept, sizeof(chunk) - kept);
     if (read < 0) {
@@ -157,16 +160,13 @@ std::unique_ptr<Table> load() {
     size_t start = 0;
     for (size_t i = 0; i < available && table->count < MAX_ENTRIES; ++i) {
       if (chunk[i] != '\n') continue;
-      if (parseLine(chunk + start, chunk + i, table->entries[table->count])) ++table->count;
+      takeLine(chunk + start, chunk + i);
       start = i + 1;
     }
     kept = available - start;
     if (read == 0) {
       // The last line may lack its newline.
-      if (kept > 0 && table->count < MAX_ENTRIES &&
-          parseLine(chunk + start, chunk + available, table->entries[table->count])) {
-        ++table->count;
-      }
+      if (kept > 0 && table->count < MAX_ENTRIES) takeLine(chunk + start, chunk + available);
       break;
     }
     if (kept == sizeof(chunk)) {
@@ -267,12 +267,16 @@ bool sendPending(Table& table, bool (*stop)()) {
       LOG_INF("RATE", "Rating for %s stays on the card: BookOrbit does not know the book", entry.hash);
       continue;
     }
-    const auto error = BookOrbitSyncClient::setRating(entry.bookId, entry.stars);
+    // BookOrbit keeps half stars and refuses anything finer.
+    const uint8_t sent = sendableQuarters(entry.quarters);
+    const auto error = BookOrbitSyncClient::setRating(entry.bookId, sent);
     if (error == BookOrbitSyncClient::OK) {
       entry.pending = false;
+      entry.quarters = sent;
       changed = true;
-      LOG_INF("RATE", "Rating sent: book %lld, %u stars", static_cast<long long>(entry.bookId),
-              static_cast<unsigned>(entry.stars));
+      char stars[STARS_TEXT_LENGTH + 1];
+      LOG_INF("RATE", "Rating sent: book %lld, %s stars", static_cast<long long>(entry.bookId),
+              formatStars(sent, stars, sizeof(stars)));
     } else if (error == BookOrbitSyncClient::NOT_FOUND) {
       // The book left the library: its id can never take the rating. Look it up again.
       LOG_INF("RATE", "Rating not sent: BookOrbit has no book %lld", static_cast<long long>(entry.bookId));
@@ -316,9 +320,10 @@ bool pullRating(Table& table, const std::string& path) {
     LOG_INF("RATE", "Rating: could not read book %lld from BookOrbit", static_cast<long long>(bookId));
     return false;
   }
-  LOG_INF("RATE", "Rating from BookOrbit: book %lld, %u stars", static_cast<long long>(bookId),
-          static_cast<unsigned>(detail.rating));
-  return takeServerRating(table, hash.c_str(), bookId, detail.rating, pathHashOf(path));
+  char stars[STARS_TEXT_LENGTH + 1];
+  LOG_INF("RATE", "Rating from BookOrbit: book %lld, %s stars", static_cast<long long>(bookId),
+          formatStars(detail.ratingQuarters, stars, sizeof(stars)));
+  return takeServerQuarters(table, hash.c_str(), bookId, detail.ratingQuarters, pathHashOf(path));
 }
 
 struct PullBatch {
@@ -337,19 +342,22 @@ void takePulled(const char* hash, const uint8_t stars, void* context) {
   auto* batch = static_cast<PullBatch*>(context);
   for (size_t i = 0; i < batch->count; ++i) {
     if (strncasecmp(batch->hashes[i], hash, HASH_LENGTH + 1) != 0) continue;
-    if (batch->openHash != nullptr && strncasecmp(batch->openHash, hash, HASH_LENGTH + 1) == 0) {
-      batch->openAnswered = true;
-    }
     if (stars > 0) ++batch->rated;
     const int before = find(*batch->table, batch->hashes[i]);
-    const uint8_t oldStars = before >= 0 ? batch->table->entries[before].stars : 0;
-    if (takeServerRating(*batch->table, batch->hashes[i], 0, stars, batch->records[i]->pathHash)) {
+    const uint8_t oldQuarters = before >= 0 ? batch->table->entries[before].quarters : 0;
+    if (takeServerQuarters(*batch->table, batch->hashes[i], 0, static_cast<uint8_t>(stars * QUARTERS_PER_STAR),
+                           batch->records[i]->pathHash)) {
       batch->changed = true;
       const int after = find(*batch->table, batch->hashes[i]);
-      const uint8_t newStars = after >= 0 ? batch->table->entries[after].stars : 0;
-      if (newStars != oldStars) {
-        LOG_INF("RATE", "Rating from BookOrbit: %s, %u stars", batch->hashes[i], static_cast<unsigned>(newStars));
+      const uint8_t newQuarters = after >= 0 ? batch->table->entries[after].quarters : 0;
+      if (newQuarters != oldQuarters) {
+        char text[STARS_TEXT_LENGTH + 1];
+        LOG_INF("RATE", "Rating from BookOrbit: %s, %s stars", batch->hashes[i],
+                formatStars(newQuarters, text, sizeof(text)));
       }
+    }
+    if (batch->openHash != nullptr && strncasecmp(batch->openHash, hash, HASH_LENGTH + 1) == 0) {
+      batch->openAnswered = true;
     }
     return;
   }
@@ -437,7 +445,7 @@ bool tableHasPath(const Table& table, const uint64_t pathHash) {
 // 12 small reads, at most once per boot). Returns how many it placed.
 size_t placeUnplacedRatings(Table& table) {
   size_t missing = 0;
-  for (size_t i = 0; i < table.count; ++i) missing += table.entries[i].stars > 0 && table.entries[i].pathHash == 0;
+  for (size_t i = 0; i < table.count; ++i) missing += table.entries[i].quarters > 0 && table.entries[i].pathHash == 0;
   if (missing == 0) return 0;
   size_t placed = 0;
   size_t count = 0;
@@ -480,7 +488,7 @@ void ListStars::reload() {
     LOG_INF("RATE", "List stars: found %u rated books by their content", static_cast<unsigned>(placed));
     save(*table);
   }
-  for (size_t i = 0; i < table->count; ++i) shown += table->entries[i].stars > 0 && table->entries[i].pathHash != 0;
+  for (size_t i = 0; i < table->count; ++i) shown += table->entries[i].quarters > 0 && table->entries[i].pathHash != 0;
   LOG_INF("RATE", "List stars: %u rated books", static_cast<unsigned>(shown));
 }
 
@@ -617,24 +625,25 @@ void prepareSync(bool (*stop)()) {
   if (moved) save(*table);
 }
 
-uint8_t savedStars(const std::string& hash) {
+uint8_t savedQuarters(const std::string& hash) {
   const auto table = load();
   if (!table) return 0;
   const int found = find(*table, hash.c_str());
-  return found >= 0 ? table->entries[found].stars : 0;
+  return found >= 0 ? table->entries[found].quarters : 0;
 }
 
-bool saveStars(const std::string& hash, const std::string& path, const uint8_t stars) {
+bool saveQuarters(const std::string& hash, const std::string& path, const uint8_t quarters) {
   auto table = load();
   if (!table) return false;
   int64_t bookId = 0;
   if (!BookOrbitDownloadIndex::bookIdForPath(path, bookId)) bookId = 0;
-  if (!rate(*table, hash.c_str(), stars, bookId, pathHashOf(path)) || !save(*table)) {
+  if (!rate(*table, hash.c_str(), quarters, bookId, pathHashOf(path)) || !save(*table)) {
     LOG_ERR("RATE", "Could not save the rating for %s", path.c_str());
     return false;
   }
-  LOG_INF("RATE", "Rating saved: %u stars for %s (book %lld)", static_cast<unsigned>(stars), hash.c_str(),
-          static_cast<long long>(table->entries[table->count - 1].bookId));
+  char stars[STARS_TEXT_LENGTH + 1];
+  LOG_INF("RATE", "Rating saved: %s stars for %s (book %lld)", formatStars(quarters, stars, sizeof(stars)),
+          hash.c_str(), static_cast<long long>(table->entries[table->count - 1].bookId));
   // Wi-Fi is off in a book, so this is rare: a connection already up sends it at once.
   if (WiFi.status() == WL_CONNECTED && BOOKORBIT_STORE.hasCredentials()) {
     BookOrbitSyncClient::Session session;

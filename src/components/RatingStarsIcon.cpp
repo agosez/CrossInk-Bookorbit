@@ -4,6 +4,7 @@
 
 #if CROSSINK_APP_BOOK_RATINGS
 
+#include <algorithm>
 #include <cstring>
 
 namespace {
@@ -11,6 +12,8 @@ namespace {
 constexpr int STAR_SIZE = 16;  // each star's square, in pixels
 constexpr int STAR_GAP = 2;
 constexpr int STRIP_STARS = 5;
+constexpr int QUARTERS_PER_STAR = 4;
+constexpr int STRIP_QUARTERS = STRIP_STARS * QUARTERS_PER_STAR;
 constexpr int STRIP_WIDTH = STRIP_STARS * STAR_SIZE + (STRIP_STARS - 1) * STAR_GAP;
 constexpr int STRIP_ROW_BYTES = (STRIP_WIDTH + 7) / 8;
 
@@ -21,10 +24,14 @@ constexpr int16_t STAR_X[STAR_POINTS] = {0, 225, 951, 363, 588, 0, -588, -363, -
 constexpr int16_t STAR_Y[STAR_POINTS] = {-1000, -309, -309, 118, 809, 382, 809, 118, -309, -309};
 
 // One star's pixels, filled where at least 6 of 16 samples fall inside the outline: crisp on
-// the 1-bit panel without losing the thin points.
+// the 1-bit panel without losing the thin points. The outline is the filled pixels that touch
+// the outside.
 uint8_t starMask[STAR_SIZE][STAR_SIZE];
-uint8_t pixels[STRIP_STARS][STAR_SIZE * STRIP_ROW_BYTES];
-freeink::ui::BitmapRef bitmaps[STRIP_STARS];
+uint8_t starEdge[STAR_SIZE][STAR_SIZE];
+// One strip per rating, 0 to 5 stars in quarters: 21 x 176 bytes. Static rather than heap:
+// list rows keep these pointers while they draw, so they must never move or fail.
+uint8_t pixels[STRIP_QUARTERS + 1][STAR_SIZE * STRIP_ROW_BYTES];
+freeink::ui::BitmapRef bitmaps[STRIP_QUARTERS + 1];
 bool built = false;
 
 bool insideStar(const float x, const float y, const float* xs, const float* ys) {
@@ -35,7 +42,11 @@ bool insideStar(const float x, const float y, const float* xs, const float* ys) 
   return inside;
 }
 
-void build() {
+bool masked(const int x, const int y) {
+  return x >= 0 && y >= 0 && x < STAR_SIZE && y < STAR_SIZE && starMask[y][x] != 0;
+}
+
+void buildStar() {
   // The star spans 1.902 radii across and 1.809 down: fit the width, centre the height.
   const float radius = STAR_SIZE / 1.902f;
   const float centreX = STAR_SIZE / 2.0f;
@@ -55,24 +66,35 @@ void build() {
       starMask[y][x] = hits >= 6 ? 1 : 0;
     }
   }
-  for (int count = 1; count <= STRIP_STARS; ++count) {
-    const int width = count * STAR_SIZE + (count - 1) * STAR_GAP;
-    const int rowBytes = (width + 7) / 8;
-    uint8_t* data = pixels[count - 1];
+  for (int y = 0; y < STAR_SIZE; ++y) {
+    for (int x = 0; x < STAR_SIZE; ++x) {
+      starEdge[y][x] =
+          masked(x, y) && !(masked(x - 1, y) && masked(x + 1, y) && masked(x, y - 1) && masked(x, y + 1)) ? 1 : 0;
+    }
+  }
+}
+
+void build() {
+  buildStar();
+  for (int quarters = 0; quarters <= STRIP_QUARTERS; ++quarters) {
+    uint8_t* data = pixels[quarters];
     memset(data, 0, sizeof(pixels[0]));
-    for (int star = 0; star < count; ++star) {
+    for (int star = 0; star < STRIP_STARS; ++star) {
+      // How much of this star is filled, in quarters (0 to 4), from its left edge.
+      const int filled = std::max(0, std::min(QUARTERS_PER_STAR, quarters - star * QUARTERS_PER_STAR));
+      const int fillRight = filled * STAR_SIZE / QUARTERS_PER_STAR;  // pixels left of this are filled
       const int left = star * (STAR_SIZE + STAR_GAP);
       for (int y = 0; y < STAR_SIZE; ++y) {
         for (int x = 0; x < STAR_SIZE; ++x) {
-          if (!starMask[y][x]) continue;
+          if (!starEdge[y][x] && !(starMask[y][x] && x < fillRight)) continue;
           const int px = left + x;
-          data[y * rowBytes + px / 8] |= static_cast<uint8_t>(0x80 >> (px % 8));  // BW1: a set bit is ink
+          data[y * STRIP_ROW_BYTES + px / 8] |= static_cast<uint8_t>(0x80 >> (px % 8));  // BW1: a set bit is ink
         }
       }
     }
-    freeink::ui::BitmapRef& bitmap = bitmaps[count - 1];
+    freeink::ui::BitmapRef& bitmap = bitmaps[quarters];
     bitmap.data = data;
-    bitmap.width = static_cast<uint16_t>(width);
+    bitmap.width = static_cast<uint16_t>(STRIP_WIDTH);
     bitmap.height = STAR_SIZE;
     bitmap.format = freeink::ui::BitmapFormat::BW1;
     bitmap.progmem = false;
@@ -82,15 +104,15 @@ void build() {
 
 }  // namespace
 
-const freeink::ui::BitmapRef* RatingStarsIcon::forStars(const uint8_t stars) {
-  if (stars == 0 || stars > STRIP_STARS) return nullptr;
+const freeink::ui::BitmapRef* RatingStarsIcon::forQuarters(const uint8_t quarters) {
+  if (quarters > STRIP_QUARTERS) return nullptr;
   // Lists build their rows on the render task only, so the one-time build never races.
   if (!built) build();
-  return &bitmaps[stars - 1];
+  return &bitmaps[quarters];
 }
 
 #else
 
-const freeink::ui::BitmapRef* RatingStarsIcon::forStars(uint8_t) { return nullptr; }
+const freeink::ui::BitmapRef* RatingStarsIcon::forQuarters(uint8_t) { return nullptr; }
 
 #endif

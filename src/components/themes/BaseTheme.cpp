@@ -925,7 +925,8 @@ void BaseTheme::drawReaderStatusBar(const GfxRenderer& renderer, const ReaderSta
     const int bookmarkOffset = !top && !hasText && content.bookmarked
                                    ? metrics.statusBarHorizontalMargin + 1 + ReaderStatusBarConfig::BOOKMARK_WIDTH + 4
                                    : 0;
-    const int barWidth = std::max(0, screenWidth - marginLeft - marginRight - bookmarkOffset);
+    const int dogEarOffset = top ? content.topRightReserve : 0;
+    const int barWidth = std::max(0, screenWidth - marginLeft - marginRight - bookmarkOffset - dogEarOffset);
     const int filled = static_cast<int>(barWidth * std::clamp(percent, 0.0f, 100.0f) / 100.0f);
     const int barY = top ? edgeY : edgeY + totalHeight - progressHeight;
     renderer.fillRect(marginLeft + bookmarkOffset, barY, filled, progressHeight, foregroundBlack);
@@ -1080,6 +1081,9 @@ void BaseTheme::drawReaderStatusBar(const GfxRenderer& renderer, const ReaderSta
       top ? std::max(marginLeft, StatusBarMetrics::sideInset) : marginLeft + metrics.statusBarHorizontalMargin + 1;
   int rightEdge = screenWidth - (top ? std::max(marginRight, StatusBarMetrics::sideInset)
                                      : marginRight + metrics.statusBarHorizontalMargin);
+  // A dog-eared page: the right-hand items (the battery, most often) move left of the fold.
+  if (top && content.topRightReserve > 0)
+    rightEdge = std::min(rightEdge, screenWidth - marginRight - content.topRightReserve);
   if (content.horizontalBounds) {
     // A header can be narrower than the screen because of button-hint gutters.
     leftEdge = std::max(leftEdge, content.horizontalBounds->x + StatusBarMetrics::sideInset);

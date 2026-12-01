@@ -9581,6 +9581,9 @@ void EpubReaderActivity::renderStatusBar() const {
                                 ? chapterTime
                                 : nullptr;
   content.bookmarked = bookmarked;
+  // renderDogEar() folds the top-right corner of a bookmarked page: the top bar keeps clear.
+  constexpr int DOG_EAR_GAP = 6;
+  content.topRightReserve = bookmarked ? DogEars::CORNER_SIZE + 1 + DOG_EAR_GAP : 0;
   content.showProgress = !activeFootnotePreview;
   content.pageCountEstimated = pageCountEstimated;
   content.darkMode = ReaderUtils::readerDarkModeEnabled();

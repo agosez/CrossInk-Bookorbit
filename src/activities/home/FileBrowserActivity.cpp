@@ -1612,10 +1612,10 @@ void FileBrowserActivity::buildListScreen(UiApp::ScreenType& screen) {
     fui::ListItem item;
     item.label = names[i].c_str();
 #if CROSSINK_APP_BOOK_RATINGS
-    // A rated book shows its stars where the extension would be; a pin mark keeps the slot.
-    if (mode == Mode::Books && !pinned && listStars.any() && !entry.empty() && entry.back() != '/' &&
-        FsHelpers::hasEpubExtension(entry)) {
-      item.valueIcon = RatingStarsIcon::forStars(listStars.starsForBook(fullPath));
+    // A book shows its stars where the extension would be (five empty ones when it is not
+    // rated yet); a pin mark keeps the slot.
+    if (mode == Mode::Books && !pinned && !entry.empty() && entry.back() != '/' && FsHelpers::hasEpubExtension(entry)) {
+      item.valueIcon = RatingStarsIcon::forQuarters(listStars.quartersForBook(fullPath));
     }
 #else
     (void)pinned;

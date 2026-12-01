@@ -147,7 +147,9 @@ class LibraryActivity final : public Activity {
   // value slot.
   BookRatings::ListStars listStars;
 #endif
-  uint8_t ratingForRow(int row);
+  // The row's five stars, filled to its rating (empty when it is not rated yet), or nullptr
+  // for a book that cannot be rated (not an EPUB) or a build without ratings.
+  const freeink::ui::BitmapRef* starsForRow(int row);
   RecentBadgeWork recentBadgeWork;
   uint32_t recentBadgeIdleSince = 0;
   bool isFinishedRow(int row);

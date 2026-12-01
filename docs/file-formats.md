@@ -1531,26 +1531,34 @@ build or newer. Deleting the file only means the popup may show again after the 
 
 ## `/.crosspoint/book_ratings.txt`
 
-Book ratings from the end-of-book screen (PSRAM boards, `CROSSINK_APP_BOOK_RATINGS`). Text, one
-line per book, oldest first:
+Book ratings (PSRAM boards, `CROSSINK_APP_BOOK_RATINGS`): from the end-of-book screen, Rate
+Book in the Library and Browse Files, and BookOrbit. Text, one line per book, oldest first:
 
 ```
-0123456789abcdef0123456789abcdef 4 1 0
-fedcba9876543210fedcba9876543210 3 0 1287
+0123456789abcdef0123456789abcdef 4.5 1 0
+fedcba9876543210fedcba9876543210 3 0 1287 00ff00ff00ff00ff
 ```
 
 - the book's KOReader partial MD5 (32 hex digits), so a rating follows the book when the file
   moves or is renamed
-- stars, `0` to `5` (`0`: no rating)
+- stars, `0` to `5` in half steps, written `4` or `4.5` (`0`: no rating). The reader also
+  reads quarters (`4.25`, `4.75`) but never writes them: BookOrbit 3.11 keeps half stars and
+  answers a quarter with HTTP 500
 - `1` while BookOrbit has not taken the rating yet, else `0`
 - BookOrbit's book id, `0` until the download index or a match check names it
+- optionally, the 64-bit FNV-1a hash of the book's path (16 hex digits), the Library index's
+  key, so a list finds a row's stars without hashing the book
 
 Saving a rating writes its line last with the flag `1`. The sleep sync sends every line with the
-flag set (`PUT /plugin/catalog/books/:id/rating`), clears the flag on success, and resets the id
-to `0` when the server no longer has that book. It then reads the open book's rating from
-BookOrbit and keeps it unless the line still waits to be sent. At most 64 lines are kept; past
-that, the oldest sent line goes. The file is written to `book_ratings.tmp` and renamed. Deleting
-it forgets the ratings on the reader only.
+flag set (`PUT /plugin/catalog/books/:id/rating`, the value such as `4.5`, or `null` for no
+stars), clears the flag on success, and resets the id to `0` when the server no longer has that
+book. It then asks BookOrbit for the ratings of every hashed book on the card
+(`POST /plugin/book-states`), and the open book's by its id when that did not cover it. Both
+answer in whole stars, rounded half up, so a line that rounds to the stars BookOrbit gives is
+kept as it is (a half star given here), and a different one is replaced. A line still waiting
+to be sent always wins. At most 512 lines are kept; past that, the oldest sent line goes. The
+file is written to `book_ratings.tmp` and renamed. Deleting it forgets the ratings on the reader
+only.
 
 ## `/.crosspoint/battery_usage.bin`
 

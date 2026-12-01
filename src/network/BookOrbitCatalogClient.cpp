@@ -17,6 +17,7 @@
 #include "BookOrbitHomeStore.h"
 #include "BookOrbitJsonFilter.h"
 #include "BookOrbitSyncClient.h"
+#include "BookRatings.h"
 #include "DaysFromCivil.h"
 #include "activities/reader/ReadingStatsUtils.h"
 
@@ -588,9 +589,8 @@ bool BookOrbitCatalogClient::fetchBookDetail(const int64_t bookId, BookOrbitBook
 
   outDetail.id = doc["id"] | bookId;
   outDetail.title = std::string(doc["title"] | "");
-  // null when unrated; a server with half stars rounds to the nearest whole one.
-  const float rating = doc["rating"] | 0.0f;
-  outDetail.rating = rating < 0.5f ? 0 : (rating >= 4.5f ? 5 : static_cast<uint8_t>(rating + 0.5f));
+  // null when unrated. BookOrbit keeps half stars but gives this rounded half up (4.5 is 5).
+  outDetail.ratingQuarters = BookRatings::quartersFromRating(doc["rating"] | 0.0f);
   JsonArrayConst authors = doc["authors"].as<JsonArrayConst>();
   if (!authors.isNull() && authors.size() > 0) {
     outDetail.author = std::string(authors[0].as<const char*>() ? authors[0].as<const char*>() : "");

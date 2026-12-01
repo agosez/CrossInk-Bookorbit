@@ -143,12 +143,13 @@ class BookOrbitSyncClient {
 
   /**
    * Rate a book for this account (PUT /plugin/catalog/books/:bookId/rating, BookOrbit 2.0.1
-   * and later), the call BookOrbit's own KOReader plugin makes. Ratings are per user. stars is
-   * 1 to 5, or 0 to clear the rating (sent as null). A book whose rating field is locked in its
-   * metadata keeps its rating: the server ignores the change and still answers 2xx.
+   * and later), the call BookOrbit's own KOReader plugin makes. Ratings are per user. quarters
+   * is the rating in quarter stars, 1 to 20, sent as 0.25 to 5: BookOrbit 3.11 keeps half stars
+   * and answers a quarter with HTTP 500, so callers send halves. 0 clears the rating (null). A book whose rating field
+   * is locked in its metadata keeps its rating: the server ignores the change and still answers 2xx.
    * @return OK on success, NOT_FOUND when the server has no such book, error code on failure
    */
-  static Error setRating(int64_t bookId, uint8_t stars);
+  static Error setRating(int64_t bookId, uint8_t quarters);
 
   static constexpr size_t BOOK_STATES_MAX = 200;  // server-side cap per request
 
@@ -156,7 +157,8 @@ class BookOrbitSyncClient {
    * This account's ratings of the books with these content hashes (POST /plugin/book-states,
    * the call BookOrbit's KOReader plugin makes to sync read status and ratings both ways).
    * Only hashes are sent, so the server changes nothing. visit() is called once per hash the
-   * server knows, with its rating: 1 to 5, or 0 when the book has none.
+   * server knows, with its rating in whole stars (the server rounds 4.5 up to 5): 1 to 5, or 0
+   * when the book has none. The exact rating is in the book's details.
    */
   static Error fetchRatings(const std::string& deviceModel, const char* const* hashes, size_t count,
                             void (*visit)(const char* hash, uint8_t stars, void* context), void* context);

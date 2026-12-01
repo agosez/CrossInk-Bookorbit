@@ -54,6 +54,10 @@ struct ReaderStatusBarContent {
   bool pageCountEstimated = false;
   bool darkMode = false;
   int edgePadding = 0;
+  // Pixels at the top bar's right end, from the viewable edge, left clear for the EPUB
+  // reader's dog-ear (the folded corner of a bookmarked page): its items and progress line
+  // stop short of it. 0 when the page has none.
+  int topRightReserve = 0;
   int previewOriginY = -1;
   // Optional borrowed bounds, used only during this draw call.
   const Rect* horizontalBounds = nullptr;

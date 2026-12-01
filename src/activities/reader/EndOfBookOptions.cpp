@@ -15,6 +15,7 @@
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
+#include "network/BookRatings.h"
 #include "util/ButtonNavigator.h"
 #include "util/NextBookFinder.h"
 #include "util/SeriesNextFinder.h"
@@ -22,8 +23,6 @@
 #if CROSSINK_APP_BOOK_RATINGS
 #include <KOReaderDocumentId.h>
 #include <Logging.h>
-
-#include "network/BookRatings.h"
 #endif
 
 namespace fui = freeink::ui;
@@ -43,6 +42,36 @@ constexpr int STAR_POINTS = 10;
 constexpr int16_t STAR_X[STAR_POINTS] = {0, 225, 951, 363, 588, 0, -588, -363, -951, -225};
 constexpr int16_t STAR_Y[STAR_POINTS] = {-1000, -309, -309, 118, 809, 382, 809, 118, -309, -309};
 constexpr int STAR_COUNT = 5;
+constexpr int QUARTERS_PER_STAR = 4;
+// A Left or Right held this long on the star row moves a whole star instead of a quarter.
+constexpr unsigned long WHOLE_STAR_HOLD_MS = 500;
+
+// Fills the part of the star outline (xs, ys) left of cutX, one scanline at a time: a partly
+// filled star of a half-star rating. Even-odd, as fillPolygon fills the whole star.
+void fillStarLeftOf(GfxRenderer& renderer, const int* xs, const int* ys, const int cutX) {
+  int top = ys[0];
+  int bottom = ys[0];
+  for (int i = 1; i < STAR_POINTS; ++i) {
+    top = std::min(top, ys[i]);
+    bottom = std::max(bottom, ys[i]);
+  }
+  for (int y = top; y <= bottom; ++y) {
+    int crossings[STAR_POINTS];
+    int count = 0;
+    for (int i = 0, j = STAR_POINTS - 1; i < STAR_POINTS; j = i++) {
+      // Edges that span this row's centre (half-open, so a shared corner counts once).
+      if ((ys[i] * 2 > y * 2 + 1) == (ys[j] * 2 > y * 2 + 1)) continue;
+      const float t = (y + 0.5f - ys[j]) / static_cast<float>(ys[i] - ys[j]);
+      crossings[count++] = static_cast<int>(xs[j] + t * (xs[i] - xs[j]) + 0.5f);
+    }
+    std::sort(crossings, crossings + count);
+    for (int k = 0; k + 1 < count; k += 2) {
+      const int from = crossings[k];
+      const int to = std::min(crossings[k + 1], cutX);
+      if (to > from) renderer.fillRect(from, y, to - from, 1, true);
+    }
+  }
+}
 }  // namespace
 
 EndOfBookOptions::EndOfBookOptions(GfxRenderer& renderer)
@@ -78,13 +107,14 @@ void EndOfBookOptions::loadOnce(const std::string& currentBookPath) {
     if (BookRatings::isHash(bookHash.c_str(), bookHash.size())) {
       ratingShown = true;
       bookPath = currentBookPath;
-      const uint8_t saved = BookRatings::savedStars(bookHash);
-      stars.store(saved, std::memory_order_relaxed);
+      const uint8_t saved = BookRatings::savedQuarters(bookHash);
+      quarters.store(saved, std::memory_order_relaxed);
       starsSaved.store(saved > 0, std::memory_order_relaxed);
       savedValue.store(saved, std::memory_order_relaxed);
       askKeep.store(saved > 0, std::memory_order_relaxed);
       ratingKept.store(false, std::memory_order_relaxed);
-      LOG_INF("EOB", "Rate this book: %u stars on the card", static_cast<unsigned>(saved));
+      char text[BookRatings::STARS_TEXT_LENGTH + 1];
+      LOG_INF("EOB", "Rate this book: %s stars on the card", BookRatings::formatStars(saved, text, sizeof(text)));
     }
   }
 #endif
@@ -163,7 +193,7 @@ int EndOfBookOptions::starsLeft() const {
 
 bool EndOfBookOptions::keepingRating() const {
   const uint8_t saved = savedValue.load(std::memory_order_relaxed);
-  return saved > 0 && stars.load(std::memory_order_relaxed) == saved;
+  return saved > 0 && quarters.load(std::memory_order_relaxed) == saved;
 }
 
 void EndOfBookOptions::saveStars() {
@@ -173,11 +203,13 @@ void EndOfBookOptions::saveStars() {
     // The rating it already had: kept as it is, nothing to send.
     ratingKept.store(true, std::memory_order_relaxed);
     starsSaved.store(true, std::memory_order_relaxed);
-    LOG_INF("EOB", "Rate this book: kept %u stars", static_cast<unsigned>(savedValue.load(std::memory_order_relaxed)));
+    char text[BookRatings::STARS_TEXT_LENGTH + 1];
+    LOG_INF("EOB", "Rate this book: kept %s stars",
+            BookRatings::formatStars(savedValue.load(std::memory_order_relaxed), text, sizeof(text)));
     return;
   }
-  const uint8_t picked = stars.load(std::memory_order_relaxed);
-  if (BookRatings::saveStars(bookHash, bookPath, picked)) {
+  const uint8_t picked = quarters.load(std::memory_order_relaxed);
+  if (BookRatings::saveQuarters(bookHash, bookPath, picked)) {
     starsSaved.store(true, std::memory_order_relaxed);
     savedValue.store(picked, std::memory_order_relaxed);
     ratingKept.store(false, std::memory_order_relaxed);
@@ -197,7 +229,7 @@ void EndOfBookOptions::drawStarRow(GfxRenderer& renderer, const Layout& at) cons
   const int gap = size / 3;
   const int radius = size / 2;
   const int left = starsLeft();
-  const uint8_t filled = stars.load(std::memory_order_relaxed);
+  const int filled = quarters.load(std::memory_order_relaxed);
   for (int star = 0; star < STAR_COUNT; ++star) {
     const int centreX = left + star * (size + gap) + radius;
     const int centreY = at.starsY + radius + radius / 10;  // the star's points sit low; centre it
@@ -207,13 +239,20 @@ void EndOfBookOptions::drawStarRow(GfxRenderer& renderer, const Layout& at) cons
       xs[i] = centreX + STAR_X[i] * radius / 1000;
       ys[i] = centreY + STAR_Y[i] * radius / 1000;
     }
-    if (star < filled) {
+    // This star's share of the rating, in quarters: full, empty, or filled from the left.
+    const int part = std::clamp(filled - star * QUARTERS_PER_STAR, 0, QUARTERS_PER_STAR);
+    if (part == QUARTERS_PER_STAR) {
       renderer.fillPolygon(xs, ys, STAR_POINTS, true);
-    } else {
-      for (int i = 0; i < STAR_POINTS; ++i) {
-        const int next = (i + 1) % STAR_POINTS;
-        renderer.drawLine(xs[i], ys[i], xs[next], ys[next], 2, true);
-      }
+      continue;
+    }
+    if (part > 0) {
+      const int starLeft = centreX - radius * 951 / 1000;
+      const int starWidth = radius * 951 * 2 / 1000;
+      fillStarLeftOf(renderer, xs, ys, starLeft + starWidth * part / QUARTERS_PER_STAR);
+    }
+    for (int i = 0; i < STAR_POINTS; ++i) {
+      const int next = (i + 1) % STAR_POINTS;
+      renderer.drawLine(xs[i], ys[i], xs[next], ys[next], 2, true);
     }
   }
   if (selector.load(std::memory_order_relaxed) < 0) {
@@ -266,16 +305,18 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
   if (uiReady.load(std::memory_order_acquire)) {
     const fui::InputSnapshot snap = touchSnapshotFrom(input);
     if (ratingShown && snap.touchReleased) {
-      // A tap on a star rates the book with that many stars at once.
+      // A tap on a star rates the book at once: its left half gives half that star.
       const Layout at = layout();
       const int size = starSize();
       const int gap = size / 3;
       const int left = starsLeft();
       if (snap.touchY >= at.starsY && snap.touchY < at.starsY + size && snap.touchX >= left) {
         const int star = (snap.touchX - left) / (size + gap);
-        if (star < STAR_COUNT && (snap.touchX - left) % (size + gap) < size) {
+        const int within = (snap.touchX - left) % (size + gap);
+        if (star < STAR_COUNT && within < size) {
           selector.store(-1, std::memory_order_relaxed);
-          stars.store(static_cast<uint8_t>(star + 1), std::memory_order_relaxed);
+          const int part = within * 2 < size ? BookRatings::STEP_QUARTERS : QUARTERS_PER_STAR;
+          quarters.store(static_cast<uint8_t>(star * QUARTERS_PER_STAR + part), std::memory_order_relaxed);
           saveStars();
           return Action::Redraw;
         }
@@ -294,21 +335,38 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
 
   const int selectedIndex = selector.load(std::memory_order_relaxed);
   if (ratingShown && selectedIndex < 0) {
-    // The star row: Left and Right pick, Confirm saves.
+    // The star row: Left and Right pick half a star at a time (held, a whole star), Confirm
+    // saves.
     if (input.wasReleased(MappedInputManager::Button::Confirm)) {
       saveStars();
       return Action::Redraw;
     }
-    const bool more = input.wasReleased(MappedInputManager::Button::Right);
-    if (more || input.wasReleased(MappedInputManager::Button::Left)) {
-      // 0 to 5: no star is "no rating", which saving clears on BookOrbit too.
-      const int current = stars.load(std::memory_order_relaxed);
-      const int next = std::clamp(current + (more ? 1 : -1), 0, STAR_COUNT);
-      stars.store(static_cast<uint8_t>(next), std::memory_order_relaxed);
+    // 0 to 5 stars: no star is "no rating", which saving clears on BookOrbit too.
+    const auto step = [this](const bool more, const bool whole) {
+      quarters.store(BookRatings::stepQuarters(quarters.load(std::memory_order_relaxed), more, whole),
+                     std::memory_order_relaxed);
       starsSaved.store(false, std::memory_order_relaxed);
       ratingKept.store(false, std::memory_order_relaxed);
       // Back on the stars it had: the row asks again whether to keep them.
       askKeep.store(keepingRating(), std::memory_order_relaxed);
+    };
+    // Held: a whole star at once, and another every WHOLE_STAR_HOLD_MS; the release then adds
+    // nothing more.
+    const bool holdingMore = input.isPressed(MappedInputManager::Button::Right);
+    if (holdingMore || input.isPressed(MappedInputManager::Button::Left)) {
+      const auto due = static_cast<uint8_t>(std::min<unsigned long>(input.getHeldTime() / WHOLE_STAR_HOLD_MS, 255));
+      if (due > holdSteps) {
+        holdSteps = due;
+        step(holdingMore, true);
+        return Action::Redraw;
+      }
+    }
+    const bool more = input.wasReleased(MappedInputManager::Button::Right);
+    if (more || input.wasReleased(MappedInputManager::Button::Left)) {
+      const bool held = holdSteps > 0;
+      holdSteps = 0;
+      if (held) return Action::None;
+      step(more, false);
       return Action::Redraw;
     }
   }

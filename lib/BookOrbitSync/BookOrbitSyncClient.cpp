@@ -928,14 +928,14 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::matchCheck(const std::string& de
   return OK;
 }
 
-BookOrbitSyncClient::Error BookOrbitSyncClient::setRating(const int64_t bookId, const uint8_t stars) {
+BookOrbitSyncClient::Error BookOrbitSyncClient::setRating(const int64_t bookId, const uint8_t quarters) {
   lastHttpCode = 0;
   lastTransportError = 0;
   if (!BOOKORBIT_STORE.hasCredentials()) {
     LOG_DBG("BookOrbit", "No credentials configured");
     return NO_CREDENTIALS;
   }
-  if (bookId <= 0 || stars > 5) return JSON_ERROR;
+  if (bookId <= 0 || quarters > 20) return JSON_ERROR;
 
   const std::string url = BOOKORBIT_STORE.getBaseUrl() + "/plugin/catalog/books/" + std::to_string(bookId) + "/rating";
   const uint32_t freeHeap = ESP.getFreeHeap();
@@ -948,10 +948,13 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::setRating(const int64_t bookId, 
   JsonBody body;
   {
     JsonDocument doc;
-    if (stars == 0) {
+    if (quarters == 0) {
       doc["rating"] = nullptr;
+    } else if (quarters % 4 == 0) {
+      doc["rating"] = quarters / 4;
     } else {
-      doc["rating"] = stars;
+      // A half star is exact in binary (4.5), so the JSON number is too.
+      doc["rating"] = static_cast<double>(quarters) / 4.0;
     }
     if (!body.build(doc)) return LOW_MEMORY;
   }
@@ -1062,7 +1065,8 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::fetchRatings(
   }
   for (JsonObjectConst result : doc["results"].as<JsonArrayConst>()) {
     const char* hash = result["hash"] | "";
-    // null (no rating) reads as 0; BookOrbit keeps whole stars, but round a fraction anyway.
+    // null (no rating) reads as 0. This list gives whole stars (BookOrbit rounds 4.5 up to 5);
+    // round a fraction the same way in case a later server sends one.
     const float rating = result["rating"] | 0.0f;
     const uint8_t stars = rating < 0.5f ? 0 : (rating >= 4.5f ? 5 : static_cast<uint8_t>(rating + 0.5f));
     if (hash[0] != '\0' && visit != nullptr) visit(hash, stars, context);
