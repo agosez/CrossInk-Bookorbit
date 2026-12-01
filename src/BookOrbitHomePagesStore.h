@@ -23,7 +23,7 @@ constexpr int kMaxSlots = 16;
 // The different shelves the pages list together: the syncs fetch each of them.
 constexpr int kMaxShelves = 6;
 constexpr int kMaxCustomLayouts = 5;
-constexpr int kNameSize = 24;  // a page's name in UTF-8, its terminator included
+constexpr int kNameSize = 24;  // a page's or a layout's name in UTF-8, its terminator included
 
 // Saved by number: append only.
 enum class Widget : uint8_t {
@@ -76,7 +76,7 @@ int customLayoutIndex(Layout layout);
 // first page's, and only its. Saved by number: append only.
 enum class Template : uint8_t { Home = 0, Library = 1, Stats = 2, Empty = 3, Count };
 
-// A rectangle of cells. Two columns wide starts on column 0 or 2; four wide on column 0.
+// A rectangle of cells inside the grid, starting on any column it fits from.
 struct Slot {
   uint8_t column;
   uint8_t row;
@@ -85,10 +85,11 @@ struct Slot {
 };
 
 // A layout drawn on the device: its tiles in reading order, top to bottom, then left to
-// right. Cells can stay empty. No tile leaves it free.
+// right. Cells can stay empty. No tile leaves it free, and nameless.
 struct CustomLayout {
   uint8_t count = 0;
   Slot slots[kMaxSlots] = {};
+  char name[kNameSize] = {};  // empty: "Custom" and its number, in the device's language
 };
 
 // A Shelf slot's source: one of Config::shelves, or the BookOrbit settings' top and
@@ -111,7 +112,7 @@ struct PageEntry {
   Page page;                  // what the page shows once PAGE_CUSTOM
 };
 
-// About 1 KB. Starts as the default three pages.
+// About 1 KB. Starts as the default three pages, as clear() leaves it.
 struct Config {
   Config() {
     pages[0].origin = Template::Home;
@@ -126,6 +127,9 @@ struct Config {
   CustomLayout layouts[kMaxCustomLayouts] = {};
 };
 
+// Back to the default three pages, no layout drawn.
+void clear(Config& config);
+
 // A layout's slots, in reading order. None for an unknown layout or a free custom one.
 int slotCount(const Config& config, Layout layout);
 Slot slotAt(const Config& config, Layout layout, int index);
@@ -137,11 +141,14 @@ int layoutPosition(const Config& config, Layout layout);
 Layout layoutAtPosition(const Config& config, int position);
 // Whether a page shows that custom layout.
 bool layoutInUse(const Config& config, int index);
+// The name is trimmed and cut as a page's is. Frees it of its tiles and its name.
+void renameLayout(Config& config, int index, const char* name);
+void freeLayout(Config& config, int index);
 
 // The tile of a custom layout over that cell; -1 for none.
 int tileAt(const CustomLayout& layout, int column, int row);
-// A tile of that size for that cell: shifted left onto its column grid, and up when it
-// would pass the last row.
+// A tile of that size from that cell: shifted left when it would pass the last column,
+// and up when it would pass the last row.
 Slot tileFor(int column, int row, int columns, int rows);
 // Puts the tile in place of those it overlaps. False, leaving the layout as it was, when
 // it would hold more than kMaxSlots tiles.
@@ -162,11 +169,20 @@ Page defaultPage(Template origin, const DefaultInputs& inputs);
 Page shownPage(const Config& config, int page, const DefaultInputs& inputs);
 
 // A new page at that index, after Home, not customised. False when there are already
-// kMaxPages. The name is cut to kNameSize - 1 bytes on a character boundary.
+// kMaxPages. The name loses the spaces around it and is cut to kNameSize - 1 bytes on
+// a character boundary.
 bool insertPage(Config& config, int index, Template origin, const char* name);
 void renamePage(Config& config, int page, const char* name);
 // Any page but Home.
 bool removePage(Config& config, int page);
+// Takes the page out and puts it back at that index, the pages between shifting by one.
+// Home stays first.
+bool movePage(Config& config, int from, int to);
+// The default three pages, none renamed or customised, and no layout drawn.
+bool isDefault(const Config& config);
+
+// Whether two names read the same: ASCII letters match whatever their case.
+bool sameName(const char* a, const char* b);
 
 // Reads the saved pages. False without a file or with an unreadable one, which leaves
 // the default three pages.

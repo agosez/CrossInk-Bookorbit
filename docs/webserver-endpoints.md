@@ -330,13 +330,14 @@ The pages, each as Home shows it now: its template (0 Home, 1 Library,
 template's), its layout (0 to 10 built in, 128 to 132 custom) and the widget of
 each of the layout's slots, with its source for a shelf. Then each template's
 screen (`defaults`), the built-in layouts' names and tiles, the five custom layouts'
-tiles (none when free), the widgets, the kinds of shelves, the collections and
+own names (empty for "Custom" and its number) and tiles (none when free), the widgets, the kinds of shelves, the collections and
 SmartScopes the last refresh of the lists saved, and the limits.
 
 ```json
 {
   "theme": true,
   "preview": true,
+  "refresh": true,
   "limits": {"pages": 5, "slots": 16, "name": 23},
   "shelfWidget": 14,
   "pages": [
@@ -347,7 +348,8 @@ SmartScopes the last refresh of the lists saved, and the limits.
   ],
   "defaults": [{"layout": 0, "slots": []}],
   "builtIn": [{"name": "Home", "tiles": [[0, 0, 4, 2], [0, 2, 2, 1]]}],
-  "layouts": [[[0, 0, 4, 2], [0, 2, 4, 2]], [], [], [], []],
+  "layouts": [{"name": "Two bands", "tiles": [[0, 0, 4, 2], [0, 2, 4, 2]]},
+              {"name": "", "tiles": []}],
   "widgets": [{"id": 0, "name": "Empty"}, {"id": 1, "name": "Current book"}],
   "shelfKinds": ["Discover", "Recently added", "Want to Read", "Collection", "SmartScope"],
   "options": [{"k": 3, "i": "12", "n": "Holidays"}],
@@ -358,17 +360,22 @@ SmartScopes the last refresh of the lists saved, and the limits.
 ```
 
 A tile is `[column, row, columns, rows]` on the 4 × 6 grid. `preview` is false where
-the server cannot draw one (Calibre Wireless).
+the server cannot draw one (Calibre Wireless). `refresh` is false without a BookOrbit
+account, or when the reader is its own hotspot.
 
 ### `POST /api/home-pages`
 
 Saves the pages and custom layouts whole, in the shape above: each page with
 `template`, `custom`, `name`, and for a customised page `layout` and `slots`; then
-`layouts`. The reader checks them by its own rules first and answers `400` with
-the rule broken: one to five pages with Home first, tiles of the five sizes on
-their column grid without overlap, 16 tiles at most, known layouts and widgets,
-and six different shelves at most. Shelves new to the Home are fetched the next
-time Home opens.
+`layouts`, each with its `name` and `tiles`, in their order: the pages are saved in
+the order given. The reader checks them by its own rules first and answers `400`
+with the rule broken: one to five pages with Home first, tiles of the five sizes
+inside the grid without overlap, 16 tiles at most, known layouts and widgets,
+six different shelves at most, and names apart. No two pages may show the same
+name, and no custom layout the name of a built-in one or of another custom one,
+"Custom" and the number of a free one included; names match whatever the case of
+their ASCII letters. A layout without tiles is free and loses its name. Shelves new
+to the Home are fetched the next time Home opens.
 
 ```bash
 curl -X POST -H "Content-Type: application/json" \
@@ -379,9 +386,19 @@ curl -X POST -H "Content-Type: application/json" \
 ### `POST /api/home-pages/preview?page=N`
 
 Draws page `N` of the pages in the body, which takes the same shape and is not
-saved, with the reader's own code and data, and answers it as a 1-bit BMP of the
+saved, names apart or not, with the reader's own code and data, and answers it as a 1-bit BMP of the
 panel. The screen keeps showing the transfer screen. `503` when the reader lacks
 the memory for it, `423` during a WebSocket upload.
+
+### `POST /api/home-pages/refresh-lists`
+
+Fetches the collections and SmartScopes from the BookOrbit server again and saves
+them, as **Refresh lists** does on the reader, then answers them as `options` above:
+`{"options": [{"k": 3, "i": "12", "n": "Holidays"}]}`. The reader pauses its
+WebSocket upload server and discovery during the request. `409` without a BookOrbit
+account, `502` when the server does not answer, `503` when the reader is its own
+hotspot or lacks the memory for a TLS session beside the web server (refresh the
+lists on the reader then), `423` during a WebSocket upload.
 
 ## OPDS Server API
 

@@ -42,6 +42,20 @@ const char* shelfTitle(const BookOrbitHomeShelfSource& source);
 // What the Customize screens call a built-in layout and a widget.
 StrId layoutName(BookOrbitHomePages::Layout layout);
 StrId widgetName(BookOrbitHomePages::Widget widget);
+
+// A page's name as its title shows it: Home's, its own, or its template's (Library,
+// Statistics, or "Page" and its number).
+void formatPageName(const BookOrbitHomePages::Config& config, int page, char* out, size_t outSize);
+// A layout's name: a built-in one's, or a custom one's own or "Custom" and its number.
+void formatLayoutName(const BookOrbitHomePages::Config& config, BookOrbitHomePages::Layout layout, char* out,
+                      size_t outSize);
+// Whether another page shows the same name.
+bool pageNameTaken(const BookOrbitHomePages::Config& config, int page);
+// Whether a built-in layout or another custom one has the name of that drawn custom
+// layout, those still free included, which would be called "Custom" and their number.
+bool layoutNameTaken(const BookOrbitHomePages::Config& config, int index);
+// The first custom layout whose name is taken; -1 for none.
+int layoutNameClash(const BookOrbitHomePages::Config& config);
 // A tile's size in cells, "2×1" for two columns by one row.
 void formatTileSize(unsigned columns, unsigned rows, char* out, size_t outSize);
 

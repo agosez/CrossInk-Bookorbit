@@ -320,14 +320,15 @@ def free_portal_port() -> int:
 
 
 @contextlib.contextmanager
-def file_transfer_portal(fs: SimFs):
+def file_transfer_portal(fs: SimFs, join: bool = False):
     """The simulator booted straight into the file transfer screen's hotspot mode (boot target
-    6, payload 2), its web portal and WebDAV on a local port. Yields the portal's base URL."""
+    6, payload 2), or joined to its network when join is set (payload 0), its web portal and
+    WebDAV on a local port. Yields the portal's base URL."""
     port = free_portal_port()
     env = os.environ.copy()
     env.update(SDL_VIDEODRIVER="dummy", CROSSPOINT_SIM_SD=str(fs.fs), CROSSPOINT_SIM_HTTP_PORT=str(port),
                CROSSPOINT_SIM_SILENT_REBOOT_MAGIC=str(0xC1EAB007), CROSSPOINT_SIM_SILENT_REBOOT_TARGET="6",
-               CROSSPOINT_SIM_SILENT_REBOOT_PAYLOAD="2")
+               CROSSPOINT_SIM_SILENT_REBOOT_PAYLOAD="0" if join else "2")
     for name in ("CROSSPOINT_SIM_INPUT_SCRIPT", "CROSSINK_SIMULATOR_SMOKE_TEST",
                  "CROSSINK_SIM_BOOKORBIT_CHOICE", "CROSSINK_SIM_BOOKORBIT_QUIT_AFTER_SYNC"):
         env.pop(name, None)

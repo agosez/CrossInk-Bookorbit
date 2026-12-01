@@ -522,9 +522,20 @@ void CrossPointWebServer::begin() {
   // The BookOrbit Home's pages and layouts, and the device's own preview of a page.
   server->on("/home-pages", HTTP_GET, [this] { handleHomePagesPage(); });
   server->on("/api/home-pages", HTTP_GET,
-             [this] { BookOrbitHomePagesApi::sendPages(*server, previewRenderer != nullptr); });
+             [this] { BookOrbitHomePagesApi::sendPages(*server, previewRenderer != nullptr, !apMode); });
   server->on("/api/home-pages", HTTP_POST, [this] {
     if (!webtransfer::rejectMutationDuringWebSocketUpload(*server)) BookOrbitHomePagesApi::receivePages(*server);
+  });
+  server->on("/api/home-pages/refresh-lists", HTTP_POST, [this] {
+    if (webtransfer::rejectMutationDuringWebSocketUpload(*server)) return;
+    if (apMode) {
+      server->send(503, "text/plain", "The device is its own hotspot: no server to ask");
+      return;
+    }
+    // The fetch's TLS session takes the heap the WebSocket server and discovery hold.
+    suspendTransferServices();
+    ScopedCleanup resumeServices{[this] { resumeTransferServices(); }};
+    BookOrbitHomePagesApi::refreshLists(*server);
   });
   server->on("/api/home-pages/preview", HTTP_POST, [this] {
     if (previewRenderer == nullptr || previewInput == nullptr) {

@@ -118,6 +118,10 @@ bool load(BookOrbitHomeSnapshot& out);
 // books' upload queues, becomes the pending time of ReadingDailyMinutes.
 bool refresh(StopCheck shouldStop, const CoverPlan& plan);
 
+// Whether the heap now holds what a request to the server takes: wolfSSL's handshake,
+// which churns through tens of KB, and the SDK's response headers.
+bool hasHeapForFetch();
+
 // The most collections and SmartScopes refreshShelfOptions() saves, together.
 constexpr int MAX_SHELF_OPTIONS = 64;
 

@@ -81,6 +81,14 @@ class BookOrbitHomeUi final {
   int addPage(BookOrbitHomePages::Template origin, const char* name);
   void renamePage(const char* name);
   void deletePage();
+  // Where the page on screen moves one step left (-1) or right (1): past the next page
+  // shown that way, those hidden keeping their order. -1 when it cannot: Home stays first.
+  int pageMoveTarget(int delta) const;
+  // Moves the page on screen that way; its number then, or -1.
+  int movePageOnScreen(int delta);
+  bool pagesAreDefault() const { return BookOrbitHomePages::isDefault(config); }
+  // The default three pages again, every layout drawn deleted.
+  void restoreDefaults();
   // The page's name, its own or its template's, as its title shows it after Home's.
   void pageName(int page, char* out, size_t size) const;
   // What a new page of that template is called until it is named.
@@ -107,7 +115,9 @@ class BookOrbitHomeUi final {
   bool canAddLayout() const;
   bool layoutInUse(int index) const { return BookOrbitHomePages::layoutInUse(config, index); }
   void deleteLayout(int index);
-  static void customLayoutName(int index, char* out, size_t size);
+  void customLayoutName(int index, char* out, size_t size) const;
+  // A name another layout has, a built-in one's included, takes a number: "Mosaic 2".
+  void renameLayout(int index, const char* name);
 
   // Draws a custom layout over the page on screen: its cells become the stops. -1 starts
   // a new one from the layout the page shows. False when the five are taken.
@@ -137,6 +147,9 @@ class BookOrbitHomeUi final {
   void buildStops();
   int shelfFor(const BookOrbitHomeShelfSource& source, int slot) const;
   void savePages();
+  void keepNameApart(int page);
+  void keepNamesApart();
+  void keepLayoutNameApart(int index);
   void drawEmptySlot(const BookOrbitHomeTile& tile) const;
   void drawDraft() const;
   void drawTitle(int page) const;

@@ -25,16 +25,17 @@ HOME_SHELF_SIZE = HOME_SHELF_HEAD.size + 4 * HOME_BOOK.size
 HOME_SHELF_KIND = {"discover": 0, "recently_added": 1, "want_to_read": 2, "collection": 3, "smart_scope": 4}
 # /.crosspoint/bookorbit_home_pages.bin (BookOrbitHomePagesStore.h): the page count, then
 # five pages of template, flags, layout, a widget then a shelf per slot and a name; the
-# customised pages' six shelves; five custom layouts of a tile count and sixteen tiles.
+# customised pages' six shelves; five custom layouts of a tile count, sixteen tiles and a
+# name.
 HOME_PAGES_MAGIC = 0x50484242
-HOME_PAGES_VERSION = 3
+HOME_PAGES_VERSION = 4
 HOME_PAGE_SLOTS = 16
 HOME_PAGE_NAME = 24
 HOME_PAGE_SIZE = 3 + 2 * HOME_PAGE_SLOTS + HOME_PAGE_NAME
 HOME_MAX_PAGES = 5
 HOME_PAGE_SHELVES = 6
 HOME_CUSTOM_LAYOUTS = 5
-HOME_LAYOUT_RECORD = 1 + 4 * HOME_PAGE_SLOTS
+HOME_LAYOUT_RECORD = 1 + 4 * HOME_PAGE_SLOTS + HOME_PAGE_NAME
 HOME_PAGES_SHELVES_AT = 8 + 1 + HOME_MAX_PAGES * HOME_PAGE_SIZE
 HOME_PAGES_LAYOUTS_AT = HOME_PAGES_SHELVES_AT + HOME_PAGE_SHELVES * HOME_SHELF_SOURCE.size
 HOME_PAGES_PAYLOAD = HOME_PAGES_LAYOUTS_AT + HOME_CUSTOM_LAYOUTS * HOME_LAYOUT_RECORD - 8
@@ -103,6 +104,16 @@ def read_home_custom_layouts(fs: SimFs) -> list[list[tuple[int, int, int, int]]]
     return layouts
 
 
+def read_home_custom_layout_names(fs: SimFs) -> list[str]:
+    """Each custom layout's own name; empty for one called by its number."""
+    raw = read_home_pages_file(fs)
+    names = []
+    for index in range(HOME_CUSTOM_LAYOUTS):
+        at = HOME_PAGES_LAYOUTS_AT + index * HOME_LAYOUT_RECORD + 1 + 4 * HOME_PAGE_SLOTS
+        names.append(raw[at:at + HOME_PAGE_NAME].split(b"\0")[0].decode())
+    return names
+
+
 def write_home_pages(fs: SimFs, pages: dict[int, tuple[int, list[int | tuple[int, int]]]]) -> None:
     """Saves the default three pages, those given by index customised. A slot is a widget,
     or a (widget, shelf) pair for a Shelf."""
@@ -116,6 +127,24 @@ def write_home_pages(fs: SimFs, pages: dict[int, tuple[int, list[int | tuple[int
         payload += bytes([template, flags, layout]) + bytes(w for w, _ in slots) + bytes(s for _, s in slots)
         payload += bytes(HOME_PAGE_NAME)
     payload += bytes(HOME_PAGE_SHELVES * HOME_SHELF_SOURCE.size + HOME_CUSTOM_LAYOUTS * HOME_LAYOUT_RECORD)
+    header = struct.pack("<IHH", HOME_PAGES_MAGIC, HOME_PAGES_VERSION, len(payload))
+    (fs.crosspoint / "bookorbit_home_pages.bin").write_bytes(header + payload)
+
+
+def write_home_page_list(fs: SimFs, pages: list[tuple[str, str]],
+                         layouts: list[tuple[list[tuple[int, int, int, int]], str]] = ()) -> None:
+    """Saves these pages, none customised, as (template, name), and these custom layouts as
+    (tiles, name)."""
+    payload = bytes([len(pages)])
+    for index in range(HOME_MAX_PAGES):
+        template, name = pages[index] if index < len(pages) else ("empty", "")
+        payload += bytes([HOME_TEMPLATE[template], 0, 0]) + bytes(2 * HOME_PAGE_SLOTS)
+        payload += name.encode().ljust(HOME_PAGE_NAME, b"\0")
+    payload += bytes(HOME_PAGE_SHELVES * HOME_SHELF_SOURCE.size)
+    for index in range(HOME_CUSTOM_LAYOUTS):
+        tiles, name = layouts[index] if index < len(layouts) else ([], "")
+        record = bytes([len(tiles)]) + b"".join(bytes(tile) for tile in tiles)
+        payload += record.ljust(1 + 4 * HOME_PAGE_SLOTS, b"\0") + name.encode().ljust(HOME_PAGE_NAME, b"\0")
     header = struct.pack("<IHH", HOME_PAGES_MAGIC, HOME_PAGES_VERSION, len(payload))
     (fs.crosspoint / "bookorbit_home_pages.bin").write_bytes(header + payload)
 
@@ -252,12 +281,14 @@ def scenario_home_pages_and_layouts() -> None:
         assert (added["flags"], added["layout"], added["name"]) == (1, HOME_LAYOUT_MOSAIC, ""), added
         assert added["slots"] == [(HOME_WIDGET["current_book"], 0)], added
 
-        # On that page: Rename types "1" (the first key) after "Page 2"; then Layouts >
-        # New layout copies its mosaic, whose first tile becomes a 1x1 (four rows up the
-        # size list, from 2x2).
+        # On that page: Rename types "1" (the first key) after "Page 2"; then Layouts, after
+        # Edit, Rename, Reset, Move this page right, Add a page and Delete: New layout
+        # copies its mosaic, whose first tile becomes a 1x1 (four rows up the size list,
+        # from 2x2).
         rename = timed("RIGHT", ("BACK", 600), "UP", "UP", ("CONFIRM", 500), ("DOWN", 600), "CONFIRM",
                        ("CONFIRM", 1000), "UP", "LEFT", "CONFIRM",
-                       ("BACK", 1500), ("CONFIRM", 500), ("DOWN", 600), "DOWN", "DOWN", "DOWN", "DOWN", "CONFIRM",
+                       ("BACK", 1500), ("CONFIRM", 500), ("DOWN", 600), "DOWN", "DOWN", "DOWN", "DOWN", "DOWN",
+                       "CONFIRM",
                        ("CONFIRM", 400), ("CONFIRM", 1000), ("UP", 600), "UP", "UP", "CONFIRM", ("BACK", 800))
         output = run_simulator(fs, input_script=";".join(rename), choice="none", timeout_s=50)
         assert read_home_page_entries(fs)[1]["name"] == "Page 21", read_home_page_entries(fs)[1]
@@ -267,28 +298,73 @@ def scenario_home_pages_and_layouts() -> None:
         assert not any(layouts[1:]), layouts
 
         # Edit this page: six layouts on from the mosaic, Custom 1 follows Compact. Then
-        # deleting Custom 1, the sixth choice of the page's Customize, is refused.
+        # deleting Custom 1 (Layouts, the seventh choice of the page's Customize; Delete
+        # this layout comes after Edit its tiles and Rename this layout) is refused.
         apply = timed("RIGHT", ("BACK", 600), "UP", "UP", ("CONFIRM", 500), ("CONFIRM", 600),
                       ("RIGHT", 1000), "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", ("BACK", 600),
-                      ("BACK", 1500), ("CONFIRM", 500), ("DOWN", 600), "DOWN", "DOWN", "DOWN", "DOWN", "CONFIRM",
-                      ("CONFIRM", 400), ("CONFIRM", 400), ("DOWN", 400), "CONFIRM", ("CONFIRM", 400))
+                      ("BACK", 1500), ("CONFIRM", 500), ("DOWN", 600), "DOWN", "DOWN", "DOWN", "DOWN", "DOWN",
+                      "CONFIRM",
+                      ("CONFIRM", 400), ("DOWN", 400), "DOWN", "CONFIRM", ("CONFIRM", 400))
         output = run_simulator(fs, input_script=";".join(apply), choice="none", timeout_s=50)
         assert "Saving Home page 2: layout %d" % HOME_FIRST_CUSTOM_LAYOUT in output, "the page left its layout"
+        assert "Keeping custom layout 1: a page uses it" in output, "Delete this layout was not refused"
         assert "Deleting custom layout" not in output, "a layout in use was deleted"
         assert read_home_custom_layouts(fs)[0], "the layout in use is gone"
 
-        # Delete this page (the fifth choice; Cancel is selected first). The Stats page
+        # Delete this page (the sixth choice; Cancel is selected first). The Stats page
         # takes its place on screen, and its Customize deletes the layout: Edit, Rename,
         # Add a page, Delete, Layouts.
         delete = timed("RIGHT", ("BACK", 600), "UP", "UP", ("CONFIRM", 500), ("DOWN", 600), "DOWN", "DOWN", "DOWN",
-                       "CONFIRM", ("UP", 400), "CONFIRM",
+                       "DOWN", "CONFIRM", ("UP", 400), "CONFIRM",
                        ("BACK", 1500), ("CONFIRM", 500), ("DOWN", 600), "DOWN", "DOWN", "DOWN", "CONFIRM",
-                       ("CONFIRM", 400), ("DOWN", 400), "CONFIRM")
+                       ("CONFIRM", 400), ("DOWN", 400), "DOWN", "CONFIRM")
         output = run_simulator(fs, input_script=";".join(delete), choice="none", timeout_s=50)
         assert "Deleting Home page 2" in output, "the page was not deleted"
         assert "Deleting custom layout 1" in output, "the layout no page uses was not deleted"
         pages = read_home_page_entries(fs)
         assert [p["template"] for p in pages] == [HOME_TEMPLATE[t] for t in ("home", "library", "stats")], pages
+        assert not any(read_home_custom_layouts(fs)), read_home_custom_layouts(fs)
+
+
+def scenario_home_move_rename_restore() -> None:
+    """Customize moves the page on screen past the next one and opens again on the move,
+    so Confirm moves it on; renames a layout, numbering a name another layout has; and
+    restores the default three pages, once confirmed, without the layouts."""
+    manifest, _ = load_seed()
+    with sd_card(manifest) as fs:
+        fs.write_settings(uiTheme=UI_THEME_BOOKORBIT)
+        centred = [(0, 0, 1, 1), (1, 0, 2, 1), (3, 0, 1, 1), (0, 1, 4, 2)]
+        write_home_page_list(fs, [("home", ""), ("empty", "Alpha"), ("empty", "Beta"), ("empty", "Gamma")],
+                             [(centred, ""), ([(0, 0, 4, 2)], "Custom 11")])
+        # On Alpha: Edit, Rename, Move this page right, Add a page, Delete, Layouts, Restore.
+        # Move right twice: the popup comes back on it; then Back closes it.
+        move = timed("RIGHT", ("BACK", 600), "UP", "UP", ("CONFIRM", 500), ("DOWN", 600), "DOWN", "CONFIRM",
+                     ("CONFIRM", 1200), ("BACK", 1200))
+        output = run_simulator(fs, input_script=";".join(move), choice="none", timeout_s=40)
+        assert "Moving Home page 2 to 3" in output and "Moving Home page 3 to 4" in output, \
+            "Move this page right did not move Alpha twice"
+        assert [e["name"] for e in read_home_page_entries(fs)] == ["", "Beta", "Gamma", "Alpha"], \
+            read_home_page_entries(fs)
+
+        # On Home: Edit, Add a page, Layouts > Custom 1 > Rename this layout. The keyboard
+        # types "1" (its first key) after "Custom 1", which Custom 2 is called: a number then
+        # sets it apart. OK is Up, then Left from the first key.
+        rename = timed("BACK", "UP", "UP", ("CONFIRM", 500), ("DOWN", 600), "DOWN", "CONFIRM",
+                       ("CONFIRM", 500), ("DOWN", 600), "CONFIRM", ("CONFIRM", 1200), "UP", "LEFT", "CONFIRM")
+        output = run_simulator(fs, input_script=";".join(rename), choice="none", timeout_s=40)
+        assert "Renaming custom layout 1" in output, "the layout was not renamed"
+        names = read_home_custom_layout_names(fs)
+        assert names[:2] == ["Custom 11 2", "Custom 11"], names
+        assert read_home_custom_layouts(fs)[0] == centred, read_home_custom_layouts(fs)[0]
+
+        # On Home: Restore the default pages, the fourth choice; Cancel is selected first.
+        restore = timed("BACK", "UP", "UP", ("CONFIRM", 500), ("DOWN", 600), "DOWN", "DOWN", "CONFIRM",
+                        ("UP", 600), "CONFIRM")
+        output = run_simulator(fs, input_script=";".join(restore), choice="none", timeout_s=40)
+        assert "Restoring the default Home pages" in output, "the default pages were not restored"
+        entries = read_home_page_entries(fs)
+        assert [(e["template"], e["flags"], e["name"]) for e in entries] == \
+            [(HOME_TEMPLATE[t], 0, "") for t in ("home", "library", "stats")], entries
         assert not any(read_home_custom_layouts(fs)), read_home_custom_layouts(fs)
 
 
@@ -306,9 +382,11 @@ def post_home_pages(url: str, body: dict, path: str = "/api/home-pages") -> tupl
 
 def scenario_home_portal_pages() -> None:
     """The portal's Home Screen page: GET /api/home-pages lists the pages and what the editor
-    offers; a POST that breaks a rule is refused with the reason; one that holds is saved,
-    a page and a layout added; and the preview is the device's own drawing of a page, a
-    1-bit BMP of the panel, which Home then shows."""
+    offers; a POST that breaks a rule is refused with the reason, two pages or layouts of
+    the same name included; one that holds is saved, a page and a named layout added and
+    the pages reordered; and the preview is the device's own drawing of a page, a 1-bit BMP
+    of the panel, which Home then shows. A hotspot cannot refresh the collections and
+    SmartScopes; joined to a network, the portal fetches and saves them itself."""
     manifest, _ = load_seed()
     with sd_card(manifest) as fs:
         fs.write_settings(uiTheme=UI_THEME_BOOKORBIT)
@@ -319,22 +397,43 @@ def scenario_home_portal_pages() -> None:
             assert [p["template"] for p in offered["pages"]] == [0, 1, 2], offered["pages"]
             assert len(offered["builtIn"]) == 11 and len(offered["layouts"]) == HOME_CUSTOM_LAYOUTS, offered
             assert HOME_WIDGET["shelf"] not in [w["id"] for w in offered["widgets"]], offered["widgets"]
+            assert not offered["refresh"], "a hotspot offers to refresh the lists"
+            status, _, reason = post_home_pages(url, {}, "/api/home-pages/refresh-lists")
+            assert status == 503, (status, reason)
 
             weekend = {"template": HOME_TEMPLATE["empty"], "custom": True, "name": "Weekend",
                        "layout": HOME_FIRST_CUSTOM_LAYOUT,
                        "slots": [{"w": HOME_WIDGET["streak"]},
                                  {"w": HOME_WIDGET["shelf"], "s": {"k": 3, "i": "c-12", "n": "Holidays"}}]}
-            pages = [{"template": 0, "custom": False}, weekend, {"template": 1, "custom": False},
-                     {"template": 2, "custom": False}]
-            status, _, reason = post_home_pages(url, {"pages": pages, "layouts": [[[0, 0, 4, 2], [2, 1, 2, 2]]]})
+            pages = [{"template": 0, "custom": False}, weekend, {"template": 2, "custom": False},
+                     {"template": 1, "custom": False}]
+            bands = [[0, 0, 4, 2], [0, 2, 4, 2]]
+            status, _, reason = post_home_pages(url, {"pages": pages,
+                                                      "layouts": [{"tiles": [[0, 0, 4, 2], [2, 1, 2, 2]]}]})
             assert (status, reason) == (400, b"A layout's tiles overlap"), (status, reason)
+            status, _, reason = post_home_pages(url, {"pages": pages, "layouts": [{"tiles": [[3, 0, 2, 1]]}]})
+            assert (status, reason) == (400, b"A layout's tile is out of place"), (status, reason)
+            # Names read the same whatever their case; an unnamed Library page is "Library".
+            twins = [pages[0], dict(weekend, name="library"), pages[2], pages[3]]
+            status, _, reason = post_home_pages(url, {"pages": twins, "layouts": [{"name": "", "tiles": bands}]})
+            assert (status, reason) == (400, b"Two pages have the same name"), (status, reason)
+            for taken in ["Mosaic", "custom 2"]:
+                status, _, reason = post_home_pages(url, {"pages": pages, "layouts": [{"name": taken, "tiles": bands}]})
+                assert (status, reason) == (400, b"Two layouts have the same name"), (taken, status, reason)
+            # The preview draws what a save would refuse.
+            status, kind, _ = post_home_pages(url, {"pages": twins, "layouts": [{"name": "", "tiles": bands}]},
+                                              "/api/home-pages/preview?page=1")
+            assert (status, kind) == (200, "image/bmp"), (status, kind)
             crowded = dict(weekend, layout=10, slots=[{"w": HOME_WIDGET["shelf"], "s": {"k": 3, "i": f"c-{i}",
                                                                                         "n": "x"}}
                                                        for i in range(6)])
-            status, _, reason = post_home_pages(url, {"pages": [pages[0], crowded, pages[2]], "layouts": []})
+            status, _, reason = post_home_pages(url, {"pages": [pages[0], crowded, pages[3]], "layouts": []})
             assert (status, reason) == (400, b"At most six different shelves"), (status, reason)
 
-            body = {"pages": pages, "layouts": [[[0, 0, 4, 2], [0, 2, 4, 2]]]}
+            # A two-wide tile starts on any column it fits from: 1x1, 2x1, 1x1 in a row.
+            centred = [[0, 0, 1, 1], [1, 0, 2, 1], [3, 0, 1, 1], [0, 1, 4, 2]]
+            body = {"pages": pages, "layouts": [{"name": "Two bands", "tiles": bands}, {"name": "Lost", "tiles": []},
+                                                {"name": "Centred", "tiles": centred}]}
             status, _, reason = post_home_pages(url, body)
             assert status == 200, (status, reason)
             status, kind, image = post_home_pages(url, body, "/api/home-pages/preview?page=1")
@@ -343,17 +442,35 @@ def scenario_home_portal_pages() -> None:
             assert image[:2] == b"BM" and len(image) == 62 + 800 * 60, len(image)
 
         entries = read_home_page_entries(fs)
-        assert [e["template"] for e in entries] == [0, 3, 1, 2], entries
+        assert [e["template"] for e in entries] == [0, 3, 2, 1], entries
         saved = entries[1]
         assert (saved["flags"], saved["name"], saved["layout"]) == (1, "Weekend", HOME_FIRST_CUSTOM_LAYOUT), saved
         assert [w for w, _ in saved["slots"]] == [HOME_WIDGET["streak"], HOME_WIDGET["shelf"]], saved
         shelf = read_home_page_shelves(fs)[saved["slots"][1][1]]
         assert (shelf["kind"], shelf["sourceId"], shelf["name"]) == (3, "c-12", "Holidays"), shelf
-        assert read_home_custom_layouts(fs)[0] == [(0, 0, 4, 2), (0, 2, 4, 2)], read_home_custom_layouts(fs)
+        layouts = read_home_custom_layouts(fs)
+        assert layouts[0] == [(0, 0, 4, 2), (0, 2, 4, 2)], layouts
+        assert layouts[2] == [tuple(tile) for tile in centred], layouts
+        # A layout without tiles is free, and nameless.
+        assert read_home_custom_layout_names(fs) == ["Two bands", "", "Centred", "", ""], \
+            read_home_custom_layout_names(fs)
 
         output = run_simulator(fs, input_script="3000:RIGHT:120;5000:QUIT", choice="none", timeout_s=20)
         assert "Ignoring unreadable Home pages" not in output and "unknown layout" not in output, \
             "Home did not read the pages the portal saved"
+
+        with file_transfer_portal(fs, join=True) as url:
+            with urllib.request.urlopen(url + "/api/home-pages", timeout=20) as response:
+                offered = json.load(response)
+            assert offered["refresh"], "a joined portal does not offer to refresh the lists"
+            assert offered["layouts"][0] == {"name": "Two bands", "tiles": bands}, offered["layouts"][0]
+            status, kind, answer = post_home_pages(url, {}, "/api/home-pages/refresh-lists")
+            assert (status, kind) == (200, "application/json"), (status, answer)
+        options = {(o["k"], o["i"]) for o in json.loads(answer)["options"]}
+        expected = {(HOME_SHELF_KIND["collection"], str(manifest["collection"]["id"])),
+                    (HOME_SHELF_KIND["smart_scope"], str(manifest["smart_scope"]["id"]))}
+        assert expected <= options, (expected, options)
+        assert (fs.crosspoint / "bookorbit_home_shelves.bin").exists(), "the refreshed lists were not saved"
 
 
 def scenario_home_download_returns_home() -> None:

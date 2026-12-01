@@ -45,6 +45,13 @@ void drawDottedFrame(const GfxRenderer& renderer, const Rect& rect) {
     renderer.drawPixel(rect.x + rect.width - 1, y);
   }
 }
+
+// Room for " 9" after the name, cut on a character boundary as the store cuts names.
+void cutForNumber(char (&name)[BookOrbitHomePages::kNameSize]) {
+  size_t length = std::min(strlen(name), sizeof(name) - 3);
+  while (length > 0 && (static_cast<uint8_t>(name[length]) & 0xC0) == 0x80) length--;
+  name[length] = '\0';
+}
 }  // namespace
 
 BookOrbitHomeUi::BookOrbitHomeUi(GfxRenderer& renderer, const MappedInputManager& mappedInput)
@@ -180,9 +187,30 @@ int BookOrbitHomeUi::addPage(const BookOrbitHomePages::Template origin, const ch
   newPageName(origin, standard, sizeof(standard));
   const char* kept = name == nullptr || strcmp(name, standard) == 0 ? "" : name;
   if (!BookOrbitHomePages::insertPage(config, page, origin, kept)) return -1;
+  keepNameApart(page);
   LOG_INF("HOME", "Adding Home page %d (template %u)", page + 1, static_cast<unsigned>(origin));
   savePages();
   return page;
+}
+
+// A name another page shows takes the first number that sets it apart, "Library 2".
+void BookOrbitHomeUi::keepNameApart(const int page) {
+  if (!BookOrbitHomeText::pageNameTaken(config, page)) return;
+  char base[BookOrbitHomePages::kNameSize];
+  pageName(page, base, sizeof(base));
+  cutForNumber(base);
+  char numbered[BookOrbitHomePages::kNameSize];
+  for (int number = 2; number <= BookOrbitHomePages::kMaxPages; number++) {
+    snprintf(numbered, sizeof(numbered), "%s %d", base, number);
+    BookOrbitHomePages::renamePage(config, page, numbered);
+    if (!BookOrbitHomeText::pageNameTaken(config, page)) return;
+  }
+}
+
+// A page called by its number takes another one when moved or when a page before it goes,
+// which another page can have as its own name.
+void BookOrbitHomeUi::keepNamesApart() {
+  for (int page = 1; page < config.pageCount; page++) keepNameApart(page);
 }
 
 void BookOrbitHomeUi::renamePage(const char* name) {
@@ -196,31 +224,46 @@ void BookOrbitHomeUi::renamePage(const char* name) {
   char standard[BookOrbitHomePages::kNameSize];
   pageName(page, standard, sizeof(standard));
   BookOrbitHomePages::renamePage(config, page, name == nullptr || strcmp(name, standard) == 0 ? "" : name);
+  keepNameApart(page);
   if (strcmp(saved, entry.name) != 0) savePages();
 }
 
 void BookOrbitHomeUi::deletePage() {
   const int page = pageOnScreen();
   if (!BookOrbitHomePages::removePage(config, page)) return;
+  keepNamesApart();
   LOG_INF("HOME", "Deleting Home page %d", page + 1);
   savePages();
 }
 
+int BookOrbitHomeUi::pageMoveTarget(const int delta) const {
+  const int page = pageOnScreen();
+  const int step = delta < 0 ? -1 : 1;
+  if (page < 1 || delta == 0) return -1;
+  for (int other = page + step; other >= 1 && other < config.pageCount; other += step) {
+    if (pageShown(other)) return other;
+  }
+  return -1;
+}
+
+int BookOrbitHomeUi::movePageOnScreen(const int delta) {
+  const int from = pageOnScreen();
+  const int to = pageMoveTarget(delta);
+  if (to < 0 || !BookOrbitHomePages::movePage(config, from, to)) return -1;
+  keepNamesApart();
+  LOG_INF("HOME", "Moving Home page %d to %d", from + 1, to + 1);
+  savePages();
+  return to;
+}
+
+void BookOrbitHomeUi::restoreDefaults() {
+  BookOrbitHomePages::clear(config);
+  LOG_INF("HOME", "Restoring the default Home pages");
+  savePages();
+}
+
 void BookOrbitHomeUi::pageName(const int page, char* out, const size_t size) const {
-  if (page <= 0 || page >= config.pageCount) {
-    snprintf(out, size, "%s", tr(STR_HOME));
-    return;
-  }
-  const BookOrbitHomePages::PageEntry& entry = config.pages[page];
-  if (entry.name[0] != '\0') {
-    snprintf(out, size, "%s", entry.name);
-  } else if (entry.origin == BookOrbitHomePages::Template::Library) {
-    snprintf(out, size, "%s", tr(STR_LIBRARY));
-  } else if (entry.origin == BookOrbitHomePages::Template::Stats) {
-    snprintf(out, size, "%s", tr(STR_HOME_STATS));
-  } else {
-    snprintf(out, size, tr(STR_HOME_PAGE_NUMBER_FORMAT), page + 1);
-  }
+  BookOrbitHomeText::formatPageName(config, page, out, size);
 }
 
 void BookOrbitHomeUi::newPageName(const BookOrbitHomePages::Template origin, char* out, const size_t size) const {
@@ -374,15 +417,43 @@ bool BookOrbitHomeUi::canAddLayout() const {
 
 void BookOrbitHomeUi::deleteLayout(const int index) {
   if (!customLayoutExists(index) || layoutInUse(index)) return;
-  BookOrbitHomePages::CustomLayout& custom = config.layouts[index];
-  custom.count = 0;
-  std::fill(std::begin(custom.slots), std::end(custom.slots), BookOrbitHomePages::Slot{0, 0, 0, 0});
+  BookOrbitHomePages::freeLayout(config, index);
   LOG_INF("HOME", "Deleting custom layout %d", index + 1);
   savePages();
 }
 
-void BookOrbitHomeUi::customLayoutName(const int index, char* out, const size_t size) {
-  snprintf(out, size, tr(STR_HOME_CUSTOM_LAYOUT_FORMAT), index + 1);
+void BookOrbitHomeUi::customLayoutName(const int index, char* out, const size_t size) const {
+  BookOrbitHomeText::formatLayoutName(config, BookOrbitHomePages::customLayout(index), out, size);
+}
+
+void BookOrbitHomeUi::renameLayout(const int index, const char* name) {
+  if (!customLayoutExists(index)) return;
+  const BookOrbitHomePages::CustomLayout& custom = config.layouts[index];
+  // Cleared, then compared with its number's name, which follows the language.
+  char saved[BookOrbitHomePages::kNameSize];
+  memcpy(saved, custom.name, sizeof(saved));
+  BookOrbitHomePages::renameLayout(config, index, "");
+  char standard[BookOrbitHomePages::kNameSize];
+  customLayoutName(index, standard, sizeof(standard));
+  BookOrbitHomePages::renameLayout(config, index, name == nullptr || strcmp(name, standard) == 0 ? "" : name);
+  keepLayoutNameApart(index);
+  if (strcmp(saved, custom.name) == 0) return;
+  LOG_INF("HOME", "Renaming custom layout %d", index + 1);
+  savePages();
+}
+
+// As a page's: "Mosaic 2". Five layouts take at most five numbers past the name.
+void BookOrbitHomeUi::keepLayoutNameApart(const int index) {
+  if (!BookOrbitHomeText::layoutNameTaken(config, index)) return;
+  char base[BookOrbitHomePages::kNameSize];
+  customLayoutName(index, base, sizeof(base));
+  cutForNumber(base);
+  char numbered[BookOrbitHomePages::kNameSize];
+  for (int number = 2; number <= BookOrbitHomePages::kMaxCustomLayouts + 1; number++) {
+    snprintf(numbered, sizeof(numbered), "%s %d", base, number);
+    BookOrbitHomePages::renameLayout(config, index, numbered);
+    if (!BookOrbitHomeText::layoutNameTaken(config, index)) return;
+  }
 }
 
 bool BookOrbitHomeUi::startDrawing(int index) {
@@ -397,6 +468,7 @@ bool BookOrbitHomeUi::startDrawing(int index) {
     for (int i = 0; i < BookOrbitHomePages::kMaxSlots; i++)
       draft.slots[i] = BookOrbitHomePages::slotAt(config, shown, i);
     draft.count = static_cast<uint8_t>(count);
+    memset(draft.name, 0, sizeof(draft.name));
   } else if (customLayoutExists(index)) {
     draft = config.layouts[index];
   } else {
@@ -648,13 +720,8 @@ void BookOrbitHomeUi::drawTitle(const int page) const {
   // wrap around.
   if (editing()) {
     const BookOrbitHomePages::Layout shown = pages[static_cast<size_t>(page)].layout;
-    const int custom = BookOrbitHomePages::customLayoutIndex(shown);
-    char name[24];
-    if (custom >= 0) {
-      customLayoutName(custom, name, sizeof(name));
-    } else {
-      snprintf(name, sizeof(name), "%s", I18N.get(BookOrbitHomeText::layoutName(shown)));
-    }
+    char name[BookOrbitHomePages::kNameSize];
+    BookOrbitHomeText::formatLayoutName(config, shown, name, sizeof(name));
     snprintf(title, sizeof(title), tr(STR_HOME_LAYOUT_FORMAT), name);
     char counter[12];
     snprintf(counter, sizeof(counter), "%d / %d", BookOrbitHomePages::layoutPosition(config, shown) + 1,

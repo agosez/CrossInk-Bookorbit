@@ -20,7 +20,7 @@ constexpr size_t kPageRecord = 3 + 2 * pages::kMaxSlots + pages::kNameSize;
 constexpr size_t kPagesStart = kHeader + 1;
 constexpr size_t kShelvesStart = kPagesStart + pages::kMaxPages * kPageRecord;
 constexpr size_t kLayoutsStart = kShelvesStart + pages::kMaxShelves * sizeof(BookOrbitHomeShelfSource);
-constexpr size_t kLayoutRecord = 1 + 4 * pages::kMaxSlots;
+constexpr size_t kLayoutRecord = 1 + 4 * pages::kMaxSlots + pages::kNameSize;
 constexpr size_t kFileSize = kLayoutsStart + pages::kMaxCustomLayouts * kLayoutRecord;
 
 bool allowedSize(const Slot& slot) {
@@ -64,7 +64,6 @@ TEST_F(BookOrbitHomePagesTest, EveryLayoutTilesTheGridExactly) {
     for (int i = 0; i < count; i++) {
       const Slot slot = pages::slotAt(config, layout, i);
       EXPECT_TRUE(allowedSize(slot)) << "layout " << l << " slot " << i;
-      EXPECT_EQ(slot.column % slot.columns, 0) << "layout " << l << " slot " << i << " is off its column grid";
       ASSERT_LE(slot.column + slot.columns, pages::kColumns) << "layout " << l << " slot " << i;
       ASSERT_LE(slot.row + slot.rows, pages::kRows) << "layout " << l << " slot " << i;
       // Reading order: the buttons walk slots top to bottom, then left to right.
@@ -179,6 +178,7 @@ TEST_F(BookOrbitHomePagesTest, SavedPagesComeBack) {
   // The new page on a layout of its own.
   ASSERT_TRUE(pages::placeTile(config.layouts[2], Slot{0, 0, 4, 2}));
   ASSERT_TRUE(pages::placeTile(config.layouts[2], Slot{2, 3, 1, 1}));
+  pages::renameLayout(config, 2, "Big and small");
   config.pages[3].flags = pages::PAGE_CUSTOM;
   config.pages[3].page.layout = pages::customLayout(2);
   config.pages[3].page.widgets[0] = Widget::CurrentBook;
@@ -206,6 +206,8 @@ TEST_F(BookOrbitHomePagesTest, SavedPagesComeBack) {
   ASSERT_EQ(pages::slotCount(loaded, pages::customLayout(2)), 2);
   EXPECT_TRUE(sameSlot(pages::slotAt(loaded, pages::customLayout(2), 1), Slot{2, 3, 1, 1}));
   EXPECT_TRUE(pages::layoutInUse(loaded, 2));
+  EXPECT_STREQ(loaded.layouts[2].name, "Big and small");
+  EXPECT_STREQ(loaded.layouts[0].name, "");
   // The other pages keep their defaults; Stats moved along to make room.
   EXPECT_EQ(pages::shownPage(loaded, 0, {}).layout, Layout::Home);
   EXPECT_EQ(loaded.pages[2].origin, Template::Stats);
@@ -349,6 +351,64 @@ TEST_F(BookOrbitHomePagesTest, PagesComeAndGoAfterHome) {
   EXPECT_STREQ(config.pages[1].name, "");
 }
 
+TEST_F(BookOrbitHomePagesTest, PagesMoveAfterHome) {
+  pages::Config config;
+  ASSERT_TRUE(pages::insertPage(config, 3, Template::Empty, "Weekend"));
+  ASSERT_TRUE(pages::insertPage(config, 4, Template::Empty, "Notes"));
+  const auto order = [&config] {
+    std::vector<Template> out;
+    for (int i = 0; i < config.pageCount; i++) out.push_back(config.pages[i].origin);
+    return out;
+  };
+  // Right: the pages between shift left by one.
+  ASSERT_TRUE(pages::movePage(config, 1, 3));
+  EXPECT_EQ(order(), (std::vector<Template>{Template::Home, Template::Stats, Template::Empty, Template::Library,
+                                            Template::Empty}));
+  EXPECT_STREQ(config.pages[2].name, "Weekend");
+  // Left, to the first place after Home.
+  ASSERT_TRUE(pages::movePage(config, 4, 1));
+  EXPECT_STREQ(config.pages[1].name, "Notes");
+  EXPECT_EQ(config.pages[2].origin, Template::Stats);
+  EXPECT_STREQ(config.pages[3].name, "Weekend");
+
+  EXPECT_FALSE(pages::movePage(config, 0, 2));  // Home stays first
+  EXPECT_FALSE(pages::movePage(config, 2, 0));
+  EXPECT_FALSE(pages::movePage(config, 2, 5));  // past the last page
+  EXPECT_FALSE(pages::movePage(config, 2, 2));
+  EXPECT_EQ(config.pageCount, 5);
+}
+
+TEST_F(BookOrbitHomePagesTest, DefaultsAreTheThreePagesWithoutALayout) {
+  pages::Config config;
+  EXPECT_TRUE(pages::isDefault(config));
+  pages::renamePage(config, 2, "Numbers");
+  EXPECT_FALSE(pages::isDefault(config));
+  pages::clear(config);
+  EXPECT_TRUE(pages::isDefault(config));
+  ASSERT_TRUE(pages::movePage(config, 1, 2));
+  EXPECT_FALSE(pages::isDefault(config));
+  pages::clear(config);
+  ASSERT_TRUE(pages::placeTile(config.layouts[4], Slot{0, 0, 1, 1}));
+  EXPECT_FALSE(pages::isDefault(config));
+  pages::clear(config);
+  config.pages[1].flags = pages::PAGE_CUSTOM;
+  EXPECT_FALSE(pages::isDefault(config));
+  pages::clear(config);
+  ASSERT_TRUE(pages::removePage(config, 2));
+  EXPECT_FALSE(pages::isDefault(config));
+}
+
+TEST_F(BookOrbitHomePagesTest, NamesLoseTheSpacesAroundThem) {
+  pages::Config config;
+  pages::renamePage(config, 1, "  Weekend reads ");
+  EXPECT_STREQ(config.pages[1].name, "Weekend reads");
+  pages::renamePage(config, 1, "   ");
+  EXPECT_STREQ(config.pages[1].name, "");
+  ASSERT_TRUE(pages::placeTile(config.layouts[0], Slot{0, 0, 4, 2}));
+  pages::renameLayout(config, 0, " Bands ");
+  EXPECT_STREQ(config.layouts[0].name, "Bands");
+}
+
 TEST_F(BookOrbitHomePagesTest, LongNamesAreCutOnACharacterBoundary) {
   pages::Config config;
   // 22 ASCII bytes, then a two-byte "é" that would end past the 23 kept.
@@ -358,11 +418,60 @@ TEST_F(BookOrbitHomePagesTest, LongNamesAreCutOnACharacterBoundary) {
   EXPECT_STREQ(config.pages[1].name, "Biblioth\xC3\xA8que");
 }
 
-TEST_F(BookOrbitHomePagesTest, TilesSnapToTheirColumnGridAndTheLastRow) {
+TEST_F(BookOrbitHomePagesTest, AFreedLayoutLosesItsName) {
+  pages::Config config;
+  ASSERT_TRUE(pages::placeTile(config.layouts[1], Slot{0, 0, 4, 2}));
+  pages::renameLayout(config, 1, "Lectures de la semaine\xC3\xA9");
+  EXPECT_STREQ(config.layouts[1].name, "Lectures de la semaine");
+  pages::freeLayout(config, 1);
+  EXPECT_EQ(config.layouts[1].count, 0);
+  EXPECT_STREQ(config.layouts[1].name, "");
+
+  // A name left on a layout without tiles is dropped on load.
+  pages::renameLayout(config, 3, "Stray");
+  ASSERT_TRUE(pages::save(config));
+  pages::Config loaded;
+  ASSERT_TRUE(pages::load(loaded));
+  EXPECT_STREQ(loaded.layouts[3].name, "");
+}
+
+TEST_F(BookOrbitHomePagesTest, NamesMatchWhateverTheirCase) {
+  EXPECT_TRUE(pages::sameName("Library", "library"));
+  EXPECT_TRUE(pages::sameName("CUSTOM 2", "Custom 2"));
+  EXPECT_FALSE(pages::sameName("Library", "Library 2"));
+  EXPECT_FALSE(pages::sameName("Lib", "Library"));
+  // Only ASCII letters fold: "É" and "é" are other bytes.
+  EXPECT_FALSE(pages::sameName("\xC3\x89t\xC3\xA9", "\xC3\xA9t\xC3\xA9"));
+  EXPECT_TRUE(pages::sameName("", ""));
+}
+
+TEST_F(BookOrbitHomePagesTest, TilesStartOnTheirCellOrShiftBackIntoTheGrid) {
+  EXPECT_TRUE(sameSlot(pages::tileFor(1, 2, 2, 1), Slot{1, 2, 2, 1}));
   EXPECT_TRUE(sameSlot(pages::tileFor(3, 2, 2, 1), Slot{2, 2, 2, 1}));
   EXPECT_TRUE(sameSlot(pages::tileFor(1, 2, 4, 2), Slot{0, 2, 4, 2}));
   EXPECT_TRUE(sameSlot(pages::tileFor(3, 5, 2, 2), Slot{2, 4, 2, 2}));
   EXPECT_TRUE(sameSlot(pages::tileFor(3, 5, 1, 1), Slot{3, 5, 1, 1}));
+}
+
+TEST_F(BookOrbitHomePagesTest, ARowCanCenterATwoWideTile) {
+  pages::Config config;
+  pages::CustomLayout& layout = config.layouts[0];
+  ASSERT_TRUE(pages::placeTile(layout, Slot{0, 0, 1, 1}));
+  ASSERT_TRUE(pages::placeTile(layout, Slot{1, 0, 2, 1}));
+  ASSERT_TRUE(pages::placeTile(layout, Slot{3, 0, 1, 1}));
+  ASSERT_TRUE(pages::placeTile(layout, Slot{1, 1, 2, 2}));
+  ASSERT_EQ(layout.count, 4);
+  EXPECT_TRUE(sameSlot(layout.slots[1], Slot{1, 0, 2, 1}));
+  EXPECT_EQ(pages::tileAt(layout, 2, 0), 1);
+  // Kept as drawn once saved.
+  ASSERT_TRUE(pages::save(config));
+  pages::Config loaded;
+  ASSERT_TRUE(pages::load(loaded));
+  ASSERT_EQ(loaded.layouts[0].count, 4);
+  EXPECT_TRUE(sameSlot(loaded.layouts[0].slots[3], Slot{1, 1, 2, 2}));
+  // Still inside the grid.
+  EXPECT_FALSE(pages::placeTile(layout, Slot{3, 0, 2, 1}));
+  EXPECT_FALSE(pages::placeTile(layout, Slot{1, 0, 4, 1}));
 }
 
 TEST_F(BookOrbitHomePagesTest, ANewTileReplacesThoseItOverlaps) {
@@ -387,7 +496,8 @@ TEST_F(BookOrbitHomePagesTest, ANewTileReplacesThoseItOverlaps) {
   ASSERT_EQ(layout.count, 3);
   EXPECT_TRUE(sameSlot(layout.slots[0], Slot{0, 1, 2, 2}));
   EXPECT_EQ(layout.slots[3].columns, 0);
-  EXPECT_FALSE(pages::placeTile(layout, Slot{1, 0, 2, 1}));  // off its column grid
+  EXPECT_FALSE(pages::placeTile(layout, Slot{3, 0, 2, 1}));  // past the last column
+  EXPECT_FALSE(pages::placeTile(layout, Slot{0, 5, 1, 2}));  // a size no widget draws
   EXPECT_EQ(layout.count, 3);
 }
 

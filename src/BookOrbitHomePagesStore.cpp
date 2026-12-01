@@ -14,13 +14,13 @@ namespace {
 constexpr char PATH[] = "/.crosspoint/bookorbit_home_pages.bin";
 constexpr char TMP_PATH[] = "/.crosspoint/bookorbit_home_pages.tmp";
 constexpr uint32_t MAGIC = 0x50484242;  // "BBHP"
-constexpr uint16_t VERSION = 3;         // 3: one to five named pages, custom layouts
+constexpr uint16_t VERSION = 4;         // 4: named custom layouts
 constexpr size_t HEADER_SIZE = 8;       // magic, version, payload size
 // Template, flags, layout, a widget then a shelf per slot, the name.
 constexpr size_t PAGE_SIZE = 3 + 2 * kMaxSlots + kNameSize;
 constexpr size_t SHELVES_SIZE = sizeof(Config::shelves);
 constexpr size_t SLOTS_SIZE = sizeof(CustomLayout::slots);
-constexpr size_t LAYOUT_SIZE = 1 + SLOTS_SIZE;  // the tile count, then the tiles
+constexpr size_t LAYOUT_SIZE = 1 + SLOTS_SIZE + kNameSize;  // the tile count, the tiles, the name
 constexpr size_t PAYLOAD_SIZE = 1 + kMaxPages * PAGE_SIZE + SHELVES_SIZE + kMaxCustomLayouts * LAYOUT_SIZE;
 static_assert(sizeof(BookOrbitHomeShelfSource) == 67, "bookorbit_home_pages.bin holds 67-byte shelves");
 static_assert(sizeof(Widget) == 1 && sizeof(Layout) == 1 && sizeof(Template) == 1, "a byte each");
@@ -156,8 +156,7 @@ bool before(const Slot& a, const Slot& b) { return a.row != b.row ? a.row < b.ro
 bool validTile(const Slot& tile) {
   const bool size = (tile.columns == 1 && tile.rows == 1) ||
                     ((tile.columns == 2 || tile.columns == 4) && (tile.rows == 1 || tile.rows == 2));
-  return size && tile.column % tile.columns == 0 && tile.column + tile.columns <= kColumns &&
-         tile.row + tile.rows <= kRows;
+  return size && tile.column + tile.columns <= kColumns && tile.row + tile.rows <= kRows;
 }
 
 // Tiles of the right sizes, apart, in reading order.
@@ -198,29 +197,17 @@ void resetEntry(PageEntry& entry, const Template origin) {
   entry.page = Page{};
 }
 
-// The name cut on a character boundary.
+// The name without the spaces around it, cut on a character boundary.
 void copyName(char (&out)[kNameSize], const char* name) {
   memset(out, 0, sizeof(out));
   if (name == nullptr) return;
+  while (*name == ' ') name++;
   size_t length = strnlen(name, sizeof(out) - 1);
   if (name[length] != '\0') {
     while (length > 0 && (static_cast<uint8_t>(name[length]) & 0xC0) == 0x80) length--;
   }
+  while (length > 0 && name[length - 1] == ' ') length--;
   memcpy(out, name, length);
-}
-
-// The default three pages, in place: GCC's ESP32 toolchains fail to compile the
-// assignment of a Config{} temporary, which would also take 1 KB of stack.
-void clear(Config& config) {
-  config.pageCount = 3;
-  constexpr Template kDefaults[kMaxPages] = {Template::Home, Template::Library, Template::Stats, Template::Empty,
-                                             Template::Empty};
-  for (int i = 0; i < kMaxPages; i++) resetEntry(config.pages[i], kDefaults[i]);
-  std::fill(std::begin(config.shelves), std::end(config.shelves), BookOrbitHomeShelfSource{});
-  for (CustomLayout& layout : config.layouts) {
-    layout.count = 0;
-    std::fill(std::begin(layout.slots), std::end(layout.slots), Slot{0, 0, 0, 0});
-  }
 }
 
 // A shelf from the card, cut to its strings. A newer firmware's kind lists nothing here.
@@ -263,6 +250,8 @@ bool readPayload(HalFile& file, Config& out) {
   for (CustomLayout& layout : out.layouts) {
     if (file.read(&layout.count, 1) != 1) return false;
     if (file.read(reinterpret_cast<uint8_t*>(layout.slots), SLOTS_SIZE) != static_cast<int>(SLOTS_SIZE)) return false;
+    if (file.read(reinterpret_cast<uint8_t*>(layout.name), kNameSize) != kNameSize) return false;
+    layout.name[kNameSize - 1] = '\0';
   }
   return true;
 }
@@ -272,11 +261,13 @@ bool readPayload(HalFile& file, Config& out) {
 // its template's again.
 void dropUnknown(Config& config) {
   for (int i = 0; i < kMaxCustomLayouts; i++) {
-    CustomLayout& layout = config.layouts[i];
-    if (validLayout(layout)) continue;
-    LOG_ERR("HOME", "Freeing unreadable custom layout %d", i + 1);
-    layout.count = 0;
-    std::fill(std::begin(layout.slots), std::end(layout.slots), Slot{0, 0, 0, 0});
+    const CustomLayout& layout = config.layouts[i];
+    if (layout.count == 0) {
+      freeLayout(config, i);
+    } else if (!validLayout(layout)) {
+      LOG_ERR("HOME", "Freeing unreadable custom layout %d", i + 1);
+      freeLayout(config, i);
+    }
   }
   bool shelvesValid[kMaxShelves];
   for (int i = 0; i < kMaxShelves; i++) shelvesValid[i] = validShelf(config.shelves[i]);
@@ -307,6 +298,17 @@ void dropUnknown(Config& config) {
   }
 }
 }  // namespace
+
+// In place: GCC's ESP32 toolchains fail to compile the assignment of a Config{}
+// temporary, which would also take 1 KB of stack.
+void clear(Config& config) {
+  config.pageCount = 3;
+  constexpr Template kDefaults[kMaxPages] = {Template::Home, Template::Library, Template::Stats, Template::Empty,
+                                             Template::Empty};
+  for (int i = 0; i < kMaxPages; i++) resetEntry(config.pages[i], kDefaults[i]);
+  std::fill(std::begin(config.shelves), std::end(config.shelves), BookOrbitHomeShelfSource{});
+  for (int i = 0; i < kMaxCustomLayouts; i++) freeLayout(config, i);
+}
 
 Layout customLayout(const int index) { return static_cast<Layout>(kFirstCustomLayout + index); }
 
@@ -358,6 +360,18 @@ bool layoutInUse(const Config& config, const int index) {
   });
 }
 
+void renameLayout(Config& config, const int index, const char* name) {
+  if (index >= 0 && index < kMaxCustomLayouts) copyName(config.layouts[index].name, name);
+}
+
+void freeLayout(Config& config, const int index) {
+  if (index < 0 || index >= kMaxCustomLayouts) return;
+  CustomLayout& layout = config.layouts[index];
+  layout.count = 0;
+  std::fill(std::begin(layout.slots), std::end(layout.slots), Slot{0, 0, 0, 0});
+  memset(layout.name, 0, sizeof(layout.name));
+}
+
 int tileAt(const CustomLayout& layout, const int column, const int row) {
   const Slot cell{static_cast<uint8_t>(column), static_cast<uint8_t>(row), 1, 1};
   const Slot* end = layout.slots + layout.count;
@@ -366,7 +380,7 @@ int tileAt(const CustomLayout& layout, const int column, const int row) {
 }
 
 Slot tileFor(const int column, const int row, const int columns, const int rows) {
-  const int left = columns >= kColumns ? 0 : column - column % columns;
+  const int left = std::min(column, kColumns - columns);
   const int top = std::min(row, kRows - rows);
   return Slot{static_cast<uint8_t>(std::clamp(left, 0, kColumns - 1)), static_cast<uint8_t>(std::max(top, 0)),
               static_cast<uint8_t>(columns), static_cast<uint8_t>(rows)};
@@ -449,6 +463,34 @@ bool removePage(Config& config, const int page) {
   return true;
 }
 
+bool movePage(Config& config, const int from, const int to) {
+  if (from < 1 || to < 1 || from >= config.pageCount || to >= config.pageCount || from == to) return false;
+  // Swapped along, one neighbour at a time: the pages it passes shift back by one.
+  const int step = from < to ? 1 : -1;
+  for (int page = from; page != to; page += step) std::swap(config.pages[page], config.pages[page + step]);
+  return true;
+}
+
+bool isDefault(const Config& config) {
+  constexpr Template kDefaults[] = {Template::Home, Template::Library, Template::Stats};
+  if (static_cast<size_t>(config.pageCount) != std::size(kDefaults)) return false;
+  for (int i = 0; i < config.pageCount; i++) {
+    const PageEntry& entry = config.pages[i];
+    if (entry.origin != kDefaults[i] || entry.flags != 0 || entry.name[0] != '\0') return false;
+  }
+  return std::none_of(std::begin(config.layouts), std::end(config.layouts),
+                      [](const CustomLayout& layout) { return layout.count > 0; });
+}
+
+bool sameName(const char* a, const char* b) {
+  if (a == nullptr || b == nullptr) return a == b;
+  const auto lower = [](const char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+  for (; *a != '\0' && *b != '\0'; a++, b++) {
+    if (lower(*a) != lower(*b)) return false;
+  }
+  return *a == *b;
+}
+
 bool load(Config& out) {
   clear(out);
   if (!Storage.exists(PATH)) return false;
@@ -498,7 +540,8 @@ bool save(const Config& config) {
   written = written && file.write(reinterpret_cast<const uint8_t*>(config.shelves), SHELVES_SIZE) == SHELVES_SIZE;
   for (const CustomLayout& layout : config.layouts) {
     written = written && file.write(&layout.count, 1) == 1 &&
-              file.write(reinterpret_cast<const uint8_t*>(layout.slots), SLOTS_SIZE) == SLOTS_SIZE;
+              file.write(reinterpret_cast<const uint8_t*>(layout.slots), SLOTS_SIZE) == SLOTS_SIZE &&
+              file.write(reinterpret_cast<const uint8_t*>(layout.name), kNameSize) == kNameSize;
   }
   file.close();
   if (!written) {
