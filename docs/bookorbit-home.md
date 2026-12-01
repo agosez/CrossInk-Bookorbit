@@ -248,6 +248,12 @@ shelves, Catalog, Authors, Series) need a BookOrbit account.
 | Different shelves on all pages together | 6 |
 | Page or layout name | 23 bytes (fewer characters with accents or non-Latin scripts) |
 
+The web portal's **Home Screen** tab has English labels, but the reader supplies the
+names of pages, widgets and shelves in its own language. On the reader, the Customize
+menus follow the reader's language, except in Belarusian, Bulgarian, Kazakh, Persian,
+Russian and Ukrainian. Their language packs are nearly at the reader's 64 KB limit, so
+only the **Customize** entry is translated, and the menus behind it are in English.
+
 ## Where the data comes from
 
 Opening Home never uses the network. It draws from what is on the SD card:
