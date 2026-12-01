@@ -17,6 +17,7 @@ Welcome to CrossInk, a personal fork of CrossPoint Reader.
 - [SD Card Fonts](./sd-card-fonts.md)
 - [Scalable Fonts (Sticky, X4 Classic, X4 Pro)](./scalable-fonts.md)
 - [Reader Features](./reader-features.md)
+- [BookOrbit Home](./bookorbit-home.md)
 - [Dictionary](./dictionary.md)
 - [Controls](./controls.md)
 - [Reading Stats Sync](./reading-stats-sync.md)
