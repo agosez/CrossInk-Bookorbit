@@ -5068,8 +5068,17 @@ class SimulatorSmokeTest {
            expectedBaseSettingsCapacity, base.capacity());
     }
     const auto device = buildSystemDeviceSettingsList(all);
-    if (device.size() < 3 || device[1].nameId != StrId::STR_TIME_TO_SLEEP ||
-        device[2].nameId != StrId::STR_CUSTOM_BOOTSCREEN) {
+    // Custom Bootscreen follows Time to Sleep, with Instant Wake between them where it is
+    // built. Device PIN and Battery Use sit above them on button boards.
+    const auto sleepRow = std::find_if(device.begin(), device.end(), [](const SettingInfo& setting) {
+      return setting.nameId == StrId::STR_TIME_TO_SLEEP;
+    });
+    const ptrdiff_t bootscreenOffset = CROSSINK_APP_INSTANT_WAKE ? 2 : 1;
+    if (sleepRow == device.end() || std::distance(sleepRow, device.end()) <= bootscreenOffset ||
+#if CROSSINK_APP_INSTANT_WAKE
+        sleepRow[1].nameId != StrId::STR_INSTANT_WAKE ||
+#endif
+        sleepRow[bootscreenOffset].nameId != StrId::STR_CUSTOM_BOOTSCREEN) {
       fail("Custom bootscreen setting order mismatch");
     }
     JsonDocument original;

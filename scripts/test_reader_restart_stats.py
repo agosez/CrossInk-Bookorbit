@@ -98,6 +98,7 @@ struct EpubReaderActivity:Reader {
  bool checkpointReadingStatsBeforeRestart();bool saveProgressBeforeRestart();
  bool retryLayout(int targetPage,int savedPage,int pageCount,const char* stage);
  void network0();void network1();void network2();
+ void releaseOpenBuildFiles(){}  // closes the chapter build and index-ahead files (#980)
 };
 struct XtcReaderActivity:Reader {
  bool checkpointReadingStatsBeforeRestart();bool saveProgressBeforeRestart();

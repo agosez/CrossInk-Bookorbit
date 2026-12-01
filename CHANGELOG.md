@@ -41,6 +41,8 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - Joining Wi-Fi at Home sets the clock from the internet each time.
 - Holding Confirm in a book now toggles the page's bookmark by default (Settings > Controls > Front Buttons > Long-press Menu). A reader updated with it set to Off gets the new default once; choosing Off again keeps it.
 - Check for Updates now reads only this repository's releases, never agosez/CrossInk-Bookorbit or upstream CrossInk.
+- What's New now points to this repository's releases page for the full changelog.
+- The messages for a book that cannot be opened, or a chapter with broken markup, now name Little Library instead of CrossInk.
 - The reader is now **Little Library**: the boot screen and the plain built-in sleep screen show that name with an open-book logo instead of CrossInk and its drop. Your own boot and sleep pictures are untouched.
 - Screens that need Wi-Fi reuse a connection that is already up, and joining a saved network no longer shows a "connecting" page.
 - Joining a network by hand in Settings > System > WiFi Networks now leaves Wi-Fi on when Wi-Fi at Home is on.
@@ -53,6 +55,7 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - Book covers decode at a smaller size when the thumbnail is small, which makes new covers several times faster to make.
 - Joining your saved Wi-Fi is quicker: the reader remembers the channel and access point it last joined and goes straight to them, falling back to a full scan if that fails.
 - The card's used and free space shown on Home is remembered across sleep and only measured again when the card's books change.
+- Scanning the card for the Library is quicker: the folder walk keeps each folder open instead of reopening it for every book (from CrossInk `0168bcc5`).
 - Two speed-ups from CrossInk: page drawing does less work on the X4 Classic, and opening a book for the first time reuses the open EPUB file instead of reopening it for every part.
 - **Back returns to the Home menu.** With the BookOrbit Home, Back from a screen opened from the Home menu (Library, Browse Files, BookOrbit, Plugins, File Transfer or Settings) now lands on the menu with that entry still selected instead of on Home, also after the restart some of these screens make on the way out. Back again goes Home. Leaving a book still goes straight Home.
 
@@ -70,6 +73,9 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - Number settings that can go above 127, such as Line Spacing, now wrap back to their lowest value after the highest. Stepping them used to skip past the top and land on a wrong, very low value.
 - A settings file that cannot be opened for saving is now reported in the log.
 - The front Left and Right buttons now move through the end-of-book screen. They used to turn the page on the press instead, so only the side buttons reached the list.
+- A bookmark keeps its chapter title intact when the title is too long for the reader to store in full (past about 23 letters in Cyrillic or Greek, or 15 characters in Chinese or Japanese). The cut could fall in the middle of a character, which the bookmark list showed as a stray symbol and BookOrbit stored as `�`. Bookmarks saved before this update show correctly on the reader too (from CrossInk-Bookorbit `6e12c188`).
+- Custom SD fonts whose files carry wrong style information now get the right regular, bold and italic faces: the file name decides when it says which style it is (from CrossInk `fe3f579d`). The font list is rebuilt once after the update.
+- The settings list no longer takes twice the memory it needs: Recap After Time Away and Performance Mode were missing from its size, so it grew to double when built.
 - Syncing from the reader menu while the chapter is still being laid out, or while later chapters are being prepared, now closes those half-written files first, so the restart that follows cannot leave a damaged chapter cache.
 
 ## [v2.0.0+bookorbit.1] - 2026-11-26

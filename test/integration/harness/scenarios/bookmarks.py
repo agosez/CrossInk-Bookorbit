@@ -6,7 +6,8 @@ from __future__ import annotations
 import hashlib
 import time
 
-from formats import bob_store_magic, read_bob_store, read_bookmark_store, write_bob_store, write_bookmark_store
+from formats import (CHAPTER_TITLE_MAX, bob_store_magic, read_bob_store, read_bookmark_store, write_bob_store,
+                     write_bookmark_store)
 from kosync import kodatetime
 from server import FRESH_BOOK, bookmark_adds, load_seed, peer_device, reset_sim_bookmarks, sim_device, verify_device
 from sim import sd_card, sync
@@ -58,13 +59,19 @@ def scenario_bookmark_pull() -> None:
 
 def scenario_bookmark_push() -> None:
     """A local bookmark (store entry + minted position record) reaches the
-    server and is offered to a device that has never seen it."""
+    server and is offered to a device that has never seen it, titled with its
+    chapter (issue #131). The title is longer than the store's 47 bytes, and the
+    harness cuts it there in mid-character as builds before the UTF-8 cut did:
+    the server gets the whole characters that fit."""
     manifest, books = load_seed()
     book = books[FRESH_BOOK["bookmark_push"]]
     # Fixed identity across runs (see BOOKMARK_PUSH_EPOCH): re-runs upload the same
     # key and the server treats it as the same bookmark, as with a real device.
     epoch = BOOKMARK_PUSH_EPOCH
     pos = "/body/DocFragment[3]/body/p[1]/text().0"
+    chapter = "Глава первая в которой всё начинается"
+    stored_chapter = chapter.encode()[:CHAPTER_TITLE_MAX - 1].decode(errors="ignore")
+    assert len(stored_chapter.encode()) < CHAPTER_TITLE_MAX - 1, "setup: the cut must split a character"
 
     with sd_card(manifest) as fs:
         sim_path = fs.open_book(book)
@@ -73,7 +80,7 @@ def scenario_bookmark_push() -> None:
         write_bookmark_store(fs.bookmarks_store(book["hash"]), book.get("title", ""),
                              book.get("author", ""), sim_path,
                              [{"spine": 2, "progress": 0.25, "timestamp": epoch,
-                               "chapter": "Chapter", "paragraph": 1, "snippet": "Local bookmark"}])
+                               "chapter": chapter, "paragraph": 1, "snippet": "Local bookmark"}])
         write_bob_store(fs.bookmark_sync_store(book["hash"]), 0, [{
             "timestamp": epoch, "identityEpoch": epoch, "spine": 2, "pos": pos,
         }])
@@ -83,8 +90,10 @@ def scenario_bookmark_push() -> None:
         assert watermark >= epoch, f"upload watermark did not advance: {watermark} < {epoch}"
 
     adds = bookmark_adds(verify_device(manifest, "bmpush"), book["hash"])
-    assert any(a["pos"] == pos for a in adds), \
-        f"pushed bookmark not on server; offered={[a['pos'] for a in adds]}"
+    pushed = [a for a in adds if a["pos"] == pos]
+    assert pushed, f"pushed bookmark not on server; offered={[a['pos'] for a in adds]}"
+    assert pushed[0]["title"] == stored_chapter, \
+        f"pushed bookmark's title is not its chapter: {pushed[0]['title']!r} != {stored_chapter!r}"
 
 
 def scenario_bookmark_delete_all_propagates() -> None:
