@@ -22,6 +22,7 @@ Based on CrossInk v2.0.0.
 ### Fixed
 
 - A bookmark keeps its chapter title intact when the title is too long for the reader to store in full (past about 23 letters in Cyrillic or Greek, or 15 characters in Chinese or Japanese). The cut could fall in the middle of a character, which the bookmark list showed as a stray symbol and BookOrbit, which uses the chapter as the bookmark's title, stored as `�`. Bookmarks saved before this update show correctly on the reader too; those already synced keep their old title on BookOrbit ([#131](https://github.com/agosez/CrossInk-Bookorbit/issues/131)).
+- The BookOrbit Home theme's progress bars now have round ends, instead of a pointed tip in the middle of each end.
 
 ## [v2.0.0+bookorbit.1] - 2026-11-26
 

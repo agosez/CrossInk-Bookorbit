@@ -31,6 +31,44 @@ constexpr int kBigFontId = UI_12_FONT_ID;
 constexpr int kBigFontId = LEXENDDECA_16_FONT_ID;
 #endif
 constexpr int kBigValueBaseline = 34;  // from the value's top
+
+// How far in from either end a pill's row starts: the first pixel whose centre falls in the
+// end's half circle, counted in half pixels so that odd and even heights both stay exact.
+// Two quarter arcs of radius height / 2 share an odd pill's middle row, which then sticks
+// out alone as a point.
+int pillInset(const int height, const int row) {
+  const int dy = 2 * row + 1 - height;
+  int inset = 0;
+  for (; inset < height / 2; inset++) {
+    const int dx = height - 2 * inset - 1;
+    if (dx * dx + dy * dy <= height * height) break;
+  }
+  return inset;
+}
+
+void fillPill(const GfxRenderer& renderer, const int x, const int y, const int width, const int height,
+              const bool state) {
+  for (int row = 0; row < height; row++) {
+    const int inset = std::min(pillInset(height, row), width / 2);
+    renderer.fillRect(x + inset, y + row, width - 2 * inset, 1, state);
+  }
+}
+
+// A one-pixel outline: each row of the pill, less the pill one pixel inside it.
+void drawPill(const GfxRenderer& renderer, const int x, const int y, const int width, const int height,
+              const bool state) {
+  for (int row = 0; row < height; row++) {
+    const int outer = std::min(pillInset(height, row), width / 2);
+    if (row == 0 || row == height - 1) {
+      renderer.fillRect(x + outer, y + row, width - 2 * outer, 1, state);
+      continue;
+    }
+    const int inner = 1 + std::min(pillInset(height - 2, row - 1), (width - 2) / 2);
+    const int edge = std::max(1, inner - outer);
+    renderer.fillRect(x + outer, y + row, edge, 1, state);
+    renderer.fillRect(x + width - outer - edge, y + row, edge, 1, state);
+  }
+}
 }  // namespace
 
 std::string BookOrbitHomeTiles::coverPath(const RecentBook& book, const int width, const int height) {
@@ -135,12 +173,11 @@ void BookOrbitHomeTiles::drawBar(const int x, const int base, const int width, c
 
 void BookOrbitHomeTiles::drawProgressBar(const int x, const int y, const int width, const int height,
                                          const float fraction, const bool black) const {
-  renderer.drawRoundedRect(x, y, width, height, 1, height / 2, black);
+  drawPill(renderer, x, y, width, height, black);
   const float clamped = std::clamp(fraction, 0.0f, 1.0f);
   if (clamped <= 0.0f) return;
   const int fill = std::max(height, static_cast<int>(static_cast<float>(width - 2) * clamped + 0.5f));
-  renderer.fillRoundedRect(x + 1, y + 1, std::min(fill, width - 2), height - 2, (height - 2) / 2,
-                           black ? Color::Black : Color::White);
+  fillPill(renderer, x + 1, y + 1, std::min(fill, width - 2), height - 2, black);
 }
 
 void BookOrbitHomeTiles::drawColumnChart(const Rect& area, const uint32_t* values, const int count,
