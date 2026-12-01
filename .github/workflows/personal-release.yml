@@ -75,8 +75,21 @@ jobs:
             echo "$TAG already exists (a re-run); leaving it as it is"
             exit 0
           fi
+          # The release page says what the build brings, in plain words: the merge commit's
+          # message body (a squash merge's PR write-up), without its trailers.
+          git log -1 --format=%b "$GITHUB_SHA" \
+            | sed -e '/^Co-Authored-By:/Id' -e '/^Claude-Session:/d' -e '/^Signed-off-by:/d' > what-is-new.md
+          {
+            if grep -q '[^[:space:]]' what-is-new.md; then
+              echo "## What's new"
+              echo
+              cat what-is-new.md
+              echo
+            fi
+            echo "Build $BUILD from $GITHUB_SHA. Install it on the reader with Settings > System > Check for Updates, or Download in the update popup on Home."
+          } > release-notes.md
           gh release create "$TAG" "$ASSET" \
             --target "$GITHUB_SHA" \
             --title "Little Library build $BUILD" \
-            --notes "Build $BUILD from $GITHUB_SHA. Install with Settings > System > Check for Updates, or copy the .bin to the SD card for SD Card Firmware Update." \
+            --notes-file release-notes.md \
             --latest

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "AppCapabilities.h"
 #include "BookmarkStore.h"
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
@@ -38,6 +39,12 @@
 #include "util/BookCacheUtils.h"
 #include "util/BookMoveUtils.h"
 
+#if CROSSINK_APP_BOOK_RATINGS
+#include <KOReaderDocumentId.h>
+
+#include "network/BookRatings.h"
+#endif
+
 namespace BookActions {
 namespace {
 
@@ -60,7 +67,11 @@ std::string bookStatsCachePath(const std::string& path) {
 std::vector<FileBrowserActionActivity::MenuItem> buildBookActionItems(const std::string& fullPath,
                                                                       const bool includeRemoveFromRecents) {
   std::vector<FileBrowserActionActivity::MenuItem> items;
-  items.reserve(includeRemoveFromRecents ? 10 : 9);
+  items.reserve(includeRemoveFromRecents ? 11 : 10);
+#if CROSSINK_APP_BOOK_RATINGS
+  // First: holding Select on a book and confirming rates it.
+  if (FsHelpers::hasEpubExtension(fullPath)) items.push_back({FileBrowserAction::RateBook, StrId::STR_RATE_BOOK});
+#endif
   items.push_back({FileBrowserAction::Delete, StrId::STR_DELETE});
   if (hasClearableBookCache(fullPath)) {
     items.push_back({FileBrowserAction::DeleteCache, StrId::STR_DELETE_CACHE});
@@ -91,6 +102,45 @@ std::vector<FileBrowserActionActivity::MenuItem> buildBookActionItems(const std:
     items.push_back({FileBrowserAction::RemoveFromRecents, StrId::STR_REMOVE_FROM_RECENTS_ACTION});
   }
   return items;
+}
+
+std::vector<std::string> ratingOptions() {
+  std::vector<std::string> options;
+  options.reserve(6);
+  options.emplace_back(tr(STR_RATING_NONE));
+  options.emplace_back(tr(STR_RATING_ONE_STAR));
+  for (unsigned stars = 2; stars <= 5; ++stars) {
+    char label[32];
+    snprintf(label, sizeof(label), tr(STR_RATING_STARS_FORMAT), stars);
+    options.emplace_back(label);
+  }
+  return options;
+}
+
+uint8_t savedRating(const std::string& fullPath) {
+#if CROSSINK_APP_BOOK_RATINGS
+  const std::string hash = KOReaderDocumentId::calculate(fullPath);
+  if (BookRatings::isHash(hash.c_str(), hash.size())) return BookRatings::savedStars(hash);
+#else
+  (void)fullPath;
+#endif
+  return 0;
+}
+
+bool saveRating(const GfxRenderer& renderer, const std::string& fullPath, const uint8_t stars) {
+#if CROSSINK_APP_BOOK_RATINGS
+  const std::string hash = KOReaderDocumentId::calculate(fullPath);
+  if (BookRatings::isHash(hash.c_str(), hash.size()) && BookRatings::saveStars(hash, fullPath, stars)) {
+    drawToast(renderer, tr(STR_EOB_RATING_SAVED));
+    return true;
+  }
+  LOG_ERR("BookActions", "Could not rate %s", fullPath.c_str());
+#else
+  (void)fullPath;
+  (void)stars;
+#endif
+  drawToast(renderer, tr(STR_RATING_NOT_SAVED));
+  return false;
 }
 
 void syncProgress(GfxRenderer& renderer, MappedInputManager& mappedInput, const std::string& fullPath,

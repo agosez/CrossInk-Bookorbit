@@ -38,6 +38,8 @@ enum class FileBrowserAction : int {
   Open = 64,
   Download = 65,
   Redownload = 66,
+  // Book rows in the Library and the file browser: Rate Book.
+  RateBook = 67,
 };
 
 class FileBrowserActionActivity final : public Activity {

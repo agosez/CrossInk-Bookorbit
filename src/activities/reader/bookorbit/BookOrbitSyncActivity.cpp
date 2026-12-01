@@ -309,6 +309,10 @@ void BookOrbitSyncActivity::runSleepSync() {
   // (the Library index, the hashes) runs before Wi-Fi takes its share of the heap.
   const bool bookOrbitHome = UITheme::hasBookOrbitHome();
   if (bookOrbitHome) BookOrbitDeviceScan::prepare(&sleepSyncWakeRequested);
+#if CROSSINK_APP_BOOK_RATINGS
+  // The content hashes the ratings pull asks BookOrbit about: offline too.
+  if (!sleepSyncWakeRequested()) BookRatings::prepareSync(&sleepSyncWakeRequested);
+#endif
   wifiActivated = true;
   bool wifiConnectedForSleepSync = false;
   if (SavedWifiConnect::connect(&sleepSyncWakeRequested)) {
@@ -331,8 +335,8 @@ void BookOrbitSyncActivity::runSleepSync() {
   }
 #endif
 #if CROSSINK_APP_BOOK_RATINGS
-  // Ratings from the end-of-book screen, and the open book's BookOrbit rating for its end
-  // screen: with the books' own work, before the Home refresh.
+  // Ratings given on the device go up, and BookOrbit's ratings of the books on the card come
+  // down for the lists and the end screen: with the books' own work, before the Home refresh.
   if (wifiConnectedForSleepSync && !sleepSyncWakeRequested()) {
     BookRatings::syncWithBookOrbit(epubPath, &sleepSyncWakeRequested);
   }

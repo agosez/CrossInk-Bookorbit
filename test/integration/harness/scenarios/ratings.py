@@ -1,20 +1,42 @@
-"""Book ratings and dog-ears (spec Phase O). The end-of-book screen's star row saves a rating
-on the card (/.crosspoint/book_ratings.txt, "<hash> <stars> <pending> <bookId>" per line)
+"""Book ratings and dog-ears (spec Phase O). The end-of-book screen's star row, and Rate Book
+in the Library's book menu (hold Select), save a rating on the card
+(/.crosspoint/book_ratings.txt, "<hash> <stars> <pending> <bookId>[ <pathHash>]" per line)
 and the sleep sync sends it to BookOrbit (PUT /plugin/catalog/books/:id/rating); the same
-sync brings the open book's BookOrbit rating down for its end screen. Ratings are built for
-the PSRAM boards only. Dog-ears: long-press Confirm toggles the page's bookmark by default,
-and the reader menu's Location tab jumps to the next or previous bookmarked page."""
+sync brings BookOrbit's ratings of the books on the card down (POST /plugin/book-states) for
+the lists and the end screen. Ratings are built for the PSRAM boards only. Dog-ears:
+long-press Confirm toggles the page's bookmark by default, and the reader menu's Location
+tab jumps to the next or previous bookmarked page."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from formats import read_progress_bin
 from server import FRESH_BOOK, admin_book, load_seed, request_json, sim_device
-from sim import SimFs, needs, presses, run_simulator, sd_card, sleep_sync
+from sim import LIBRARY, UI_THEME_BOOKORBIT, SimFs, needs, presses, run_simulator, sd_card, sleep_sync
 
 from .downloads import PSRAM_SIM_ENVS, finished
 
 RATINGS_FILE = "book_ratings.txt"
 RUN_TIMEOUT_S = 40
+SHORT_PWRBTN_LIBRARY = 33  # CrossPointSettings::SHORT_PWRBTN::LIBRARY
+LIBRARY_SORT_TITLE = 1
+
+
+def only_book_path(fs: SimFs) -> str:
+    """The SD path of the card's one EPUB, wherever the device scan filed it."""
+    books = [p for p in fs.fs.rglob("*.epub") if ".crosspoint" not in p.parts]
+    assert len(books) == 1, f"expected one book on the card: {books}"
+    return "/" + books[0].relative_to(fs.fs).as_posix()
+
+
+def path_hash(sd_path: str) -> str:
+    """The Library index's key for a path (64-bit FNV-1a), as the ratings file writes it."""
+    value = 14695981039346656037
+    for byte in sd_path.encode():
+        value ^= byte
+        value = (value * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return f"{value:016x}"
 
 
 def ratings_line(fs: SimFs, book_hash: str) -> str | None:
@@ -67,7 +89,7 @@ def scenario_book_rating_saved_and_sent() -> None:
             assert f"Rating sent: book {book_id}, 4 stars" in output, \
                 f"the sleep sync did not send the rating:\n{output[-3000:]}"
             line = ratings_line(fs, book["hash"])
-            assert line is not None and line.split()[1:] == ["4", "0", str(book_id)], \
+            assert line is not None and line.split()[1:4] == ["4", "0", str(book_id)], \
                 f"the sent rating was not marked sent: {line!r}"
             assert server_rating(manifest, book_id) == 4, "BookOrbit does not show the rating"
     finally:
@@ -77,7 +99,8 @@ def scenario_book_rating_saved_and_sent() -> None:
 @needs(*PSRAM_SIM_ENVS)
 def scenario_book_rating_prefilled_from_bookorbit() -> None:
     """A book already rated in BookOrbit: the sleep sync brings the open book's rating down,
-    and its end-of-book screen starts from those stars."""
+    and its end-of-book screen starts from those stars and asks whether to keep them;
+    Confirm on the star row keeps them without sending anything."""
     manifest, library = load_seed()
     book = library[FRESH_BOOK["rating_prefill"]]
     _, book_id = admin_book(manifest, book)
@@ -87,16 +110,102 @@ def scenario_book_rating_prefilled_from_bookorbit() -> None:
             fs.enable_sync_on_sleep()
             sim_path = fs.open_book(book, progress=(2, 0, 10))
             output = sleep_sync(fs)
-            assert f"Rating from BookOrbit: book {book_id}, 3 stars" in output, \
+            assert (f"Rating from BookOrbit: {book['hash']}, 3 stars" in output
+                    or f"Rating from BookOrbit: book {book_id}, 3 stars" in output), \
                 f"the sleep sync did not read the open book's rating:\n{output[-3000:]}"
             line = ratings_line(fs, book["hash"])
-            assert line is not None and line.split()[1:] == ["3", "0", str(book_id)], \
+            assert line is not None and line.split()[1:3] == ["3", "0"], \
                 f"the rating was not kept on the card: {line!r}"
 
             finished(fs, sim_path)
-            output = run_simulator(fs, "12000:QUIT", choice="none", timeout_s=RUN_TIMEOUT_S, wake_into_reader=True)
+            output = run_simulator(fs, "9000:LEFT:120;10500:CONFIRM:120;12500:QUIT", choice="none",
+                                   timeout_s=RUN_TIMEOUT_S, wake_into_reader=True)
             assert "Rate this book: 3 stars on the card" in output, \
                 f"the end screen did not start from BookOrbit's rating:\n{output[-3000:]}"
+            assert "Rate this book: kept 3 stars" in output, \
+                f"Confirm on the unchanged stars did not keep the rating:\n{output[-3000:]}"
+            assert "Rating saved:" not in output, "keeping the rating saved it again"
+    finally:
+        set_server_rating(manifest, book_id, None)
+
+
+@needs(*PSRAM_SIM_ENVS)
+def scenario_book_rated_from_library_menu() -> None:
+    """Holding Select on a book in the Library opens its menu, whose first item is Rate Book;
+    picking four stars saves them on the card with the book's place, so the list shows them,
+    and the next sleep sync sends them to BookOrbit."""
+    manifest, library = load_seed()
+    book = library[FRESH_BOOK["rating_library"]]
+    _, book_id = admin_book(manifest, book)
+    set_server_rating(manifest, book_id, None)
+    sim_path = f"/books/{Path(book['file']).name}"
+    try:
+        with sd_card(manifest) as fs:
+            fs.place(LIBRARY / book["file"], sim_path)
+            fs.update_settings(shortPwrBtn=SHORT_PWRBTN_LIBRARY, librarySortMethod=LIBRARY_SORT_TITLE)
+            script = ";".join([
+                "5000:POWER:120",        # the Library, sorted by title: the one book is selected
+                "9000:CONFIRM:1500",     # held past 1 s: the book's menu, Rate Book first
+                "12000:CONFIRM:120",     # Rate Book: the picker starts on "No rating"
+                *presses(13000, "DOWN:120", 4, 400),
+                "15500:CONFIRM:120",     # four stars
+                "19500:QUIT",
+            ])
+            output = run_simulator(fs, script, choice="none", timeout_s=RUN_TIMEOUT_S)
+            assert f"Rating saved: 4 stars for {book['hash']}" in output, \
+                f"Rate Book did not save four stars:\n{output[-3000:]}"
+            assert "List stars: 1 rated books" in output, \
+                f"the Library did not reload the stars it shows:\n{output[-3000:]}"
+            line = ratings_line(fs, book["hash"])
+            assert line is not None and line.split()[1] == "4" and line.split()[-1] == path_hash(sim_path), \
+                f"the rating does not name the book's place: {line!r}"
+
+            # Sent at once when the Library had Wi-Fi up, else by the next sleep sync.
+            fs.enable_sync_on_sleep()
+            fs.update_settings(uiTheme=UI_THEME_BOOKORBIT)  # no book open: the BookOrbit Home's sync
+            output += sleep_sync(fs)
+            assert f"Rating sent: book {book_id}, 4 stars" in output, \
+                f"the Library's rating never reached BookOrbit:\n{output[-3000:]}"
+            assert server_rating(manifest, book_id) == 4, "BookOrbit does not show the rating"
+    finally:
+        set_server_rating(manifest, book_id, None)
+
+
+@needs(*PSRAM_SIM_ENVS)
+def scenario_ratings_pulled_for_books_on_the_card() -> None:
+    """A book on the card, never opened, rated in BookOrbit: the sleep sync hashes the
+    Library's books offline and brings their BookOrbit ratings down, so the Library shows
+    the stars, and the rating follows the book when the device scan files it. A rating
+    cleared in BookOrbit is cleared on the card at the next sync."""
+    manifest, library = load_seed()
+    book = library[FRESH_BOOK["rating_pull"]]
+    _, book_id = admin_book(manifest, book)
+    set_server_rating(manifest, book_id, 5)
+    sim_path = f"/books/{Path(book['file']).name}"
+    try:
+        with sd_card(manifest) as fs:
+            fs.place(LIBRARY / book["file"], sim_path)
+            fs.enable_sync_on_sleep()
+            # With no book open, the sleep sync runs for the BookOrbit Home.
+            fs.update_settings(uiTheme=UI_THEME_BOOKORBIT)
+            output = sleep_sync(fs)
+            assert "Book hashes: 1 books, 1 newly hashed" in output, \
+                f"the sleep sync did not hash the Library's book:\n{output[-3000:]}"
+            assert f"Rating from BookOrbit: {book['hash']}, 5 stars" in output, \
+                f"the sleep sync did not bring the rating down:\n{output[-3000:]}"
+            line = ratings_line(fs, book["hash"])
+            assert line is not None and line.split()[1:3] == ["5", "0"], f"the pulled rating was not kept: {line!r}"
+            assert line.split()[-1] == path_hash(only_book_path(fs)), \
+                f"the rating does not name the book's place ({only_book_path(fs)}): {line!r}"
+
+            set_server_rating(manifest, book_id, None)
+            output = sleep_sync(fs)
+            assert "Book hashes: 1 books, 0 newly hashed" in output, \
+                f"the book was hashed again:\n{output[-3000:]}"
+            assert f"Rating from BookOrbit: {book['hash']}, 0 stars" in output, \
+                f"the cleared rating did not come down:\n{output[-3000:]}"
+            line = ratings_line(fs, book["hash"])
+            assert line is not None and line.split()[1] == "0", f"the cleared rating stayed: {line!r}"
     finally:
         set_server_rating(manifest, book_id, None)
 

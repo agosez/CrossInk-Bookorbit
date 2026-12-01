@@ -46,6 +46,45 @@ TEST(BookRatingsTest, ReadsAndWritesTheFile) {
   EXPECT_EQ(serialized(*table), std::string(HASH_A) + " 4 1 0\n" + HASH_B + " 2 0 1234567890123\n");
 }
 
+TEST(BookRatingsTest, KeepsTheBooksPathHash) {
+  // Lines from before the path hash read as before; a path hash follows the id when known.
+  const std::string text = std::string(HASH_A) + " 4 1 0\n" + HASH_B + " 2 0 77 00ff00ff00ff00FF\n";
+  auto table = std::make_unique<Table>();
+  BookRatings::parse(text.c_str(), text.size(), *table);
+  ASSERT_EQ(table->count, 2u);
+  EXPECT_EQ(table->entries[0].pathHash, 0u);
+  EXPECT_EQ(table->entries[1].bookId, 77);
+  EXPECT_EQ(table->entries[1].pathHash, 0x00ff00ff00ff00ffULL);
+  EXPECT_EQ(serialized(*table), std::string(HASH_A) + " 4 1 0\n" + HASH_B + " 2 0 77 00ff00ff00ff00ff\n");
+  EXPECT_EQ(BookRatings::starsForPath(*table, 0x00ff00ff00ff00ffULL), 2);
+  EXPECT_EQ(BookRatings::starsForPath(*table, 0x1234), 0);
+  EXPECT_EQ(BookRatings::starsForPath(*table, 0), 0);  // unknown places never match
+
+  // A path hash that is too short, too long or not hex: the line is skipped.
+  const std::string bad = std::string(HASH_A) + " 4 1 0 00ff\n" + HASH_A + " 4 1 0 00ff00ff00ff00ff0\n" + HASH_A +
+                          " 4 1 0 00ff00ff00ff00fg\n" + HASH_A + " 4 1 0 \n";
+  BookRatings::parse(bad.c_str(), bad.size(), *table);
+  EXPECT_EQ(table->count, 0u);
+}
+
+TEST(BookRatingsTest, RatingAndServerRatingsRecordWhereTheBookIs) {
+  auto table = std::make_unique<Table>();
+  ASSERT_TRUE(BookRatings::rate(*table, HASH_A, 3, 0, 0xabc));
+  EXPECT_EQ(table->entries[0].pathHash, 0xabcu);
+  // Rated again from a screen that does not know the path: the place it had is kept.
+  ASSERT_TRUE(BookRatings::rate(*table, HASH_A, 4, 0));
+  EXPECT_EQ(table->entries[0].pathHash, 0xabcu);
+  // A rating waiting to be sent keeps its stars, but the book's new place is recorded.
+  EXPECT_TRUE(BookRatings::takeServerRating(*table, HASH_A, 0, 1, 0xdef));
+  EXPECT_EQ(table->entries[0].stars, 4);
+  EXPECT_EQ(table->entries[0].pathHash, 0xdefu);
+  EXPECT_FALSE(BookRatings::takeServerRating(*table, HASH_A, 0, 1, 0xdef));
+  // Rated in BookOrbit and never here: it shows in the lists.
+  EXPECT_TRUE(BookRatings::takeServerRating(*table, HASH_B, 0, 5, 0x123));
+  EXPECT_EQ(BookRatings::starsForPath(*table, 0x123), 5);
+  EXPECT_EQ(BookRatings::starsForPath(*table, 0xdef), 4);
+}
+
 TEST(BookRatingsTest, SkipsMalformedLines) {
   const std::string good = std::string(HASH_A) + " 3 0 7";
   const std::string text = std::string("short 3 0 7\n") + HASH_B + " 6 0 7\n" + HASH_B + " 3 2 7\n" + HASH_B +
@@ -129,11 +168,14 @@ TEST(BookRatingsTest, RefusesEntriesItCannotWrite) {
   EXPECT_EQ(BookRatings::serializeLine(entry, line, sizeof(line)), 0u);
   entry.stars = 5;
   entry.bookId = INT64_MAX;
+  entry.pathHash = UINT64_MAX;  // the longest line there is
   const size_t length = BookRatings::serializeLine(entry, line, sizeof(line));
   ASSERT_GT(length, 0u);
+  EXPECT_EQ(length, BookRatings::MAX_LINE_LENGTH - 1);
   Entry back;
   ASSERT_TRUE(BookRatings::parseLine(line, line + length - 1, back));
   EXPECT_EQ(back.bookId, INT64_MAX);
+  EXPECT_EQ(back.pathHash, UINT64_MAX);
   EXPECT_EQ(BookRatings::serializeLine(entry, line, BookRatings::MAX_LINE_LENGTH - 1), 0u);
 }
 

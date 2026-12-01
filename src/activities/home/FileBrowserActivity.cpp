@@ -19,6 +19,7 @@
 #include <cstring>
 #include <limits>
 
+#include "AppCapabilities.h"
 #include "BookActions.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
@@ -34,6 +35,7 @@
 #include "activities/util/KeyboardEntryActivity.h"
 #include "activities/util/OptionSelectionActivity.h"
 #include "components/CompactHeader.h"
+#include "components/RatingStarsIcon.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
@@ -428,6 +430,9 @@ void FileBrowserActivity::onEnter() {
 
   selectorIndex = 0;
   showFileSelection = true;
+#if CROSSINK_APP_BOOK_RATINGS
+  if (mode == Mode::Books) listStars.reload();
+#endif
 
   // If Confirm was held while this activity opened (typical when launched from a menu), ignore
   // its release — otherwise we'd immediately auto-open whatever is at index 0.
@@ -486,6 +491,9 @@ void FileBrowserActivity::onExit() {
   indexEntry.reset();
   clearIndexNameCache();
   usingIndex = false;
+#if CROSSINK_APP_BOOK_RATINGS
+  listStars.clear();
+#endif
 }
 
 void FileBrowserActivity::promptDeleteFile(const std::string& fullPath, const std::string& entry) {
@@ -647,6 +655,7 @@ void FileBrowserActivity::showDirectoryActionMenu(const std::string& entry, bool
                              case FileBrowserAction::ResetReaderSettings:
                              case FileBrowserAction::SendNearby:
                              case FileBrowserAction::Rename:
+                             case FileBrowserAction::RateBook:
                                return;
                            }
                          });
@@ -896,6 +905,22 @@ void FileBrowserActivity::showFileActionMenu(const std::string& entry, bool igno
             }
             requestUpdate(true);
             return;
+          case FileBrowserAction::RateBook:
+            startActivityForResult(std::make_unique<OptionSelectionActivity>(
+                                       renderer, mappedInput, "RateBookSelect", StrId::STR_RATE_BOOK,
+                                       BookActions::ratingOptions(), BookActions::savedRating(fullPath)),
+                                   [this, fullPath](const ActivityResult& selectionResult) {
+                                     const auto* picked = std::get_if<OptionSelectionResult>(&selectionResult.data);
+                                     if (!selectionResult.isCancelled && picked != nullptr) {
+                                       BookActions::saveRating(renderer, fullPath, picked->index);
+                                       delay(1000);
+#if CROSSINK_APP_BOOK_RATINGS
+                                       listStars.reload();
+#endif
+                                     }
+                                     requestUpdate(true);
+                                   });
+            return;
           case FileBrowserAction::EpubRenderMode: {
             const uint8_t currentIndex =
                 BookActions::epubRenderModeDisplayIndex(EpubReaderActivity::loadBookRenderMode(fullPath));
@@ -942,6 +967,9 @@ void FileBrowserActivity::showFileActionMenu(const std::string& entry, bool igno
           case FileBrowserAction::SetSleepFolder:
           case FileBrowserAction::ClearSleepFolder:
           case FileBrowserAction::RemoveFromRecents:
+          case FileBrowserAction::Open:
+          case FileBrowserAction::Download:
+          case FileBrowserAction::Redownload:
           case FileBrowserAction::ViewBookmarks:
           case FileBrowserAction::ViewClippings:
           case FileBrowserAction::DeleteBookmarks:
@@ -1572,15 +1600,27 @@ void FileBrowserActivity::buildListScreen(UiApp::ScreenType& screen) {
     names[i] = getFileName(entry);
     if (SETTINGS.hideFileExtension == 0) values[i] = getFileExtension(entry);
     const std::string fullPath = buildFullPath(basepath, entry);
+    bool pinned = false;
     if (isPinnedBootFavorite(fullPath)) {
       values[i] = values[i].empty() ? "⏻" : "⏻ " + values[i];
+      pinned = true;
     }
     if ((entry.back() == '/' && isPreferredSleepFolder(fullPath)) || isPinnedSleepFavorite(fullPath)) {
       values[i] = values[i].empty() ? "*" : "* " + values[i];
+      pinned = true;
     }
     fui::ListItem item;
     item.label = names[i].c_str();
-    if (!values[i].empty()) item.value = values[i].c_str();
+#if CROSSINK_APP_BOOK_RATINGS
+    // A rated book shows its stars where the extension would be; a pin mark keeps the slot.
+    if (mode == Mode::Books && !pinned && listStars.any() && !entry.empty() && entry.back() != '/' &&
+        FsHelpers::hasEpubExtension(entry)) {
+      item.valueIcon = RatingStarsIcon::forStars(listStars.starsForBook(fullPath));
+    }
+#else
+    (void)pinned;
+#endif
+    if (!values[i].empty() && item.valueIcon == nullptr) item.value = values[i].c_str();
     const UIIcon icon = isFinishedBook(entry, fullPath) ? UIIcon::BookCheck : UITheme::getFileIcon(entry);
     item.icon = listIconFor(icon, twoLineRows ? 32 : 24);
     item.actionValue = static_cast<int16_t>(usesVirtualList ? entryIndex : i);

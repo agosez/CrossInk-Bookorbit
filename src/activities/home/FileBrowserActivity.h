@@ -11,11 +11,16 @@
 #include <string>
 #include <vector>
 
+#include "AppCapabilities.h"
 #include "FinishedBookCache.h"
 #include "RecentBooksStore.h"
 #include "activities/Activity.h"
 #include "components/SwipeDeleteRow.h"
 #include "util/ButtonNavigator.h"
+
+#if CROSSINK_APP_BOOK_RATINGS
+#include "network/BookRatings.h"
+#endif
 
 class FileBrowserActivity final : public Activity {
  public:
@@ -95,6 +100,11 @@ class FileBrowserActivity final : public Activity {
   // Finished state of drawn books, owned by the render task. Actions that may
   // change a book's status run on the main loop and only raise the stale flag.
   FinishedBookCache finishedCache;
+#if CROSSINK_APP_BOOK_RATINGS
+  // Every rated book's stars, read once on entry and after Rate Book: a rated EPUB's row shows
+  // them in place of its file extension.
+  BookRatings::ListStars listStars;
+#endif
   std::atomic<bool> finishedRowsStale{false};
   void markFinishedRowsStale() { finishedRowsStale.store(true, std::memory_order_release); }
   bool isFinishedBook(const std::string& entry, const std::string& fullPath);

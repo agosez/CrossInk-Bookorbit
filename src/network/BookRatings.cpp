@@ -6,13 +6,20 @@
 
 #include <Arduino.h>
 #include <BookOrbitSyncClient.h>
+#include <FsHelpers.h>
 #include <HalStorage.h>
 #include <KOReaderDocumentId.h>
+#include <LibraryBuilder.h>
+#include <LibraryFormat.h>
+#include <LibraryIndexFile.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <WiFi.h>
 
+#include <algorithm>
+
 #include "BookOrbitCredentialStore.h"
+#include "BookOrbitDeviceScan.h"
 #include "BookOrbitDownloadIndex.h"
 #include "CrossPointSettings.h"
 #include "network/BookOrbitCatalogClient.h"
@@ -25,7 +32,99 @@ constexpr char TEMP_PATH[] = "/.crosspoint/book_ratings.tmp";
 // MAX_ENTRIES full lines, plus room to spot an oversized file.
 constexpr size_t MAX_FILE_BYTES = MAX_ENTRIES * MAX_LINE_LENGTH;
 
-// The table lives on the heap: ~3 KB is too much for the reader's and the sync's stacks, and
+// The content hash of every EPUB in the Library, by path hash and size, so the sleep sync can
+// ask BookOrbit for their ratings without hashing every book again. Rebuilt by prepareSync().
+constexpr char HASHES_PATH[] = "/.crosspoint/book_hashes.bin";
+constexpr char HASHES_TEMP_PATH[] = "/.crosspoint/book_hashes.tmp";
+constexpr uint32_t HASHES_MAGIC = 0x31485242;  // "BRH1"
+// Books hashed per sync: about 12 small reads each, so a large card is covered over a few
+// syncs instead of holding one up for minutes.
+constexpr size_t HASHES_PER_SYNC = 400;
+// The Library index's own ceiling.
+constexpr size_t MAX_HASHED_BOOKS = UINT16_MAX;
+// Hashes per book-states request: ~4 KB up, ~40 KB of results down.
+constexpr size_t PULL_BATCH = 100;
+
+struct HashRecord {
+  uint64_t pathHash;
+  uint32_t size;
+  char hash[HASH_LENGTH];  // all '0' for a Library file that is not an EPUB: never hashed
+};
+static_assert(sizeof(HashRecord) == 48, "book_hashes.bin records are 48 bytes");
+
+struct HashFileHeader {
+  uint32_t magic;
+  uint32_t count;
+};
+
+bool isEmptyHash(const HashRecord& record) {
+  for (const char c : record.hash) {
+    if (c != '0') return false;
+  }
+  return true;
+}
+
+// Every record of book_hashes.bin (count set; nullptr and 0 when there is none). Up to
+// 65,535 records of 48 bytes: PSRAM, only for the length of a sync step.
+std::unique_ptr<HashRecord[]> loadHashes(size_t& count) {
+  count = 0;
+  if (!Storage.exists(HASHES_PATH)) return nullptr;
+  HalFile file;
+  if (!Storage.openFileForRead("RATE", HASHES_PATH, file)) return nullptr;
+  HashFileHeader header{};
+  if (file.read(reinterpret_cast<uint8_t*>(&header), sizeof(header)) != static_cast<int>(sizeof(header)) ||
+      header.magic != HASHES_MAGIC || header.count > MAX_HASHED_BOOKS ||
+      file.fileSize() != sizeof(header) + static_cast<size_t>(header.count) * sizeof(HashRecord)) {
+    file.close();
+    LOG_ERR("RATE", "%s is damaged; the books are hashed again", HASHES_PATH);
+    return nullptr;
+  }
+  auto records = makeUniqueNoThrow<HashRecord[]>(header.count > 0 ? header.count : 1);
+  if (!records) {
+    file.close();
+    LOG_ERR("RATE", "OOM: %u book hashes", static_cast<unsigned>(header.count));
+    return nullptr;
+  }
+  const size_t bytes = static_cast<size_t>(header.count) * sizeof(HashRecord);
+  const bool read = file.read(reinterpret_cast<uint8_t*>(records.get()), bytes) == static_cast<int>(bytes);
+  file.close();
+  if (!read) {
+    LOG_ERR("RATE", "Could not read %s", HASHES_PATH);
+    return nullptr;
+  }
+  count = header.count;
+  return records;
+}
+
+bool saveHashes(const HashRecord* records, const size_t count) {
+  if (!Storage.ensureDirectoryExists(RATINGS_DIR)) {
+    LOG_ERR("RATE", "No %s directory", RATINGS_DIR);
+    return false;
+  }
+  HalFile file;
+  if (!Storage.openFileForWrite("RATE", HASHES_TEMP_PATH, file)) return false;
+  const HashFileHeader header{HASHES_MAGIC, static_cast<uint32_t>(count)};
+  const size_t bytes = count * sizeof(HashRecord);
+  bool written = file.write(reinterpret_cast<const uint8_t*>(&header), sizeof(header)) == sizeof(header);
+  if (written && bytes > 0) written = file.write(reinterpret_cast<const uint8_t*>(records), bytes) == bytes;
+  const bool closed = file.close();
+  if (!written || !closed) {
+    LOG_ERR("RATE", "Could not write %s", HASHES_TEMP_PATH);
+    Storage.remove(HASHES_TEMP_PATH);
+    return false;
+  }
+  if (Storage.exists(HASHES_PATH) && !Storage.remove(HASHES_PATH)) {
+    LOG_ERR("RATE", "Could not replace %s", HASHES_PATH);
+    return false;
+  }
+  if (!Storage.rename(HASHES_TEMP_PATH, HASHES_PATH)) {
+    LOG_ERR("RATE", "Could not rename %s to %s", HASHES_TEMP_PATH, HASHES_PATH);
+    return false;
+  }
+  return true;
+}
+
+// The table lives on the heap: ~28 KB is too much for the reader's and the sync's stacks, and
 // both read it once per screen or sync, so it is never held for long.
 std::unique_ptr<Table> load() {
   auto table = makeUniqueNoThrow<Table>();
@@ -218,10 +317,238 @@ bool pullRating(Table& table, const std::string& path) {
   }
   LOG_INF("RATE", "Rating from BookOrbit: book %lld, %u stars", static_cast<long long>(bookId),
           static_cast<unsigned>(detail.rating));
-  return takeServerRating(table, hash.c_str(), bookId, detail.rating);
+  return takeServerRating(table, hash.c_str(), bookId, detail.rating, pathHashOf(path));
+}
+
+struct PullBatch {
+  Table* table;
+  const HashRecord* records[PULL_BATCH];
+  char hashes[PULL_BATCH][HASH_LENGTH + 1];
+  const char* pointers[PULL_BATCH];
+  size_t count;
+  const char* openHash;  // the open book's, or nullptr
+  bool openAnswered;
+  bool changed;
+  size_t rated;
+};
+
+void takePulled(const char* hash, const uint8_t stars, void* context) {
+  auto* batch = static_cast<PullBatch*>(context);
+  for (size_t i = 0; i < batch->count; ++i) {
+    if (strncasecmp(batch->hashes[i], hash, HASH_LENGTH + 1) != 0) continue;
+    if (batch->openHash != nullptr && strncasecmp(batch->openHash, hash, HASH_LENGTH + 1) == 0) {
+      batch->openAnswered = true;
+    }
+    if (stars > 0) ++batch->rated;
+    const int before = find(*batch->table, batch->hashes[i]);
+    const uint8_t oldStars = before >= 0 ? batch->table->entries[before].stars : 0;
+    if (takeServerRating(*batch->table, batch->hashes[i], 0, stars, batch->records[i]->pathHash)) {
+      batch->changed = true;
+      const int after = find(*batch->table, batch->hashes[i]);
+      const uint8_t newStars = after >= 0 ? batch->table->entries[after].stars : 0;
+      if (newStars != oldStars) {
+        LOG_INF("RATE", "Rating from BookOrbit: %s, %u stars", batch->hashes[i], static_cast<unsigned>(newStars));
+      }
+    }
+    return;
+  }
+}
+
+// BookOrbit's ratings of every hashed Library book, in batches. Sets openAnswered when the
+// server answered for `openHash`. True when every request succeeded.
+bool pullRatings(Table& table, const char* openHash, bool (*stop)(), bool& changed, bool& openAnswered) {
+  size_t count = 0;
+  const auto records = loadHashes(count);
+  if (!records || count == 0) return false;
+  auto batch = makeUniqueNoThrow<PullBatch>();
+  if (!batch) {
+    LOG_ERR("RATE", "OOM: ratings pull batch");
+    return false;
+  }
+  batch->table = &table;
+  batch->openHash = openHash;
+  size_t asked = 0;
+  size_t rated = 0;
+  bool ok = true;
+  const std::string deviceModel = SETTINGS.getEffectiveDeviceName();
+  for (size_t i = 0; i < count && ok;) {
+    batch->count = 0;
+    for (; i < count && batch->count < PULL_BATCH; ++i) {
+      if (isEmptyHash(records[i])) continue;
+      const size_t slot = batch->count++;
+      memcpy(batch->hashes[slot], records[i].hash, HASH_LENGTH);
+      batch->hashes[slot][HASH_LENGTH] = '\0';
+      batch->pointers[slot] = batch->hashes[slot];
+      batch->records[slot] = &records[i];
+    }
+    if (batch->count == 0) break;
+    if (stop && stop()) {
+      ok = false;
+      break;
+    }
+    batch->rated = 0;
+    const auto error =
+        BookOrbitSyncClient::fetchRatings(deviceModel, batch->pointers, batch->count, takePulled, batch.get());
+    if (error != BookOrbitSyncClient::OK) {
+      LOG_INF("RATE", "Ratings not read from BookOrbit (err=%d, http=%d)", static_cast<int>(error),
+              BookOrbitSyncClient::lastHttpCode);
+      ok = false;
+      break;
+    }
+    asked += batch->count;
+    rated += batch->rated;
+  }
+  changed = batch->changed || changed;
+  openAnswered = batch->openAnswered;
+  LOG_INF("RATE", "Ratings from BookOrbit: %u of %u books on the card are rated", static_cast<unsigned>(rated),
+          static_cast<unsigned>(asked));
+  return ok;
 }
 
 }  // namespace
+
+uint64_t pathHashOf(const std::string& path) { return library::clixPathHash(path.data(), path.size()); }
+
+void ListStars::reload() {
+  table = load();
+  shown = 0;
+  if (!table) return;
+  for (size_t i = 0; i < table->count; ++i) shown += table->entries[i].stars > 0 && table->entries[i].pathHash != 0;
+  LOG_INF("RATE", "List stars: %u rated books", static_cast<unsigned>(shown));
+}
+
+void relocate(const std::string& oldPath, const std::string& newPath) {
+  const uint64_t from = pathHashOf(oldPath);
+  const uint64_t to = pathHashOf(newPath);
+  if (from == to) return;
+  if (Storage.exists(PATH)) {
+    auto table = load();
+    bool moved = false;
+    for (size_t i = 0; table && i < table->count; ++i) {
+      if (table->entries[i].pathHash != from) continue;
+      table->entries[i].pathHash = to;
+      moved = true;
+    }
+    if (moved && save(*table)) LOG_INF("RATE", "Rating follows %s -> %s", oldPath.c_str(), newPath.c_str());
+  }
+  size_t count = 0;
+  auto records = loadHashes(count);
+  bool moved = false;
+  for (size_t i = 0; records && i < count; ++i) {
+    if (records[i].pathHash != from) continue;
+    records[i].pathHash = to;
+    moved = true;
+  }
+  if (moved) saveHashes(records.get(), count);
+}
+
+void prepareSync(bool (*stop)()) {
+  if (!BOOKORBIT_STORE.hasCredentials()) return;
+  const unsigned long startMs = millis();
+  // The BookOrbit theme's device scan has just rebuilt the index; otherwise only a stale one is.
+  BookOrbitDeviceScan::refreshLibraryIndex(stop);
+  library::LibraryIndexFile index;
+  if (!index.open(library::libraryIndexPath())) {
+    // No index on the card yet (the Library never opened): build it once, offline.
+    library::invalidateLibraryIndex();
+    BookOrbitDeviceScan::refreshLibraryIndex(stop);
+    if (!index.open(library::libraryIndexPath())) {
+      LOG_INF("RATE", "Book hashes: no Library index");
+      return;
+    }
+  }
+  const uint16_t books = index.bookCount();
+  size_t oldCount = 0;
+  auto old = loadHashes(oldCount);
+  // Sorted by path hash, so each Library book finds its old record in a binary search.
+  if (old) {
+    std::sort(old.get(), old.get() + oldCount,
+              [](const HashRecord& a, const HashRecord& b) { return a.pathHash < b.pathHash; });
+  }
+  auto used = makeUniqueNoThrow<bool[]>(oldCount > 0 ? oldCount : 1);
+  auto fresh = makeUniqueNoThrow<HashRecord[]>(static_cast<size_t>(books) + oldCount + 1);
+  auto checkpoints = makeUniqueNoThrow<uint32_t[]>(library::LibraryIndexFile::FOLDER_CHECKPOINT_COUNT);
+  if (!used || !fresh) {
+    LOG_ERR("RATE", "OOM: book hashes for %u books", static_cast<unsigned>(books));
+    return;
+  }
+  for (size_t i = 0; i < oldCount; ++i) used[i] = false;
+  uint16_t stride = 0;
+  if (checkpoints) index.buildFolderCheckpoints(checkpoints.get(), stride);
+
+  size_t freshCount = 0;
+  size_t hashed = 0;
+  size_t waiting = 0;
+  bool stopped = false;
+  library::ClixRecord record{};
+  std::string path;
+  for (uint16_t ordinal = 0; ordinal < books; ++ordinal) {
+    if (stop && stop()) {
+      stopped = true;
+      break;
+    }
+    uint64_t pathHash = 0;
+    if (!index.readRecord(ordinal, record) || !index.readPathHash(record, pathHash)) continue;
+    const HashRecord key{pathHash, 0, {}};
+    const HashRecord* begin = old.get();
+    const HashRecord* end = old.get() + oldCount;
+    const HashRecord* match =
+        old ? std::lower_bound(begin, end, key,
+                               [](const HashRecord& a, const HashRecord& b) { return a.pathHash < b.pathHash; })
+            : end;
+    if (old && match != end && match->pathHash == pathHash && match->size == record.fileSize) {
+      used[match - begin] = true;
+      fresh[freshCount++] = *match;
+      continue;
+    }
+    if (hashed >= HASHES_PER_SYNC) {
+      ++waiting;
+      continue;
+    }
+    const bool pathRead =
+        checkpoints ? index.readPath(record, path, checkpoints.get(), stride) : index.readPath(record, path);
+    if (!pathRead) continue;
+    HashRecord& out = fresh[freshCount];
+    out.pathHash = pathHash;
+    out.size = record.fileSize;
+    memset(out.hash, '0', sizeof(out.hash));
+    if (FsHelpers::hasEpubExtension(path)) {
+      const std::string hash = KOReaderDocumentId::calculate(path);
+      if (!isHash(hash.c_str(), hash.size())) continue;  // unreadable now: tried again next sync
+      memcpy(out.hash, hash.data(), HASH_LENGTH);
+      ++hashed;
+    }
+    ++freshCount;
+  }
+  // Cut short by a wake: the books not reached keep their old hashes.
+  if (stopped) {
+    for (size_t i = 0; i < oldCount; ++i) {
+      if (!used[i]) fresh[freshCount++] = old[i];
+    }
+  }
+  const bool changed = freshCount != oldCount || hashed > 0;
+  if (changed && !saveHashes(fresh.get(), freshCount)) return;
+  LOG_INF("RATE", "Book hashes: %u books, %u newly hashed, %u for the next sync (%lu ms)",
+          static_cast<unsigned>(freshCount), static_cast<unsigned>(hashed), static_cast<unsigned>(waiting),
+          millis() - startMs);
+
+  // A rated book that moved (Move Finished Books to /Read/, a USB copy): its stars follow it.
+  auto table = load();
+  if (!table) return;
+  bool moved = false;
+  for (size_t i = 0; i < freshCount; ++i) {
+    if (isEmptyHash(fresh[i])) continue;
+    char hash[HASH_LENGTH + 1];
+    memcpy(hash, fresh[i].hash, HASH_LENGTH);
+    hash[HASH_LENGTH] = '\0';
+    const int found = find(*table, hash);
+    if (found >= 0 && table->entries[found].pathHash != fresh[i].pathHash) {
+      table->entries[found].pathHash = fresh[i].pathHash;
+      moved = true;
+    }
+  }
+  if (moved) save(*table);
+}
 
 uint8_t savedStars(const std::string& hash) {
   const auto table = load();
@@ -235,7 +562,7 @@ bool saveStars(const std::string& hash, const std::string& path, const uint8_t s
   if (!table) return false;
   int64_t bookId = 0;
   if (!BookOrbitDownloadIndex::bookIdForPath(path, bookId)) bookId = 0;
-  if (!rate(*table, hash.c_str(), stars, bookId) || !save(*table)) {
+  if (!rate(*table, hash.c_str(), stars, bookId, pathHashOf(path)) || !save(*table)) {
     LOG_ERR("RATE", "Could not save the rating for %s", path.c_str());
     return false;
   }
@@ -253,14 +580,23 @@ void syncWithBookOrbit(const std::string& openBookPath, bool (*stop)()) {
   if (!BOOKORBIT_STORE.hasCredentials()) return;
   auto table = load();
   if (!table) return;
+  const std::string openHash = openBookPath.empty() ? std::string() : KOReaderDocumentId::calculate(openBookPath);
   bool changed = false;
+  bool openAnswered = false;
   {
     // The ratings share one connection; it closes before the catalog's own request below,
     // so two TLS sessions never hold the heap at once.
     BookOrbitSyncClient::Session session;
     changed = sendPending(*table, stop);
+    // Both ways: what was rated in BookOrbit (or cleared there) comes down for every book
+    // on the card. A rating still waiting to be sent stays: it is newer.
+    if (!(stop && stop())) {
+      pullRatings(*table, isHash(openHash.c_str(), openHash.size()) ? openHash.c_str() : nullptr, stop, changed,
+                  openAnswered);
+    }
   }
-  if (!(stop && stop())) changed = pullRating(*table, openBookPath) || changed;
+  // The open book not hashed yet (it came in since): asked about by its BookOrbit id.
+  if (!openAnswered && !(stop && stop())) changed = pullRating(*table, openBookPath) || changed;
   if (changed) save(*table);
 }
 

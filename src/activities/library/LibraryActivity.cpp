@@ -21,6 +21,7 @@
 #include <functional>
 #include <optional>
 
+#include "AppCapabilities.h"
 #include "CrossPointState.h"
 #include "FilenameFontSystem.h"
 #include "activities/home/BookActions.h"
@@ -32,6 +33,7 @@
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "activities/util/OptionSelectionActivity.h"
+#include "components/RatingStarsIcon.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
@@ -98,6 +100,9 @@ void LibraryActivity::onEnter() {
   inputOverflow = false;
   touchTracking = false;
   confirmLongPressCaptured = false;
+#if CROSSINK_APP_BOOK_RATINGS
+  listStars.reload();
+#endif
   PendingOverlayResume resume;
   const bool restoreSyncReturn = APP_STATE.pendingOverlayResume.origin == PendingOverlayOrigin::Library &&
                                  APP_STATE.consumePendingOverlayResume(resume);
@@ -167,6 +172,9 @@ void LibraryActivity::onExit() {
   index.close();
   filterBits.reset();
   filterRanks.reset();
+#if CROSSINK_APP_BOOK_RATINGS
+  listStars.clear();
+#endif
   Activity::onExit();
 }
 
@@ -1135,6 +1143,22 @@ bool LibraryActivity::isFinishedRow(const int row) {
   return finished;
 }
 
+uint8_t LibraryActivity::ratingForRow(const int row) {
+#if CROSSINK_APP_BOOK_RATINGS
+  if (!listStars.any() || rowScratch.path.empty() || !FsHelpers::hasEpubExtension(rowScratch.path)) return 0;
+  // Recent rows carry the full path; index rows have the path hash the ratings keep.
+  if (sort == Sort::RecentlyRead) return listStars.starsForBook(rowScratch.path);
+  library::ClixRecord record{};
+  uint64_t pathHash = 0;
+  const uint16_t ordinal = ordinalForRow(row);
+  if (ordinal == UINT16_MAX || !index.readRecord(ordinal, record) || !index.readPathHash(record, pathHash)) return 0;
+  return listStars.starsFor(pathHash);
+#else
+  (void)row;
+  return 0;
+#endif
+}
+
 void LibraryActivity::resolveRecentBadgeWhileIdle() {
   // The pending mask was produced by the last completed list frame. Work
   // stays on the main task and keeps RenderLock for one book, so folder and
@@ -1213,6 +1237,7 @@ void LibraryActivity::provideRow(void* user, const uint16_t row, fui::ListItem& 
   }
   const UIIcon icon = self->isFinishedRow(row) ? UIIcon::BookCheck : UITheme::getFileIcon(self->rowScratch.path);
   item.icon = listIconFor(icon, 32);
+  item.valueIcon = RatingStarsIcon::forStars(self->ratingForRow(row));
   item.actionValue = static_cast<int16_t>(row);
   if (!SETTINGS.libraryListExpanded) return;
   if (self->sort == Sort::DateAdded) {
@@ -1715,6 +1740,23 @@ void LibraryActivity::promptRemoveBook(const std::string& path, const std::strin
              std::move(handler));
 }
 
+void LibraryActivity::promptRateBook(const RecentBook& book) {
+  openDialog(
+      makeUniqueNoThrow<OptionSelectionActivity>(renderer, mappedInput, "LibraryRateBook", StrId::STR_RATE_BOOK,
+                                                 BookActions::ratingOptions(), BookActions::savedRating(book.path)),
+      [this, book](const ActivityResult& result) {
+        const auto* picked = std::get_if<OptionSelectionResult>(&result.data);
+        if (!result.isCancelled && picked != nullptr) {
+          BookActions::saveRating(renderer, book.path, picked->index);
+          delay(1000);
+#if CROSSINK_APP_BOOK_RATINGS
+          listStars.reload();
+#endif
+        }
+        reloadAfterBookAction();
+      });
+}
+
 void LibraryActivity::showBookActionMenu(const size_t bookIndex, const bool ignoreInitialConfirmRelease) {
   RecentBook book;
   if (!readBook(static_cast<int>(bookIndex), book)) return;
@@ -1742,6 +1784,9 @@ void LibraryActivity::showBookActionMenu(const size_t bookIndex, const bool igno
                }
 
                switch (static_cast<FileBrowserAction>(actionResult->action)) {
+                 case FileBrowserAction::RateBook:
+                   promptRateBook(book);
+                   return;
                  case FileBrowserAction::ToggleBookStatsTracking: {
                    bool enabled = false;
                    if (!BookActions::toggleBookStatsTracking(book.path, enabled)) {

@@ -81,6 +81,9 @@ void EndOfBookOptions::loadOnce(const std::string& currentBookPath) {
       const uint8_t saved = BookRatings::savedStars(bookHash);
       stars.store(saved, std::memory_order_relaxed);
       starsSaved.store(saved > 0, std::memory_order_relaxed);
+      savedValue.store(saved, std::memory_order_relaxed);
+      askKeep.store(saved > 0, std::memory_order_relaxed);
+      ratingKept.store(false, std::memory_order_relaxed);
       LOG_INF("EOB", "Rate this book: %u stars on the card", static_cast<unsigned>(saved));
     }
   }
@@ -158,18 +161,38 @@ int EndOfBookOptions::starsLeft() const {
   return safe.x + (safe.width - width) / 2;
 }
 
+bool EndOfBookOptions::keepingRating() const {
+  const uint8_t saved = savedValue.load(std::memory_order_relaxed);
+  return saved > 0 && stars.load(std::memory_order_relaxed) == saved;
+}
+
 void EndOfBookOptions::saveStars() {
 #if CROSSINK_APP_BOOK_RATINGS
+  askKeep.store(false, std::memory_order_relaxed);
+  if (keepingRating()) {
+    // The rating it already had: kept as it is, nothing to send.
+    ratingKept.store(true, std::memory_order_relaxed);
+    starsSaved.store(true, std::memory_order_relaxed);
+    LOG_INF("EOB", "Rate this book: kept %u stars", static_cast<unsigned>(savedValue.load(std::memory_order_relaxed)));
+    return;
+  }
   const uint8_t picked = stars.load(std::memory_order_relaxed);
-  if (BookRatings::saveStars(bookHash, bookPath, picked)) starsSaved.store(true, std::memory_order_relaxed);
+  if (BookRatings::saveStars(bookHash, bookPath, picked)) {
+    starsSaved.store(true, std::memory_order_relaxed);
+    savedValue.store(picked, std::memory_order_relaxed);
+    ratingKept.store(false, std::memory_order_relaxed);
+  }
 #endif
 }
 
 void EndOfBookOptions::drawStarRow(GfxRenderer& renderer, const Layout& at) const {
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
   const bool saved = starsSaved.load(std::memory_order_relaxed);
-  UITheme::drawCenteredText(renderer, safe, UI_10_FONT_ID, at.ratingLabelY,
-                            saved ? tr(STR_EOB_RATING_SAVED) : tr(STR_EOB_RATE_THIS_BOOK));
+  const char* label = ratingKept.load(std::memory_order_relaxed) ? tr(STR_EOB_RATING_KEPT)
+                      : askKeep.load(std::memory_order_relaxed)  ? tr(STR_EOB_KEEP_RATING)
+                      : saved                                    ? tr(STR_EOB_RATING_SAVED)
+                                                                 : tr(STR_EOB_RATE_THIS_BOOK);
+  UITheme::drawCenteredText(renderer, safe, UI_10_FONT_ID, at.ratingLabelY, label);
   const int size = starSize();
   const int gap = size / 3;
   const int radius = size / 2;
@@ -283,6 +306,9 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
       const int next = std::clamp(current + (more ? 1 : -1), 0, STAR_COUNT);
       stars.store(static_cast<uint8_t>(next), std::memory_order_relaxed);
       starsSaved.store(false, std::memory_order_relaxed);
+      ratingKept.store(false, std::memory_order_relaxed);
+      // Back on the stars it had: the row asks again whether to keep them.
+      askKeep.store(keepingRating(), std::memory_order_relaxed);
       return Action::Redraw;
     }
   }
@@ -365,8 +391,8 @@ void EndOfBookOptions::render(GfxRenderer& renderer, const MappedInputManager& i
 
   const bool onStars = ratingShown && selector.load(std::memory_order_relaxed) < 0;
   const auto labels =
-      onStars ? input.mapLabels(input.withBackArrow(tr(STR_BACK)), tr(STR_SAVE), tr(STR_EOB_FEWER_STARS),
-                                tr(STR_EOB_MORE_STARS))
+      onStars ? input.mapLabels(input.withBackArrow(tr(STR_BACK)), keepingRating() ? tr(STR_KEEP_RATING) : tr(STR_SAVE),
+                                tr(STR_EOB_FEWER_STARS), tr(STR_EOB_MORE_STARS))
               : input.mapLabels(input.withBackArrow(tr(STR_BACK)), tr(STR_OPEN), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }

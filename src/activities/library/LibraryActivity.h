@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 
+#include "AppCapabilities.h"
 #include "LibraryInputBuffer.h"
 #include "RecentBadgeWork.h"
 #include "RecentBooksStore.h"
@@ -16,6 +17,10 @@
 #include "components/OptionPopup.h"
 #include "components/SwipeDeleteRow.h"
 #include "util/ButtonNavigator.h"
+
+#if CROSSINK_APP_BOOK_RATINGS
+#include "network/BookRatings.h"
+#endif
 
 class LibraryActivity final : public Activity {
  public:
@@ -137,6 +142,12 @@ class LibraryActivity final : public Activity {
   // path hash, so cache hits do not read the full path. Any dialog or the
   // frontlight panel clears it because they can change a book's status.
   FinishedBookCache finishedCache;
+#if CROSSINK_APP_BOOK_RATINGS
+  // Every rated book's stars, read once on entry and after Rate Book: drawn in the rows'
+  // value slot.
+  BookRatings::ListStars listStars;
+#endif
+  uint8_t ratingForRow(int row);
   RecentBadgeWork recentBadgeWork;
   uint32_t recentBadgeIdleSince = 0;
   bool isFinishedRow(int row);
@@ -188,5 +199,7 @@ class LibraryActivity final : public Activity {
   void openDialog(std::unique_ptr<Activity>&& activity, ActivityResultHandler handler);
   void promptDeleteBook(const RecentBook& book);
   void promptRemoveBook(const std::string& path, const std::string& title);
+  // Rate Book from the book menu: the star picker, then the list's stars again.
+  void promptRateBook(const RecentBook& book);
   void showBookActionMenu(size_t bookIndex, bool ignoreInitialConfirmRelease = false);
 };

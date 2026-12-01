@@ -57,6 +57,8 @@ FRESH_BOOK = {
     "rating_sent": 72,
     "rating_prefill": 73,
     "dog_ears": 74,
+    "rating_library": 75,
+    "rating_pull": 76,
 }
 
 

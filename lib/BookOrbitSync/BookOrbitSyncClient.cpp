@@ -990,6 +990,86 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::setRating(const int64_t bookId, 
   return SERVER_ERROR;
 }
 
+BookOrbitSyncClient::Error BookOrbitSyncClient::fetchRatings(
+    const std::string& deviceModel, const char* const* hashes, const size_t count,
+    void (*visit)(const char* hash, uint8_t stars, void* context), void* context) {
+  lastHttpCode = 0;
+  lastTransportError = 0;
+  if (!BOOKORBIT_STORE.hasCredentials()) {
+    LOG_DBG("BookOrbit", "No credentials configured");
+    return NO_CREDENTIALS;
+  }
+  if (hashes == nullptr || count == 0 || count > BOOK_STATES_MAX) return JSON_ERROR;
+
+  const std::string url = BOOKORBIT_STORE.getBaseUrl() + "/plugin/book-states";
+  const uint32_t freeHeap = ESP.getFreeHeap();
+  const uint32_t heapFloor = requiredHeapFloor();
+  if (freeHeap < heapFloor) {
+    LOG_ERR("BookOrbit", "Insufficient heap for sync request: %u bytes free (need %u)", freeHeap, heapFloor);
+    return LOW_MEMORY;
+  }
+
+  // See uploadPageStats for why pluginVersion is a literal and the JsonDocument is scoped.
+  JsonBody body;
+  {
+    JsonDocument doc;
+    doc["deviceId"] = deviceId();
+    doc["deviceModel"] = deviceModel;
+    doc["pluginVersion"] = "crossink-bo-1";
+    JsonArray books = doc["books"].to<JsonArray>();
+    // A bare hash: no status, rating or review field, so the server only reads.
+    for (size_t i = 0; i < count; i++) books.add<JsonObject>()["hash"] = hashes[i];
+    if (!body.build(doc)) return LOW_MEMORY;
+  }
+
+#ifdef SIMULATOR
+  HTTPClient http;
+  std::unique_ptr<WiFiClientSecure> secureClient;
+  WiFiClient plainClient;
+
+  if (isHttpsUrl(url)) {
+    secureClient.reset(new WiFiClientSecure);
+    secureClient->setInsecure();
+    http.begin(*secureClient, url.c_str());
+  } else {
+    http.begin(plainClient, url.c_str());
+  }
+  addAuthHeaders(http);
+  http.addHeader("Content-Type", "application/json");
+
+  const int httpCode = http.POST(body.c_str());
+  std::string response = httpCode > 0 ? http.getString().c_str() : "";
+  http.end();
+#else
+  std::string response;
+  const int httpCode = sendBookOrbitRequest("POST", url, &body, response);
+#endif
+  lastHttpCode = httpCode > 0 ? httpCode : 0;
+  lastTransportError = httpCode < 0 ? httpCode : 0;
+  body.release();
+  LOG_DBG("BookOrbit", "Book states response: %d (%u hashes)", httpCode, static_cast<unsigned>(count));
+
+  if (httpCode < 0) return transportFailure();
+  if (httpCode == 401) return AUTH_FAILED;
+  if (httpCode < 200 || httpCode >= 300) return SERVER_ERROR;
+
+  JsonDocument filter;
+  bookOrbitSetFilter(filter, R"({"results":[{"hash":true,"rating":true}]})");
+  JsonDocument doc;
+  if (deserializeJson(doc, response, DeserializationOption::Filter(filter)) != DeserializationError::Ok) {
+    LOG_ERR("BookOrbit", "Failed to parse book states response");
+    return JSON_ERROR;
+  }
+  for (JsonObjectConst result : doc["results"].as<JsonArrayConst>()) {
+    const char* hash = result["hash"] | "";
+    // null (no rating) reads as 0; BookOrbit keeps whole stars, but round a fraction anyway.
+    const float rating = result["rating"] | 0.0f;
+    const uint8_t stars = rating < 0.5f ? 0 : (rating >= 4.5f ? 5 : static_cast<uint8_t>(rating + 0.5f));
+    if (hash[0] != '\0' && visit != nullptr) visit(hash, stars, context);
+  }
+  return OK;
+}
+
 BookOrbitSyncClient::Error BookOrbitSyncClient::completeSweep(const std::string& deviceModel,
                                                               const uint32_t booksMatched,
                                                               const uint32_t pageStatsUploaded,

@@ -150,6 +150,17 @@ class BookOrbitSyncClient {
    */
   static Error setRating(int64_t bookId, uint8_t stars);
 
+  static constexpr size_t BOOK_STATES_MAX = 200;  // server-side cap per request
+
+  /**
+   * This account's ratings of the books with these content hashes (POST /plugin/book-states,
+   * the call BookOrbit's KOReader plugin makes to sync read status and ratings both ways).
+   * Only hashes are sent, so the server changes nothing. visit() is called once per hash the
+   * server knows, with its rating: 1 to 5, or 0 when the book has none.
+   */
+  static Error fetchRatings(const std::string& deviceModel, const char* const* hashes, size_t count,
+                            void (*visit)(const char* hash, uint8_t stars, void* context), void* context);
+
   /**
    * Record a completed sync on the server (POST /plugin/sweeps), the same call BookOrbit's
    * own KOReader plugin makes at the end of a sweep.
