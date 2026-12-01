@@ -337,7 +337,7 @@ Which entries you see depends on your device. Button devices show **Front Button
 - **Front Buttons** (devices with front buttons): **Remap Buttons** and **Remap Buttons (Reader)** let you choose which physical button does what. **Orientation Aware** can make the front buttons follow the screen orientation (**No**, **Nav Buttons**, or **All Buttons**). The other three set what holding a button does while you read:
   - **Long-press** (default **Off**): what holding a page-turn button does - **Chapter Skip** (next or previous chapter), **Change Font Size**, or **Orientation Change**.
   - **Long-press Back** (default **Browse Files**): the action for holding **Back**.
-  - **Long-press Menu** (default **Off**): the action for holding **Confirm** (the menu button). Choose any of the shortcut actions above, such as **Sync Book** or **Library**.
+  - **Long-press Menu** (default **Toggle Bookmark**, so holding Confirm folds or unfolds the page's dog-ear): the action for holding **Confirm** (the menu button). Choose any of the shortcut actions above, such as **Sync Book** or **Library**, or **Off**.
 
 - **Side Buttons**: Assign a **Short-press** and **Long-press** action separately for **Left/Up** and **Right/Down** while reading. Choose page or chapter turns, font-size changes, **Rotate Page CCW**, **Rotate Page CW**, **Rotate Page 180°**, or other shortcuts. Set an action to **Ignore** to leave that press unassigned. **Orientation Aware** and the **Up + Down Combo** shortcut are also here on supported devices. Rotation and font-size actions apply to EPUB and TXT text; they cannot rotate or resize pre-rendered XTC pages.
 
@@ -792,6 +792,8 @@ In EPUB books, open the Reader Menu's **More** tab and select **Select Chapter**
 Bookmarks save your place in an EPUB so you can return to it later.
 
 To add or remove a bookmark: press **Confirm** to open the Reader Menu, open the **Bookmarks** tab, and choose **Add Bookmark** (or **Remove Bookmark** if the page already has one). A short popup confirms the change. You can also assign **Toggle Bookmark** to a button; see [Controls](#363-controls).
+
+A bookmarked page shows a small folded corner (a dog-ear) at its top right, and holding **Confirm** adds or removes the page's bookmark. **Next Dog-Ear** and **Previous Dog-Ear**, beside **View Bookmarks**, jump to the nearest bookmarked page after or before the current one. See [Dog-ears](./reader-features.md#dog-ears).
 
 To go to a bookmark: open the Reader Menu, open the **Bookmarks** tab, choose **View Bookmarks**, select a bookmark, and press **Confirm**. To delete all of a book's bookmarks, choose **Clear Bookmark List** in the same tab; you will be asked to confirm.
 

@@ -735,8 +735,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Image rendering mode in EPUB reader
   uint8_t imageRendering = IMAGES_DISPLAY;
   uint8_t imageGrayscale = 1;
-  // Long-press Confirm (menu button) quick action in reader (0 = off)
-  uint8_t longPressMenuAction = LONG_MENU_OFF;
+  // Long-press Confirm (menu button) quick action in reader. This fork's dog-ears (Phase O2)
+  // make it toggle the page's bookmark by default; settings saved before that are carried
+  // over once from Off (fromJson, "longPressBookmarkDefault").
+  uint8_t longPressMenuAction = LONG_MENU_TOGGLE_BOOKMARK;
   // Long-press Back quick action in reader (defaults to the historical file browser shortcut)
   uint8_t longPressBackAction = LONG_MENU_FILE_BROWSER;
   // Five reusable reader commands and their single owning shortcut. Keep these

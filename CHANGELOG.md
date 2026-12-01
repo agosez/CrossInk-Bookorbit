@@ -30,6 +30,8 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - **Performance Mode** (Settings > System, on by default). The reader no longer slows its processor down after a minute without a button press, so the first page turn or menu after a pause is as quick as the rest. Turn it off to save a little battery.
 - **Instant Wake** (Settings > System > Device, 60 minutes by default). After the reader goes to sleep, it waits in a light sleep for the chosen time, so a Power press brings it back in about a second, in your book or on Home, with the Device PIN first when one is set. Once that time runs out untouched, the sleep finishes as before: Sync on Sleep runs, then deep sleep, and a Power press during that sync still wakes the reader. Choose Off, or 15 to 180 minutes in steps of 15. Shorter times use less battery.
 - **Update popup.** Each sleep sync now also checks quietly for a newer build, after the BookOrbit Home and the device scan and before Download Missing Books. When it finds one, the next time Home shows (never over a book; waking into a book waits until you go Home) a small popup says "New update available! Build N is ready to download and install." **Download** installs it straight away, with no second question; **Later** closes it. It shows once per build and comes back only when an even newer build appears. Settings > System > Check for Updates still works as before.
+- **Rate this book.** With BookOrbit set up, the end-of-book screen of an EPUB shows five stars above the next-book list. Press Up (or Left) from the first row to reach them, Left and Right to pick, Confirm to save; on a touch screen, tap a star. The rating is saved on the card at once and reaches BookOrbit straight away when Wi-Fi is on, otherwise with the next sleep sync. The sleep sync also brings the open book's BookOrbit rating down, so a book you rated there shows its stars. BookOrbit leaves a rating unchanged when the book's rating field is locked in its metadata.
+- **Dog-ears.** A bookmarked page shows a small folded corner at its top right. **Next Dog-Ear** and **Previous Dog-Ear** in the reader menu's Location tab, beside View Bookmarks, jump to the nearest bookmarked page either way.
 
 ### Changed
 
@@ -37,6 +39,7 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - Sync on Sleep no longer leaves a book's position for a manual sync when its rules cannot decide: the newest save wins, comparing BookOrbit's timestamp with the time the reader last moved the position (a new `saved_at.bin` beside the book's progress). A never-synced book with a time missing on one side takes the further position. A position the web reader only re-dated still never pulls the reader back.
 - Sync on Sleep also runs with no book open when the BookOrbit Home theme is in use, so its tile, shelves and stats stay fresh, and when Download Missing Books is on.
 - Joining Wi-Fi at Home sets the clock from the internet each time.
+- Holding Confirm in a book now toggles the page's bookmark by default (Settings > Controls > Front Buttons > Long-press Menu). A reader updated with it set to Off gets the new default once; choosing Off again keeps it.
 - Check for Updates now reads only this repository's releases, never agosez/CrossInk-Bookorbit or upstream CrossInk.
 - The reader is now **Little Library**: the boot screen and the plain built-in sleep screen show that name with an open-book logo instead of CrossInk and its drop. Your own boot and sleep pictures are untouched.
 - Screens that need Wi-Fi reuse a connection that is already up, and joining a saved network no longer shows a "connecting" page.
@@ -66,6 +69,7 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - A damaged recent-books, Wi-Fi or reader state file on the SD card no longer crashes the reader or leaves it restarting at boot. Saved text that is too long or cut short is now rejected, and the reader carries on without that file.
 - Number settings that can go above 127, such as Line Spacing, now wrap back to their lowest value after the highest. Stepping them used to skip past the top and land on a wrong, very low value.
 - A settings file that cannot be opened for saving is now reported in the log.
+- The front Left and Right buttons now move through the end-of-book screen. They used to turn the page on the press instead, so only the side buttons reached the list.
 - Syncing from the reader menu while the chapter is still being laid out, or while later chapters are being prepared, now closes those half-written files first, so the restart that follows cannot leave a damaged chapter cache.
 
 ## [v2.0.0+bookorbit.1] - 2026-11-26

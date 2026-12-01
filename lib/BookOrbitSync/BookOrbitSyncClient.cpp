@@ -928,6 +928,68 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::matchCheck(const std::string& de
   return OK;
 }
 
+BookOrbitSyncClient::Error BookOrbitSyncClient::setRating(const int64_t bookId, const uint8_t stars) {
+  lastHttpCode = 0;
+  lastTransportError = 0;
+  if (!BOOKORBIT_STORE.hasCredentials()) {
+    LOG_DBG("BookOrbit", "No credentials configured");
+    return NO_CREDENTIALS;
+  }
+  if (bookId <= 0 || stars > 5) return JSON_ERROR;
+
+  const std::string url = BOOKORBIT_STORE.getBaseUrl() + "/plugin/catalog/books/" + std::to_string(bookId) + "/rating";
+  const uint32_t freeHeap = ESP.getFreeHeap();
+  const uint32_t heapFloor = requiredHeapFloor();
+  if (freeHeap < heapFloor) {
+    LOG_ERR("BookOrbit", "Insufficient heap for sync request: %u bytes free (need %u)", freeHeap, heapFloor);
+    return LOW_MEMORY;
+  }
+
+  JsonBody body;
+  {
+    JsonDocument doc;
+    if (stars == 0) {
+      doc["rating"] = nullptr;
+    } else {
+      doc["rating"] = stars;
+    }
+    if (!body.build(doc)) return LOW_MEMORY;
+  }
+
+#ifdef SIMULATOR
+  HTTPClient http;
+  std::unique_ptr<WiFiClientSecure> secureClient;
+  WiFiClient plainClient;
+
+  if (isHttpsUrl(url)) {
+    secureClient.reset(new WiFiClientSecure);
+    secureClient->setInsecure();
+    http.begin(*secureClient, url.c_str());
+  } else {
+    http.begin(plainClient, url.c_str());
+  }
+  addAuthHeaders(http);
+  http.addHeader("Content-Type", "application/json");
+
+  const int httpCode = http.PUT(body.c_str());
+  lastHttpCode = httpCode;
+  lastTransportError = (httpCode < 0) ? httpCode : 0;
+  http.end();
+#else
+  std::string response;
+  const int httpCode = sendBookOrbitRequest("PUT", url, &body, response);
+  lastHttpCode = httpCode > 0 ? httpCode : 0;
+  lastTransportError = httpCode < 0 ? httpCode : 0;
+#endif
+  LOG_DBG("BookOrbit", "Rating response: %d (book %lld)", httpCode, static_cast<long long>(bookId));
+
+  if (httpCode < 0) return transportFailure();
+  if (httpCode >= 200 && httpCode < 300) return OK;
+  if (httpCode == 401) return AUTH_FAILED;
+  if (httpCode == 404) return NOT_FOUND;
+  return SERVER_ERROR;
+}
+
 BookOrbitSyncClient::Error BookOrbitSyncClient::completeSweep(const std::string& deviceModel,
                                                               const uint32_t booksMatched,
                                                               const uint32_t pageStatsUploaded,

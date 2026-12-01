@@ -4229,7 +4229,10 @@ void EpubReaderActivity::loop() {
     return;
   }
 
-  const auto side = readerButtonShortcuts.update(mappedInput, mappedInput.buttonSampleTime());
+  // The end-of-book menu reads Left/Right itself (star row, list). A front page turn fires on
+  // the press and suppresses the release, so it would swallow the key the menu waits for.
+  const auto side = endOfBookMenuOpen ? ReaderButtonShortcuts::Result{}
+                                      : readerButtonShortcuts.update(mappedInput, mappedInput.buttonSampleTime());
   if (ReaderButtonShortcuts::shouldConsume(side, mappedInput)) {
     if (side.triggered) {
       if (side.longPress) {
@@ -5320,6 +5323,10 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuAction action, const 
     case EpubReaderMenuAction::PEEK_PAGE_GO:
       peekPageShortcut();
       break;
+    case EpubReaderMenuAction::NEXT_DOG_EAR:
+    case EpubReaderMenuAction::PREVIOUS_DOG_EAR:
+      goToAdjacentDogEar(action == EpubReaderMenuAction::NEXT_DOG_EAR);
+      break;
     case EpubReaderMenuAction::BOOKMARK_TOGGLE: {
       const int bookmarkPageCount = section ? section->estimatedTotalPages() : 0;
       if (activeFootnotePreview || !section || bookmarkPageCount == 0 || section->pageCount == 0) break;
@@ -5373,29 +5380,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuAction action, const 
         if (!result.isCancelled) {
           const auto& bm = std::get<BookmarkResult>(result.data);
           RenderLock lock(*this);
-          clearFootnotePreviewState();
-          if (section && currentSpineIndex == bm.spineIndex) {
-            bool resolved = false;
-            const uint16_t fallbackPage =
-                pageFromStoredProgress(bm.progress, static_cast<uint16_t>(section->estimatedTotalPages()));
-            if (bm.paragraphIndex != UINT16_MAX) {
-              section->currentPage = resolveParagraphJumpPage(*section, bm.paragraphIndex, fallbackPage);
-              resolved = true;
-              LOG_DBG("ERS", "Resolved bookmark paragraph %u to page %d", bm.paragraphIndex, section->currentPage);
-            }
-            if (!resolved) {
-              section->currentPage = fallbackPage;
-            }
-            nextPageNumber = section->currentPage;
-            pendingPercentJump = false;
-            pendingParagraphIndex = UINT16_MAX;
-          } else {
-            currentSpineIndex = bm.spineIndex;
-            pendingSpineProgress = bm.progress;
-            pendingParagraphIndex = bm.paragraphIndex;
-            pendingPercentJump = true;
-            section.reset();
-          }
+          jumpToBookmarkPlace(static_cast<uint16_t>(bm.spineIndex), bm.progress, bm.paragraphIndex);
           armReadingPaceWarmup("bookmark_jump");
           pauseReadingPaceTimer("bookmark_jump");
         } else {
@@ -9469,7 +9454,35 @@ void EpubReaderActivity::drawClippingHighlights(const Page& page, const int font
   });
 }
 
+void EpubReaderActivity::renderDogEar() const {
+  if (activeFootnotePreview || !section) return;
+  const int pageCount = section->estimatedTotalPages() > 0 ? section->estimatedTotalPages() : 1;
+  const float progress =
+      section->estimatedTotalPages() > 0 ? static_cast<float>(section->currentPage) / static_cast<float>(pageCount) : 0;
+  if (!BOOKMARKS.hasBookmarkForPage(static_cast<uint16_t>(currentSpineIndex), progress, pageCount)) return;
+  // The page's top outer corner, folded over: the corner itself in ink (what shows behind the
+  // fold) and the flap in paper with an ink edge, inside the panel's viewable area.
+  int marginTop, marginRight, marginBottom, marginLeft;
+  renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
+  const bool ink = !ReaderUtils::readerDarkModeEnabled();
+  constexpr int size = DogEars::CORNER_SIZE;
+  const int right = renderer.getScreenWidth() - marginRight - 1;
+  const int top = marginTop;
+  const int cornerX[3] = {right - size, right, right};
+  const int cornerY[3] = {top, top, top + size};
+  renderer.fillPolygon(cornerX, cornerY, 3, ink);
+  const int flapX[3] = {right - size, right, right - size};
+  const int flapY[3] = {top, top + size, top + size};
+  renderer.fillPolygon(flapX, flapY, 3, !ink);
+  renderer.drawLine(right - size, top, right, top + size, 2, ink);
+  renderer.drawLine(right - size, top, right - size, top + size, ink);
+  renderer.drawLine(right - size, top + size, right, top + size, ink);
+}
+
 void EpubReaderActivity::renderStatusBar() const {
+  // Every page render draws its status bars here, so the dog-ear goes with them, even when
+  // the bars are hidden.
+  renderDogEar();
   if (!statusBarVisible) {
     return;
   }
@@ -10135,6 +10148,70 @@ bool EpubReaderActivity::saveProgressBeforeRestart() {
 }
 
 // --- This fork's reading features: recap card, Peek Page, Sleep at Chapter End ---
+
+void EpubReaderActivity::jumpToBookmarkPlace(const uint16_t spineIndex, const float progress,
+                                             const uint16_t paragraphIndex) {
+  clearFootnotePreviewState();
+  if (section && currentSpineIndex == spineIndex) {
+    bool resolved = false;
+    const uint16_t fallbackPage =
+        pageFromStoredProgress(progress, static_cast<uint16_t>(section->estimatedTotalPages()));
+    if (paragraphIndex != UINT16_MAX) {
+      section->currentPage = resolveParagraphJumpPage(*section, paragraphIndex, fallbackPage);
+      resolved = true;
+      LOG_DBG("ERS", "Resolved bookmark paragraph %u to page %d", paragraphIndex, section->currentPage);
+    }
+    if (!resolved) {
+      section->currentPage = fallbackPage;
+    }
+    nextPageNumber = section->currentPage;
+    pendingPercentJump = false;
+    pendingParagraphIndex = UINT16_MAX;
+  } else {
+    currentSpineIndex = spineIndex;
+    pendingSpineProgress = progress;
+    pendingParagraphIndex = paragraphIndex;
+    pendingPercentJump = true;
+    section.reset();
+  }
+}
+
+void EpubReaderActivity::goToAdjacentDogEar(const bool forward) {
+  const auto& bookmarks = BOOKMARKS.getBookmarks();
+  int found = -1;
+  {
+    RenderLock lock(*this);
+    if (section && !bookmarks.empty()) {
+      const int pageCount = section->estimatedTotalPages() > 0 ? section->estimatedTotalPages() : 1;
+      const DogEars::Place current{static_cast<uint16_t>(currentSpineIndex),
+                                   static_cast<float>(section->currentPage) / static_cast<float>(pageCount)};
+      // Bookmarks are few (the store caps them); a small heap copy of their places keeps
+      // the search in the pure helper. Fallible: without it there is simply no jump.
+      auto places = makeUniqueNoThrow<DogEars::Place[]>(bookmarks.size());
+      if (places) {
+        for (size_t i = 0; i < bookmarks.size(); ++i) places[i] = {bookmarks[i].spineIndex, bookmarks[i].progress};
+        found =
+            DogEars::adjacent(places.get(), bookmarks.size(), current, 0.5f / static_cast<float>(pageCount), forward);
+      } else {
+        LOG_ERR("ERS", "OOM: %u dog-ear places", static_cast<unsigned>(bookmarks.size()));
+      }
+    }
+    if (found >= 0) {
+      const Bookmark& bookmark = bookmarks[static_cast<size_t>(found)];
+      LOG_INF("ERS", "Dog-ear %s: spine=%u progress=%.3f", forward ? "next" : "previous",
+              static_cast<unsigned>(bookmark.spineIndex), static_cast<double>(bookmark.progress));
+      jumpToBookmarkPlace(bookmark.spineIndex, bookmark.progress, bookmark.paragraphIndex);
+    }
+  }
+  if (found < 0) {
+    LOG_INF("ERS", "Dog-ear %s: none that way", forward ? "next" : "previous");
+    showReaderNotice(StrId::STR_NO_MORE_DOG_EARS);
+  } else {
+    armReadingPaceWarmup("dog_ear_jump");
+    pauseReadingPaceTimer("dog_ear_jump");
+  }
+  requestUpdate();
+}
 
 void EpubReaderActivity::showReaderNotice(const StrId message) {
   readerNotice = message;

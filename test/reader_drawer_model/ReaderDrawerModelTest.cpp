@@ -153,14 +153,17 @@ TEST(ReaderDrawerModel, CatalogOrderAndConditionalRowsMatchTouchDesign) {
   EXPECT_EQ(more.items[5], ReaderDrawerCatalogItem::AutoPageTurn);
 
   const auto& location = complete[static_cast<size_t>(ReaderDrawerTab::Location)];
-  EXPECT_EQ(location.count, 7);
+  EXPECT_EQ(location.count, 9);
   EXPECT_EQ(location.items[0], ReaderDrawerCatalogItem::BookmarkToggle);
   EXPECT_EQ(location.items[1], ReaderDrawerCatalogItem::ViewBookmarks);
-  EXPECT_EQ(location.items[2], ReaderDrawerCatalogItem::DeleteBookmarks);
-  EXPECT_EQ(location.items[3], ReaderDrawerCatalogItem::SaveClipping);
-  EXPECT_EQ(location.items[4], ReaderDrawerCatalogItem::ViewClippings);
-  EXPECT_EQ(location.items[5], ReaderDrawerCatalogItem::Screenshot);
-  EXPECT_EQ(location.items[6], ReaderDrawerCatalogItem::DisplayQr);
+  // This fork's dog-ears sit beside the bookmarks list.
+  EXPECT_EQ(location.items[2], ReaderDrawerCatalogItem::NextDogEar);
+  EXPECT_EQ(location.items[3], ReaderDrawerCatalogItem::PreviousDogEar);
+  EXPECT_EQ(location.items[4], ReaderDrawerCatalogItem::DeleteBookmarks);
+  EXPECT_EQ(location.items[5], ReaderDrawerCatalogItem::SaveClipping);
+  EXPECT_EQ(location.items[6], ReaderDrawerCatalogItem::ViewClippings);
+  EXPECT_EQ(location.items[7], ReaderDrawerCatalogItem::Screenshot);
+  EXPECT_EQ(location.items[8], ReaderDrawerCatalogItem::DisplayQr);
 
   const auto& settings = complete[static_cast<size_t>(ReaderDrawerTab::Settings)];
   EXPECT_EQ(settings.count, 11);
@@ -210,8 +213,8 @@ TEST(ReaderDrawerModel, ButtonDevicesRestoreStatsAndTransfersInTheirTabs) {
   available.hasClippings = true;
   const ReaderDrawerCatalog fullCatalog = makeReaderDrawerCatalog(available);
   const auto& fullLocation = fullCatalog[static_cast<size_t>(ReaderDrawerTab::Location)];
-  EXPECT_EQ(fullLocation.count, 10);
-  EXPECT_EQ(fullLocation.items[5], ReaderDrawerCatalogItem::SyncProgress);
+  EXPECT_EQ(fullLocation.count, 12);
+  EXPECT_EQ(fullLocation.items[7], ReaderDrawerCatalogItem::SyncProgress);
 }
 
 TEST(ReaderDrawerModel, ChangeMaskSeparatesPreviewRelayoutAndOrientation) {
@@ -371,4 +374,18 @@ TEST(ReaderDrawerModelTest, CharacterSpacingReservesPreviewAndUsesSliderInput) {
   EXPECT_TRUE(readerDrawerShowsSamplePreview(ReaderDrawerPane::CharacterSpacing, ReaderDrawerTab::Font,
                                              ReaderDrawerCatalogItem::CharacterSpacing));
   EXPECT_TRUE(readerDrawerSliderPreviewsText(ReaderDrawerPane::CharacterSpacing));
+}
+
+TEST(ReaderDrawerModel, LongestLocationTabFitsTheCatalog) {
+  ReaderDrawerAvailability available{};
+  available.hasBookmarks = true;
+  available.hasClippings = true;
+  available.buttonDevice = true;
+  available.hasBookOrbitSync = true;
+  available.peekPage = true;
+  available.hasPeekPage = true;
+  const ReaderDrawerCatalog catalog = makeReaderDrawerCatalog(available);
+  const auto& location = catalog[static_cast<size_t>(ReaderDrawerTab::Location)];
+  EXPECT_EQ(location.count, 15);
+  EXPECT_LE(location.count, location.items.size());
 }

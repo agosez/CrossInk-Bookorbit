@@ -15,6 +15,12 @@ class MappedInputManager;
 // MAX_SUGGESTIONS sibling books once per reader session, handles the menu input, and
 // draws the end screen. With no suggestions the end screen keeps its historical
 // plain-title look and behavior.
+//
+// An EPUB with BookOrbit set up also gets this fork's "Rate this book" row (spec Phase O1)
+// above the list: five stars, filled from the rating saved on the card. The list's first
+// row stays selected, so Confirm still opens it; the star row is the row before it (Up, or
+// Left). There Left and Right take a star away or add one, and Confirm saves the rating
+// (BookRatings), which BookOrbit gets straight away on Wi-Fi or at the next sleep sync.
 class EndOfBookOptions {
  public:
   // GetNextInSeries: the next book of the series is not on the card; seriesName() and
@@ -79,6 +85,29 @@ class EndOfBookOptions {
   // render() rebuilds the app's interaction table; handleMenuInput() only routes touch
   // snapshots against it while this is true (the two run on different tasks).
   std::atomic<bool> uiReady{false};
+
+  // The star row (Phase O1): shown, the stars picked, and whether they are the saved rating.
+  // selector is -1 while the star row has the focus. The stars are drawn, not text: the UI
+  // fonts carry no star glyph.
+  bool ratingShown = false;
+  std::atomic<uint8_t> stars{0};
+  std::atomic<bool> starsSaved{false};
+  std::string bookPath;
+  std::string bookHash;
+  struct Layout {
+    int titleY;
+    int ratingLabelY;
+    int starsY;
+    int subtitleY;
+    int listTop;
+  };
+  // The end screen's vertical layout, shared by render(), the list and the star row's touch.
+  Layout layout() const;
+  int starSize() const;
+  int starsLeft() const;
+  int nextSelection(int current, bool forward) const;
+  void saveStars();
+  void drawStarRow(GfxRenderer& renderer, const Layout& at) const;
 
   // The first row, before the folder's books, when the book is in a series: the next one
   // on the card, or the offer to get it from BookOrbit.

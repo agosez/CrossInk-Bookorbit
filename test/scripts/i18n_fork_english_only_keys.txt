@@ -53,3 +53,10 @@ STR_BATTERY_MEASURED_SYNCS_FORMAT
 STR_BATTERY_NOT_ENOUGH_DATA
 STR_BATTERY_USE_NOTE
 STR_UPDATE_NOTICE_BUILD_FORMAT  # update popup over Home: the build the sleep sync found
+STR_EOB_RATE_THIS_BOOK  # end-of-book screen: the star row's label
+STR_EOB_RATING_SAVED  # end-of-book screen: the star row's label once saved
+STR_EOB_FEWER_STARS  # end-of-book screen: button hint, one star fewer
+STR_EOB_MORE_STARS  # end-of-book screen: button hint, one star more
+STR_NEXT_DOG_EAR  # reader menu Location tab: jump to the next bookmarked page
+STR_PREVIOUS_DOG_EAR  # reader menu Location tab: jump to the previous bookmarked page
+STR_NO_MORE_DOG_EARS  # toast when no bookmarked page lies that way

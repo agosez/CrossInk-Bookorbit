@@ -618,6 +618,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   }
   doc["quickActionsTrigger"] = quickActionsTrigger;
   doc["bookOrbitShortcutIds"] = BOOKORBIT_SHORTCUT_IDS_CURRENT;
+  doc["longPressBookmarkDefault"] = 1;
   doc["filenameFallbackFont"] = filenameFallbackFont;
   doc["language"] = languageCode;
   doc["languageCacheGeneration"] = languageCacheGeneration;
@@ -1127,6 +1128,15 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
   }
   pluginHubPromptHidden = clamp(doc["pluginHubPromptHidden"] | uint8_t{0}, 2, 0);
 
+  // Dog-ears (Phase O2): long-press Confirm toggles the page's bookmark by default. A file this
+  // firmware line saved before then holds Off, the old default: carry it over once. The marker
+  // keeps a later choice of Off, and files from other firmware keep what they say.
+  if (!importingCrossPoint && doc["longPressBookmarkDefault"].isNull() && !doc["bookOrbitShortcutIds"].isNull() &&
+      longPressMenuAction == LONG_MENU_OFF) {
+    longPressMenuAction = LONG_MENU_TOGGLE_BOOKMARK;
+    LOG_INF("CPS", "Long-press Confirm now toggles the page's bookmark (dog-ears)");
+  }
+  if (doc["longPressBookmarkDefault"].isNull()) needsResave = true;
   if (bookOrbitShortcutsCarried) LOG_INF("CPS", "Carried BookOrbit Sync shortcuts over to their new numbers");
   if ((doc["bookOrbitShortcutIds"] | static_cast<uint8_t>(0)) != BOOKORBIT_SHORTCUT_IDS_CURRENT) needsResave = true;
   if (needsResave) requestResave();

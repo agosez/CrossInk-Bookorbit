@@ -308,6 +308,19 @@ You can:
 - Jump back to saved locations
 - Delete individual bookmarks
 
+### Dog-ears
+
+In this fork a bookmark is a dog-ear. Hold **Confirm** on a page to fold its corner, and
+hold it again to unfold it: a bookmarked page shows a small folded corner at its top
+right, whatever the status bars show. **Next Dog-Ear** and **Previous Dog-Ear**, in the
+Reader Menu's **Location** tab beside **View Bookmarks**, jump to the nearest bookmarked
+page after or before the one you are on; with none that way, a short note says so.
+
+Holding **Confirm** toggles the bookmark by default. To give the hold another action, change
+**Settings > Controls > Front Buttons > Long-press Menu**. A reader updated from an older
+build that had it set to **Off** gets the new default once; choosing **Off** again keeps it
+off.
+
 ## Clippings And Highlights
 
 CrossInk supports EPUB text clippings from the reader. Use **Create Clipping**
@@ -415,6 +428,22 @@ in the **Library** list, so you can see at a glance what you have read.
 
 Marking a book as finished also counts toward your total **Books Read** stat.
 You can mark books as finished from **Browse Files** without opening them.
+
+### Rate This Book
+
+With BookOrbit set up, the end-of-book screen of an EPUB shows **Rate this book** and five
+stars above the list of what to read next. The list's first row stays selected, so Confirm
+still opens it. Press **Up** (or **Left**) from that row to reach the stars, then **Left**
+and **Right** to pick from none to five, and **Confirm** to save. On a touch screen, tap a
+star. The label then reads **Rating saved**.
+
+The rating is saved on the SD card at once, in `.crosspoint/book_ratings.txt`, and goes to
+BookOrbit straight away when Wi-Fi is already on, otherwise with the next sleep sync. No
+stars clears the rating there too. The sleep sync also reads the open book's rating from
+BookOrbit, so a book you rated in BookOrbit shows its stars here; a rating saved on the
+reader and not yet sent wins over BookOrbit's until it goes out. BookOrbit keeps a book's
+rating unchanged when its rating field is locked in the book's metadata, without saying so.
+Ratings need the X4 Classic or another PSRAM board.
 
 Two optional settings in **Settings > System > Files & Cache** tidy up after
 finished books: **Move Finished Books to Read Folder** moves them to `/Read/` on

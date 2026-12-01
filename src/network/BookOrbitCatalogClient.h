@@ -90,6 +90,8 @@ struct BookOrbitBookDetail {
   std::string title;
   std::string author;
   std::vector<BookOrbitCatalogFile> files;
+  // This account's rating of the book, 1 to 5 stars; 0 when it has none.
+  uint8_t rating = 0;
 };
 
 /** Result of a paged book listing request. */

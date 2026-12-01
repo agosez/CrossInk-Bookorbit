@@ -79,6 +79,10 @@
 // beside BookOrbit's work: PSRAM boards.
 #define CROSSINK_APP_SLEEP_UPDATE_CHECK (!FREEINK_MCU_C3)
 
+// Book ratings (spec Phase O1): the end-of-book screen's star row, sent to BookOrbit by the
+// sleep sync (BookRatings). Network work beside BookOrbit's other sync steps: PSRAM boards.
+#define CROSSINK_APP_BOOK_RATINGS (!FREEINK_MCU_C3)
+
 // Instant Wake (Settings > System > Device > Instant Wake): a sleep ends in light sleep for
 // the chosen minutes, so a Power press wakes the running device in place, and only then
 // does it finish the sleep as usual (sleep sync, deep sleep). X4 Classic and its simulator.

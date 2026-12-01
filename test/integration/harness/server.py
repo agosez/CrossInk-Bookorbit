@@ -54,6 +54,9 @@ FRESH_BOOK = {
     "series_first": 58,
     "series_second": 59,
     "instant_wake": 70,
+    "rating_sent": 72,
+    "rating_prefill": 73,
+    "dog_ears": 74,
 }
 
 

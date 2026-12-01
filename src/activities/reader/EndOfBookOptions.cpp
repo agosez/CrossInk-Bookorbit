@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <iterator>
 
+#include "AppCapabilities.h"
 #include "BookOrbitCredentialStore.h"
 #include "CrossPointSettings.h"
 #include "ReaderUtils.h"
@@ -18,6 +19,13 @@
 #include "util/NextBookFinder.h"
 #include "util/SeriesNextFinder.h"
 
+#if CROSSINK_APP_BOOK_RATINGS
+#include <KOReaderDocumentId.h>
+#include <Logging.h>
+
+#include "network/BookRatings.h"
+#endif
+
 namespace fui = freeink::ui;
 
 namespace {
@@ -28,6 +36,13 @@ std::string displayName(const std::string& filename) {
   const auto pos = filename.rfind('.');
   return filename.substr(0, pos);
 }
+
+// A five-pointed star's ten corners around its centre, outer and inner in turn from the top,
+// in thousandths of the outer radius (inner radius 0.382). In flash.
+constexpr int STAR_POINTS = 10;
+constexpr int16_t STAR_X[STAR_POINTS] = {0, 225, 951, 363, 588, 0, -588, -363, -951, -225};
+constexpr int16_t STAR_Y[STAR_POINTS] = {-1000, -309, -309, 118, 809, 382, 809, 118, -309, -309};
+constexpr int STAR_COUNT = 5;
 }  // namespace
 
 EndOfBookOptions::EndOfBookOptions(GfxRenderer& renderer)
@@ -56,8 +71,22 @@ void EndOfBookOptions::loadOnce(const std::string& currentBookPath) {
       seriesRow = SeriesRow::Download;
     }
   }
+#if CROSSINK_APP_BOOK_RATINGS
+  // A book BookOrbit can know: its rating follows its content hash, wherever the file goes.
+  if (FsHelpers::hasEpubExtension(currentBookPath) && BOOKORBIT_STORE.hasCredentials()) {
+    bookHash = KOReaderDocumentId::calculate(currentBookPath);
+    if (BookRatings::isHash(bookHash.c_str(), bookHash.size())) {
+      ratingShown = true;
+      bookPath = currentBookPath;
+      const uint8_t saved = BookRatings::savedStars(bookHash);
+      stars.store(saved, std::memory_order_relaxed);
+      starsSaved.store(saved > 0, std::memory_order_relaxed);
+      LOG_INF("EOB", "Rate this book: %u stars on the card", static_cast<unsigned>(saved));
+    }
+  }
+#endif
   selector.store(0, std::memory_order_relaxed);
-  if (!names.empty() || seriesRow != SeriesRow::None) {
+  if (!names.empty() || seriesRow != SeriesRow::None || ratingShown) {
     rowLabels.reserve(names.size() + 2);
     if (seriesRow == SeriesRow::OnCard) {
       const std::string title =
@@ -88,7 +117,91 @@ void EndOfBookOptions::loadOnce(const std::string& currentBookPath) {
 
 bool EndOfBookOptions::loaded() const { return isLoaded.load(std::memory_order_acquire); }
 
-bool EndOfBookOptions::menuActive() const { return loaded() && (!names.empty() || seriesRow != SeriesRow::None); }
+bool EndOfBookOptions::menuActive() const {
+  return loaded() && (!names.empty() || seriesRow != SeriesRow::None || ratingShown);
+}
+
+int EndOfBookOptions::nextSelection(const int current, const bool forward) const {
+  // The star row is the position before the list's first row; the cycle wraps both ways.
+  const int first = ratingShown ? -1 : 0;
+  const int last = static_cast<int>(rowCount) - 1;
+  if (forward) return current >= last ? first : current + 1;
+  return current <= first ? last : current - 1;
+}
+
+EndOfBookOptions::Layout EndOfBookOptions::layout() const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  Layout at{};
+  at.titleY = safe.y + safe.height / 8;
+  int below = at.titleY + renderer.getLineHeight(UI_12_FONT_ID) + metrics.verticalSpacing;
+  if (ratingShown) {
+    at.ratingLabelY = below + metrics.verticalSpacing;
+    at.starsY = at.ratingLabelY + renderer.getLineHeight(UI_10_FONT_ID) + metrics.verticalSpacing;
+    below = at.starsY + starSize() + metrics.verticalSpacing * 3;
+  }
+  at.subtitleY = below;
+  at.listTop = at.subtitleY + renderer.getLineHeight(UI_10_FONT_ID) + metrics.verticalSpacing * 2;
+  return at;
+}
+
+int EndOfBookOptions::starSize() const {
+  // About two text lines tall: big enough to count at a glance on the panel.
+  return std::max(20, renderer.getLineHeight(UI_12_FONT_ID) * 3 / 2);
+}
+
+int EndOfBookOptions::starsLeft() const {
+  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  const int size = starSize();
+  const int gap = size / 3;
+  const int width = STAR_COUNT * size + (STAR_COUNT - 1) * gap;
+  return safe.x + (safe.width - width) / 2;
+}
+
+void EndOfBookOptions::saveStars() {
+#if CROSSINK_APP_BOOK_RATINGS
+  const uint8_t picked = stars.load(std::memory_order_relaxed);
+  if (BookRatings::saveStars(bookHash, bookPath, picked)) starsSaved.store(true, std::memory_order_relaxed);
+#endif
+}
+
+void EndOfBookOptions::drawStarRow(GfxRenderer& renderer, const Layout& at) const {
+  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  const bool saved = starsSaved.load(std::memory_order_relaxed);
+  UITheme::drawCenteredText(renderer, safe, UI_10_FONT_ID, at.ratingLabelY,
+                            saved ? tr(STR_EOB_RATING_SAVED) : tr(STR_EOB_RATE_THIS_BOOK));
+  const int size = starSize();
+  const int gap = size / 3;
+  const int radius = size / 2;
+  const int left = starsLeft();
+  const uint8_t filled = stars.load(std::memory_order_relaxed);
+  for (int star = 0; star < STAR_COUNT; ++star) {
+    const int centreX = left + star * (size + gap) + radius;
+    const int centreY = at.starsY + radius + radius / 10;  // the star's points sit low; centre it
+    int xs[STAR_POINTS];
+    int ys[STAR_POINTS];
+    for (int i = 0; i < STAR_POINTS; ++i) {
+      xs[i] = centreX + STAR_X[i] * radius / 1000;
+      ys[i] = centreY + STAR_Y[i] * radius / 1000;
+    }
+    if (star < filled) {
+      renderer.fillPolygon(xs, ys, STAR_POINTS, true);
+    } else {
+      for (int i = 0; i < STAR_POINTS; ++i) {
+        const int next = (i + 1) % STAR_POINTS;
+        renderer.drawLine(xs[i], ys[i], xs[next], ys[next], 2, true);
+      }
+    }
+  }
+  if (selector.load(std::memory_order_relaxed) < 0) {
+    // The star row has the focus: a frame around the label and the stars.
+    const int pad = std::max(4, gap / 2);
+    const int width = STAR_COUNT * size + (STAR_COUNT - 1) * gap;
+    const int top = at.ratingLabelY - pad;
+    const int height = at.starsY + size - at.ratingLabelY + pad * 2;
+    renderer.drawRoundedRect(left - pad * 2, top, width + pad * 4, height, 2, pad, true);
+  }
+}
 
 std::string EndOfBookOptions::fullPathOf(const std::string& name) const {
   return folder == "/" ? "/" + name : folder + "/" + name;
@@ -129,6 +242,22 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
   // route the snapshot and consume the dispatched row from the returned event.
   if (uiReady.load(std::memory_order_acquire)) {
     const fui::InputSnapshot snap = touchSnapshotFrom(input);
+    if (ratingShown && snap.touchReleased) {
+      // A tap on a star rates the book with that many stars at once.
+      const Layout at = layout();
+      const int size = starSize();
+      const int gap = size / 3;
+      const int left = starsLeft();
+      if (snap.touchY >= at.starsY && snap.touchY < at.starsY + size && snap.touchX >= left) {
+        const int star = (snap.touchX - left) / (size + gap);
+        if (star < STAR_COUNT && (snap.touchX - left) % (size + gap) < size) {
+          selector.store(-1, std::memory_order_relaxed);
+          stars.store(static_cast<uint8_t>(star + 1), std::memory_order_relaxed);
+          saveStars();
+          return Action::Redraw;
+        }
+      }
+    }
     if (snap.touchPressed || snap.touchReleased) {
       const auto event = app.route(snap);
       if (event.action == ACTION_ROW && event.value >= 0 && event.value < static_cast<int16_t>(rowCount)) {
@@ -141,6 +270,22 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
   }
 
   const int selectedIndex = selector.load(std::memory_order_relaxed);
+  if (ratingShown && selectedIndex < 0) {
+    // The star row: Left and Right pick, Confirm saves.
+    if (input.wasReleased(MappedInputManager::Button::Confirm)) {
+      saveStars();
+      return Action::Redraw;
+    }
+    const bool more = input.wasReleased(MappedInputManager::Button::Right);
+    if (more || input.wasReleased(MappedInputManager::Button::Left)) {
+      // 0 to 5: no star is "no rating", which saving clears on BookOrbit too.
+      const int current = stars.load(std::memory_order_relaxed);
+      const int next = std::clamp(current + (more ? 1 : -1), 0, STAR_COUNT);
+      stars.store(static_cast<uint8_t>(next), std::memory_order_relaxed);
+      starsSaved.store(false, std::memory_order_relaxed);
+      return Action::Redraw;
+    }
+  }
   if (input.wasReleased(MappedInputManager::Button::Confirm)) {
     return rowAction(static_cast<size_t>(std::max(selectedIndex, 0)), openPath);
   }
@@ -151,16 +296,14 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
     return Action::LastPage;
   }
 
-  // Suggestions are a menu: use spatial directions rather than reader page-turn actions.
-  const int itemCount = static_cast<int>(rowCount);  // the series row, the folder's books, "Home"
+  // Suggestions are a menu: use spatial directions rather than reader page-turn actions. The
+  // rows are the star row (when shown), the series row, the folder's books and "Home".
   if (input.wasReleased(MappedInputManager::Button::Up) || input.wasReleased(MappedInputManager::Button::Left)) {
-    selector.store(ButtonNavigator::previousIndex(selectedIndex, itemCount),
-                   std::memory_order_relaxed);  // wraps to the bottom
+    selector.store(nextSelection(selectedIndex, false), std::memory_order_relaxed);  // wraps to the bottom
     return Action::Redraw;
   }
   if (input.wasReleased(MappedInputManager::Button::Down) || input.wasReleased(MappedInputManager::Button::Right)) {
-    selector.store(ButtonNavigator::nextIndex(selectedIndex, itemCount),
-                   std::memory_order_relaxed);  // wraps to the top
+    selector.store(nextSelection(selectedIndex, true), std::memory_order_relaxed);  // wraps to the top
     return Action::Redraw;
   }
   return Action::None;
@@ -172,12 +315,10 @@ void EndOfBookOptions::listScreen(UiApp::ScreenType& screen, void* user) {
 
 void EndOfBookOptions::buildListScreen(UiApp::ScreenType& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  // Same layout math as render(): the list band starts under the title/subtitle it
-  // draws, and stops above the button hints (the safe-area bottom edge).
+  // Same layout math as render(): the list band starts under the title, star row and
+  // subtitle it draws, and stops above the button hints (the safe-area bottom edge).
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  const int titleY = safe.y + safe.height / 8;
-  const int subtitleY = titleY + renderer.getLineHeight(UI_12_FONT_ID) + metrics.verticalSpacing;
-  const int listTop = subtitleY + renderer.getLineHeight(UI_10_FONT_ID) + metrics.verticalSpacing * 2;
+  const int listTop = layout().listTop;
   setUiContentMargin(
       screen, renderer,
       fui::Insets{static_cast<int16_t>(listTop),
@@ -195,8 +336,6 @@ void EndOfBookOptions::buildListScreen(UiApp::ScreenType& screen) {
 }
 
 void EndOfBookOptions::render(GfxRenderer& renderer, const MappedInputManager& input) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-
   if (!menuActive()) {
     // No suggestions: the historical plain end screen. 3/8 of the screen height matches
     // the previous fixed position on the 480x800 panel and scales to other resolutions.
@@ -211,11 +350,11 @@ void EndOfBookOptions::render(GfxRenderer& renderer, const MappedInputManager& i
   // positions derive from the safe-area height and font line heights so other panel
   // resolutions scale (review request on #2532).
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  const int titleY = safe.y + safe.height / 8;
-  const int subtitleY = titleY + renderer.getLineHeight(UI_12_FONT_ID) + metrics.verticalSpacing;
+  const Layout at = layout();
 
-  UITheme::drawCenteredText(renderer, safe, UI_12_FONT_ID, titleY, tr(STR_END_OF_BOOK), true, EpdFontFamily::BOLD);
-  UITheme::drawCenteredText(renderer, safe, UI_10_FONT_ID, subtitleY, tr(STR_EOB_CONTINUE_WITH));
+  UITheme::drawCenteredText(renderer, safe, UI_12_FONT_ID, at.titleY, tr(STR_END_OF_BOOK), true, EpdFontFamily::BOLD);
+  if (ratingShown) drawStarRow(renderer, at);
+  UITheme::drawCenteredText(renderer, safe, UI_10_FONT_ID, at.subtitleY, tr(STR_EOB_CONTINUE_WITH));
 
   // The list renders through the FreeInkApp so its rows register touch hit rects. The
   // orientation can have changed since construction (reader menu rotate), so re-derive
@@ -224,7 +363,10 @@ void EndOfBookOptions::render(GfxRenderer& renderer, const MappedInputManager& i
   renderUiApp(app, uiTarget);
   uiReady.store(true, std::memory_order_release);
 
+  const bool onStars = ratingShown && selector.load(std::memory_order_relaxed) < 0;
   const auto labels =
-      input.mapLabels(input.withBackArrow(tr(STR_BACK)), tr(STR_OPEN), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+      onStars ? input.mapLabels(input.withBackArrow(tr(STR_BACK)), tr(STR_SAVE), tr(STR_EOB_FEWER_STARS),
+                                tr(STR_EOB_MORE_STARS))
+              : input.mapLabels(input.withBackArrow(tr(STR_BACK)), tr(STR_OPEN), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }

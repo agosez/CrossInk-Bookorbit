@@ -47,6 +47,7 @@
 #include "components/themes/bookorbit/BookOrbitHomeLayout.h"
 #include "fontIds.h"
 #include "network/BookOrbitAutoDownload.h"
+#include "network/BookRatings.h"
 #include "network/SavedWifiConnect.h"
 #include "network/UpdateNotice.h"
 #include "util/BookContentId.h"
@@ -327,6 +328,13 @@ void BookOrbitSyncActivity::runSleepSync() {
   // The other recent books' positions, before the Home draws their progress.
   if (wifiConnectedForSleepSync && !sleepSyncWakeRequested()) {
     BookOrbitRecentBooksSync::syncRecentBooks(renderer, epubPath, &sleepSyncWakeRequested);
+  }
+#endif
+#if CROSSINK_APP_BOOK_RATINGS
+  // Ratings from the end-of-book screen, and the open book's BookOrbit rating for its end
+  // screen: with the books' own work, before the Home refresh.
+  if (wifiConnectedForSleepSync && !sleepSyncWakeRequested()) {
+    BookRatings::syncWithBookOrbit(epubPath, &sleepSyncWakeRequested);
   }
 #endif
   // The BookOrbit Home draws from what this boot's network leaves behind. Each step is

@@ -581,13 +581,16 @@ bool BookOrbitCatalogClient::fetchBookDetail(const int64_t bookId, BookOrbitBook
                           "?deviceId=" + BookOrbitSyncClient::deviceId();
   JsonDocument filter;
   bookOrbitSetFilter(filter,
-                     R"({"id":true,"title":true,"authors":true,"files":[{"id":true,"format":true,"sizeBytes":true,)"
-                     R"("devicePath":true,"downloadVariant":true}]})");
+                     R"({"id":true,"title":true,"authors":true,"rating":true,"files":[{"id":true,"format":true,)"
+                     R"("sizeBytes":true,"devicePath":true,"downloadVariant":true}]})");
   JsonDocument doc;
   if (!fetchJson(url, filter, doc)) return false;
 
   outDetail.id = doc["id"] | bookId;
   outDetail.title = std::string(doc["title"] | "");
+  // null when unrated; a server with half stars rounds to the nearest whole one.
+  const float rating = doc["rating"] | 0.0f;
+  outDetail.rating = rating < 0.5f ? 0 : (rating >= 4.5f ? 5 : static_cast<uint8_t>(rating + 0.5f));
   JsonArrayConst authors = doc["authors"].as<JsonArrayConst>();
   if (!authors.isNull() && authors.size() > 0) {
     outDetail.author = std::string(authors[0].as<const char*>() ? authors[0].as<const char*>() : "");

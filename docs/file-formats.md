@@ -1519,6 +1519,29 @@ A check that finds nothing newer deletes the file; a failed check leaves it alon
 resets line 2 to `0`. The popup also stays hidden when the running firmware is already that
 build or newer. Deleting the file only means the popup may show again after the next check.
 
+## `/.crosspoint/book_ratings.txt`
+
+Book ratings from the end-of-book screen (PSRAM boards, `CROSSINK_APP_BOOK_RATINGS`). Text, one
+line per book, oldest first:
+
+```
+0123456789abcdef0123456789abcdef 4 1 0
+fedcba9876543210fedcba9876543210 3 0 1287
+```
+
+- the book's KOReader partial MD5 (32 hex digits), so a rating follows the book when the file
+  moves or is renamed
+- stars, `0` to `5` (`0`: no rating)
+- `1` while BookOrbit has not taken the rating yet, else `0`
+- BookOrbit's book id, `0` until the download index or a match check names it
+
+Saving a rating writes its line last with the flag `1`. The sleep sync sends every line with the
+flag set (`PUT /plugin/catalog/books/:id/rating`), clears the flag on success, and resets the id
+to `0` when the server no longer has that book. It then reads the open book's rating from
+BookOrbit and keeps it unless the line still waits to be sent. At most 64 lines are kept; past
+that, the oldest sent line goes. The file is written to `book_ratings.tmp` and renamed. Deleting
+it forgets the ratings on the reader only.
+
 ## `/.crosspoint/battery_usage.bin`
 
 Battery Use (Settings > System > Device > Battery Use). The reader records an event when it

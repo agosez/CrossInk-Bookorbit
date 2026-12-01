@@ -39,6 +39,9 @@ enum class EpubReaderMenuAction : uint8_t {
   // This fork's Peek Page: pin or unpin the current page, and jump to the pinned one.
   PEEK_PAGE_TOGGLE,
   PEEK_PAGE_GO,
+  // This fork's dog-ears: jump to the next or previous bookmarked page.
+  NEXT_DOG_EAR,
+  PREVIOUS_DOG_EAR,
 };
 
 enum class ReaderDrawerTab : uint8_t { Font = 0, Layout = 1, More = 2, Location = 3, Settings = 4, Count };
@@ -166,6 +169,9 @@ enum class ReaderDrawerCatalogItem : uint8_t {
   PeekPagePin,
   PeekPageGo,
   SleepAtChapterEnd,
+  // This fork's dog-ears (Location), beside the bookmarks list.
+  NextDogEar,
+  PreviousDogEar,
 };
 
 struct ReaderDrawerAvailability {
@@ -190,7 +196,8 @@ struct ReaderDrawerAvailability {
 };
 
 struct ReaderDrawerTabCatalog {
-  std::array<ReaderDrawerCatalogItem, 14> items{};
+  // Location is the longest tab: up to 15 rows with every feature on.
+  std::array<ReaderDrawerCatalogItem, 16> items{};
   uint8_t count = 0;
 
   constexpr void add(const ReaderDrawerCatalogItem item) { items[count++] = item; }
@@ -245,6 +252,8 @@ constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailabi
   location.add(ReaderDrawerCatalogItem::BookmarkToggle);
   if (available.hasBookmarks) {
     location.add(ReaderDrawerCatalogItem::ViewBookmarks);
+    location.add(ReaderDrawerCatalogItem::NextDogEar);
+    location.add(ReaderDrawerCatalogItem::PreviousDogEar);
     location.add(ReaderDrawerCatalogItem::DeleteBookmarks);
   }
   if (available.peekPage) {

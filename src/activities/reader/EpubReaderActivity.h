@@ -25,6 +25,7 @@
 #include "BookmarkStore.h"
 #include "DailyReadingStats.h"
 #include "DeferredGrayscale.h"
+#include "DogEars.h"
 #include "EndOfBookOptions.h"
 #include "EpubLinkReturnState.h"
 #include "EpubReaderMenuModel.h"
@@ -467,6 +468,12 @@ class EpubReaderActivity final : public Activity {
   void releaseGrayscaleStripScratch(bool force = false);
   void drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
   void renderStatusBar() const;
+  // Dog-ears (Phase O2): the folded top corner of a bookmarked page, drawn with the page.
+  void renderDogEar() const;
+  // Moves to a bookmark's page, as the bookmark list does. Caller holds the RenderLock.
+  void jumpToBookmarkPlace(uint16_t spineIndex, float progress, uint16_t paragraphIndex);
+  // Next / Previous Dog-Ear in the reader menu: the nearest bookmarked page that way.
+  void goToAdjacentDogEar(bool forward);
   void refreshChapterGroupEstimate(uint16_t viewportWidth, uint16_t viewportHeight);
   bool resolveChapterGroupPageProgress(int& currentPage, int& pageCount, float& chapterProgress,
                                        bool& pageCountEstimated) const;
