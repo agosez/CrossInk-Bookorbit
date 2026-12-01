@@ -243,7 +243,8 @@ device model and build.
   - "BookOrbit" - Home as pages of tiles, modeled on BookOrbit's dashboard: the
     current book, streak, week and other books being read, then the catalog's
     shelves, then your reading statistics. It works from the SD card and never
-    waits on the network. See **[BookOrbit Home](./reader-features.md#bookorbit-home)**.
+    waits on the network. Its pages can be rearranged from the menu's **Customize**
+    or the web portal. See **[BookOrbit Home](./bookorbit-home.md)**.
 
   Themes that show reading stats hide those stats while **Track Reading Stats** is off.
 

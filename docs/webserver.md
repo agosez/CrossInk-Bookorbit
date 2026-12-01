@@ -176,7 +176,7 @@ three pages without your layouts; nothing changes on the reader until you save.
 again when the reader has joined a Wi-Fi network. Beside the page, the reader draws
 a preview with its own data, a little after each change. **Save** writes everything
 at once; Home shows it the next time it opens. See
-[BookOrbit Home](./reader-features.md#bookorbit-home).
+[BookOrbit Home](./bookorbit-home.md#customizing-from-the-web-portal).
 
 ## Security Notes
 
