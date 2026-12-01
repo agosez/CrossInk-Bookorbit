@@ -233,8 +233,9 @@ inline bool takeServerRating(Table& table, const char* hash, const int64_t bookI
 // The stars a list shows for the book at this path hash (0: none, or not rated).
 inline uint8_t starsForPath(const Table& table, const uint64_t pathHash) {
   if (pathHash == 0) return 0;
-  for (size_t i = 0; i < table.count; ++i) {
-    if (table.entries[i].pathHash == pathHash) return table.entries[i].stars;
+  // Newest first: a book replaced at the same path keeps its old entry until it ages out.
+  for (size_t i = table.count; i > 0; --i) {
+    if (table.entries[i - 1].pathHash == pathHash) return table.entries[i - 1].stars;
   }
   return 0;
 }

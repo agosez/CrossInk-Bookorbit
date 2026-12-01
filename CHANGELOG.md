@@ -71,6 +71,7 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 
 ### Fixed
 
+- Rated books now show their stars in the Library. A rating given before the update (on the end-of-book screen) did not know where its book sits on the card, so the Library could not place it. Opening the Library now finds those books among your recently opened ones (any others at the next sleep sync), remembers where they are, and shows their stars from then on. The Library's cover view (Recently Opened as a grid) also shows a rated book's stars on a small white tag at the foot of its cover.
 - Books copied to the card by hand, such as fresh BookOrbit downloads put back after deleting everything, are recognised again by the sleep sync and the Home tile's card scan. They used to show as deleted and not downloaded: a book at a path the reader had seen before, with a new size, was never checked again. Every sleep sync now rebuilds the Library index and checks every book the download list does not already hold at its current size.
 - A damaged recent-books, Wi-Fi or reader state file on the SD card no longer crashes the reader or leaves it restarting at boot. Saved text that is too long or cut short is now rejected, and the reader carries on without that file.
 - Number settings that can go above 127, such as Line Spacing, now wrap back to their lowest value after the highest. Stepping them used to skip past the top and land on a wrong, very low value.

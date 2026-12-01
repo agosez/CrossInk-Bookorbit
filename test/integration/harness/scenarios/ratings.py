@@ -172,6 +172,33 @@ def scenario_book_rated_from_library_menu() -> None:
 
 
 @needs(*PSRAM_SIM_ENVS)
+def scenario_older_rating_shows_in_the_library() -> None:
+    """A rating saved before the lists showed stars names no place on the card. Opening the
+    Library finds its book among the recently opened ones by content, records the place, and
+    shows the stars; the next opening reads them straight from the file."""
+    manifest, library = load_seed()
+    book = library[FRESH_BOOK["rating_library"]]
+    sim_path = f"/books/{Path(book['file']).name}"
+    with sd_card(manifest) as fs:
+        fs.place(LIBRARY / book["file"], sim_path)
+        fs.write_recent_books([sim_path])
+        (fs.crosspoint / RATINGS_FILE).write_text(f"{book['hash']} 3 0 0\n")
+        fs.update_settings(shortPwrBtn=SHORT_PWRBTN_LIBRARY)  # the Library opens on Recently Opened
+        script = "5000:POWER:120;8000:QUIT"
+        output = run_simulator(fs, script, choice="none", timeout_s=RUN_TIMEOUT_S)
+        assert "List stars: found 1 rated books by their content" in output, \
+            f"the Library did not place the older rating:\n{output[-3000:]}"
+        assert "List stars: 1 rated books" in output, f"the Library shows no stars:\n{output[-3000:]}"
+        line = ratings_line(fs, book["hash"])
+        assert line is not None and line.split()[1] == "3" and line.split()[-1] == path_hash(sim_path), \
+            f"the rating does not name the book's place: {line!r}"
+
+        output = run_simulator(fs, script, choice="none", timeout_s=RUN_TIMEOUT_S)
+        assert "found 1 rated books" not in output and "List stars: 1 rated books" in output, \
+            f"the place was not kept:\n{output[-3000:]}"
+
+
+@needs(*PSRAM_SIM_ENVS)
 def scenario_ratings_pulled_for_books_on_the_card() -> None:
     """A book on the card, never opened, rated in BookOrbit: the sleep sync hashes the
     Library's books offline and brings their BookOrbit ratings down, so the Library shows

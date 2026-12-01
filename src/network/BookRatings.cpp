@@ -22,6 +22,7 @@
 #include "BookOrbitDeviceScan.h"
 #include "BookOrbitDownloadIndex.h"
 #include "CrossPointSettings.h"
+#include "RecentBooksStore.h"
 #include "network/BookOrbitCatalogClient.h"
 
 namespace BookRatings {
@@ -409,10 +410,76 @@ bool pullRatings(Table& table, const char* openHash, bool (*stop)(), bool& chang
 
 uint64_t pathHashOf(const std::string& path) { return library::clixPathHash(path.data(), path.size()); }
 
+namespace {
+
+// Recently opened books already hashed this boot, so a list screen hashes each one once.
+// Sized to the recent-books list; DRAM, since the whole set is 144 bytes.
+uint64_t hashedRecents[RecentBooksStore::MAX_RECENT_BOOKS];
+size_t hashedRecentCount = 0;
+
+bool recentHashedThisBoot(const uint64_t pathHash) {
+  for (size_t i = 0; i < hashedRecentCount; ++i) {
+    if (hashedRecents[i] == pathHash) return true;
+  }
+  return false;
+}
+
+bool tableHasPath(const Table& table, const uint64_t pathHash) {
+  for (size_t i = 0; i < table.count; ++i) {
+    if (table.entries[i].pathHash == pathHash) return true;
+  }
+  return false;
+}
+
+// A rated entry with no path hash (rated on the end screen before lists showed stars, or
+// pulled before its book was hashed) cannot be placed in a list. Find its book by content
+// hash: in the sleep sync's hash file first, then among the recently opened books (each about
+// 12 small reads, at most once per boot). Returns how many it placed.
+size_t placeUnplacedRatings(Table& table) {
+  size_t missing = 0;
+  for (size_t i = 0; i < table.count; ++i) missing += table.entries[i].stars > 0 && table.entries[i].pathHash == 0;
+  if (missing == 0) return 0;
+  size_t placed = 0;
+  size_t count = 0;
+  const auto records = loadHashes(count);
+  for (size_t i = 0; records && i < count && placed < missing; ++i) {
+    if (isEmptyHash(records[i])) continue;
+    char hash[HASH_LENGTH + 1];
+    memcpy(hash, records[i].hash, HASH_LENGTH);
+    hash[HASH_LENGTH] = '\0';
+    const int found = find(table, hash);
+    if (found < 0 || table.entries[found].pathHash != 0) continue;
+    table.entries[found].pathHash = records[i].pathHash;
+    ++placed;
+  }
+  const auto& recents = RECENT_BOOKS.getBooks();
+  for (size_t r = 0; r < recents.size() && placed < missing; ++r) {
+    const std::string& path = recents[r].path;
+    if (!FsHelpers::hasEpubExtension(path)) continue;
+    const uint64_t pathHash = pathHashOf(path);
+    if (tableHasPath(table, pathHash) || recentHashedThisBoot(pathHash)) continue;
+    if (hashedRecentCount < RecentBooksStore::MAX_RECENT_BOOKS) hashedRecents[hashedRecentCount++] = pathHash;
+    const std::string hash = KOReaderDocumentId::calculate(path);
+    if (!isHash(hash.c_str(), hash.size())) continue;
+    const int found = find(table, hash.c_str());
+    if (found < 0 || table.entries[found].pathHash != 0) continue;
+    table.entries[found].pathHash = pathHash;
+    ++placed;
+  }
+  return placed;
+}
+
+}  // namespace
+
 void ListStars::reload() {
   table = load();
   shown = 0;
   if (!table) return;
+  const size_t placed = placeUnplacedRatings(*table);
+  if (placed > 0) {
+    LOG_INF("RATE", "List stars: found %u rated books by their content", static_cast<unsigned>(placed));
+    save(*table);
+  }
   for (size_t i = 0; i < table->count; ++i) shown += table->entries[i].stars > 0 && table->entries[i].pathHash != 0;
   LOG_INF("RATE", "List stars: %u rated books", static_cast<unsigned>(shown));
 }

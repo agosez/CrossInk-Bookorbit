@@ -1567,6 +1567,22 @@ void LibraryActivity::buildGrid(UiApp::ScreenType& screen) {
     }
     renderer.maskRoundedRectOutsideCorners(x, y, coverWidth, coverHeight, GRID_COVER_CORNER_RADIUS, Color::White);
     renderer.drawRoundedRect(x, y, coverWidth, coverHeight, 2, GRID_COVER_CORNER_RADIUS, true);
+    // A rated book's stars sit on a small white pill at the foot of its cover.
+    const fui::BitmapRef* stars = available ? RatingStarsIcon::forStars(ratingForRow(row)) : nullptr;
+    if (stars) {
+      constexpr int16_t pad = 3;
+      const int16_t pillWidth = static_cast<int16_t>(stars->width + 2 * pad);
+      const int16_t pillHeight = static_cast<int16_t>(stars->height + 2 * pad);
+      if (pillWidth <= coverWidth - 2 * pad && pillHeight <= coverHeight / 3) {
+        const int16_t pillX = static_cast<int16_t>(x + (coverWidth - pillWidth) / 2);
+        const int16_t pillY = static_cast<int16_t>(y + coverHeight - pillHeight - 2 * pad);
+        renderer.fillRoundedRect(pillX, pillY, pillWidth, pillHeight, pillHeight / 2, Color::White);
+        renderer.drawRoundedRect(pillX, pillY, pillWidth, pillHeight, 1, pillHeight / 2, true);
+        uiTarget.bitmap(fui::Rect{static_cast<int16_t>(pillX + pad), static_cast<int16_t>(pillY + pad),
+                                  static_cast<int16_t>(stars->width), static_cast<int16_t>(stars->height)},
+                        *stars, fui::BitmapMode::Center);
+      }
+    }
     if (row == selectedRow) {
       renderer.drawRoundedRect(x - GRID_SELECTION_PADDING, y - GRID_SELECTION_PADDING,
                                coverWidth + 2 * GRID_SELECTION_PADDING, coverHeight + 2 * GRID_SELECTION_PADDING, 3,

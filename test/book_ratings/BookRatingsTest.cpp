@@ -85,6 +85,15 @@ TEST(BookRatingsTest, RatingAndServerRatingsRecordWhereTheBookIs) {
   EXPECT_EQ(BookRatings::starsForPath(*table, 0xdef), 4);
 }
 
+TEST(BookRatingsTest, ListShowsTheNewestRatingForAPlace) {
+  // A book replaced at the same path: its old entry stays until it ages out, but the list
+  // shows the newer one.
+  auto table = std::make_unique<Table>();
+  ASSERT_TRUE(BookRatings::rate(*table, HASH_A, 2, 0, 0x55));
+  ASSERT_TRUE(BookRatings::takeServerRating(*table, HASH_B, 0, 5, 0x55));
+  EXPECT_EQ(BookRatings::starsForPath(*table, 0x55), 5);
+}
+
 TEST(BookRatingsTest, SkipsMalformedLines) {
   const std::string good = std::string(HASH_A) + " 3 0 7";
   const std::string text = std::string("short 3 0 7\n") + HASH_B + " 6 0 7\n" + HASH_B + " 3 2 7\n" + HASH_B +
