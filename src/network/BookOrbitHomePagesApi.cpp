@@ -77,6 +77,22 @@ void appendContent(WebJsonWriter& json, const Pages::Config& config, const Pages
   json.append("]");
 }
 
+// The collections, then the SmartScopes, the last refresh of the lists saved.
+void appendOptions(WebJsonWriter& json) {
+  json.append("\"options\":[");
+  bool first = true;
+  std::vector<BookOrbitHomeShelfSource> options;
+  for (const BookOrbitHomeShelfKind kind : {BookOrbitHomeShelfKind::COLLECTION, BookOrbitHomeShelfKind::SMART_SCOPE}) {
+    BookOrbitHomeStore::loadShelfOptions(kind, options);
+    for (const BookOrbitHomeShelfSource& option : options) {
+      if (!first) json.append(",");
+      appendSource(json, option);
+      first = false;
+    }
+  }
+  json.append("]");
+}
+
 void appendStrings(WebJsonWriter& json, const char* name, std::initializer_list<const char*> values) {
   json.append(",\"");
   json.append(name);
@@ -157,20 +173,25 @@ class ShelfTable {
 };
 
 // The body's layouts and pages into config, by the store's rules. Null when they hold,
-// otherwise the rule they break.
-const char* readPages(JsonVariantConst root, Pages::Config& config) {
+// otherwise the rule they break. A preview draws names two pages share; a save refuses them.
+const char* readPages(JsonVariantConst root, Pages::Config& config, const bool namesApart) {
   JsonArrayConst layoutsJson = root["layouts"];
   if (layoutsJson.size() > static_cast<size_t>(Pages::kMaxCustomLayouts)) return "At most five layouts";
   int index = 0;
-  for (JsonArrayConst tiles : layoutsJson) {
-    Pages::CustomLayout& layout = config.layouts[index++];
+  for (JsonObjectConst layoutJson : layoutsJson) {
+    Pages::CustomLayout& layout = config.layouts[index];
+    JsonArrayConst tiles = layoutJson["tiles"];
     for (JsonArrayConst tile : tiles) {
       const Pages::Slot slot{tile[0] | uint8_t{0xFF}, tile[1] | uint8_t{0xFF}, tile[2] | uint8_t{0},
                              tile[3] | uint8_t{0}};
       if (!Pages::placeTile(layout, slot)) return "A layout's tile is out of place";
     }
     if (layout.count != tiles.size()) return "A layout's tiles overlap";
+    // A free layout goes nameless, as the device frees one.
+    if (layout.count > 0) Pages::renameLayout(config, index, layoutJson["name"] | "");
+    index++;
   }
+  if (namesApart && BookOrbitHomeText::layoutNameClash(config) >= 0) return "Two layouts have the same name";
 
   JsonArrayConst pagesJson = root["pages"];
   if (pagesJson.size() < 1 || pagesJson.size() > static_cast<size_t>(Pages::kMaxPages)) return "One to five pages";
@@ -219,12 +240,15 @@ const char* readPages(JsonVariantConst root, Pages::Config& config) {
     }
     index++;
   }
+  for (int page = 1; namesApart && page < config.pageCount; page++) {
+    if (BookOrbitHomeText::pageNameTaken(config, page)) return "Two pages have the same name";
+  }
   return nullptr;
 }
 
 // The body of a POST, read into a Config on the heap: about 1 KB, beside the network.
 // Answers the request itself when it cannot.
-std::unique_ptr<Pages::Config> readBody(WebServer& server) {
+std::unique_ptr<Pages::Config> readBody(WebServer& server, const bool namesApart) {
   if (!server.hasArg("plain")) {
     server.send(400, "text/plain", "Missing JSON body");
     return nullptr;
@@ -240,7 +264,7 @@ std::unique_ptr<Pages::Config> readBody(WebServer& server) {
     server.send(400, "text/plain", "Invalid JSON");
     return nullptr;
   }
-  if (const char* broken = readPages(doc.as<JsonVariantConst>(), *config)) {
+  if (const char* broken = readPages(doc.as<JsonVariantConst>(), *config, namesApart)) {
     server.send(400, "text/plain", broken);
     return nullptr;
   }
@@ -303,7 +327,7 @@ struct BmpStream {
 };
 }  // namespace
 
-void sendPages(WebServer& server, const bool canPreview) {
+void sendPages(WebServer& server, const bool canPreview, const bool canRefresh) {
   auto config = makeUniqueNoThrow<Pages::Config>();
   if (!config) {
     LOG_ERR("HOME", "Cannot allocate the Home pages for the portal");
@@ -320,6 +344,8 @@ void sendPages(WebServer& server, const bool canPreview) {
   json.append(UITheme::hasBookOrbitHome() ? "true" : "false");
   json.append(",\"preview\":");
   json.append(canPreview ? "true" : "false");
+  json.append(",\"refresh\":");
+  json.append(canRefresh && BOOKORBIT_STORE.hasCredentials() ? "true" : "false");
   json.append(",\"limits\":{\"pages\":");
   appendNumber(json, Pages::kMaxPages);
   json.append(",\"slots\":");
@@ -356,8 +382,11 @@ void sendPages(WebServer& server, const bool canPreview) {
   }
   json.append("],\"layouts\":[");
   for (int i = 0; i < Pages::kMaxCustomLayouts; i++) {
-    if (i > 0) json.append(",");
+    json.append(i > 0 ? ",{\"name\":" : "{\"name\":");
+    json.appendJsonString(config->layouts[i].name);
+    json.append(",\"tiles\":");
     appendTiles(json, *config, Pages::customLayout(i));
+    json.append("}");
   }
   json.append("],\"widgets\":[");
   for (int widget = 0; widget < static_cast<int>(Widget::Count); widget++) {
@@ -377,20 +406,8 @@ void sendPages(WebServer& server, const bool canPreview) {
                  I18N.get(BookOrbitHomeText::shelfKindName(BookOrbitHomeShelfKind::WANT_TO_READ)),
                  I18N.get(BookOrbitHomeText::shelfKindName(BookOrbitHomeShelfKind::COLLECTION)),
                  I18N.get(BookOrbitHomeText::shelfKindName(BookOrbitHomeShelfKind::SMART_SCOPE))});
-  // The collections, then the SmartScopes, the last refresh of the lists saved.
-  json.append(",\"options\":[");
-  bool first = true;
-  std::vector<BookOrbitHomeShelfSource> options;
-  for (const BookOrbitHomeShelfKind kind : {BookOrbitHomeShelfKind::COLLECTION, BookOrbitHomeShelfKind::SMART_SCOPE}) {
-    BookOrbitHomeStore::loadShelfOptions(kind, options);
-    for (const BookOrbitHomeShelfSource& option : options) {
-      if (!first) json.append(",");
-      appendSource(json, option);
-      first = false;
-    }
-  }
-  std::vector<BookOrbitHomeShelfSource>().swap(options);
-  json.append("]");
+  json.append(",");
+  appendOptions(json);
   appendStrings(json, "templates", {tr(STR_HOME), tr(STR_LIBRARY), tr(STR_HOME_STATS), tr(STR_HOME_EMPTY_PAGE)});
   json.append(",\"pageFormat\":");
   json.appendJsonString(tr(STR_HOME_PAGE_NUMBER_FORMAT));
@@ -401,7 +418,7 @@ void sendPages(WebServer& server, const bool canPreview) {
 }
 
 void receivePages(WebServer& server) {
-  const auto config = readBody(server);
+  const auto config = readBody(server, true);
   if (!config) return;
   if (!Pages::save(*config)) {
     server.send(500, "text/plain", "Cannot save the Home pages");
@@ -414,7 +431,7 @@ void receivePages(WebServer& server) {
 
 void sendPreview(WebServer& server, GfxRenderer& renderer, const MappedInputManager& input) {
   if (webtransfer::rejectMutationDuringWebSocketUpload(server)) return;
-  const auto config = readBody(server);
+  const auto config = readBody(server, false);
   if (!config) return;
   const int page = server.arg("page").toInt();
   if (page < 0 || page >= config->pageCount) {
@@ -440,6 +457,32 @@ void sendPreview(WebServer& server, GfxRenderer& renderer, const MappedInputMana
   ScreenshotUtil::writeFramebufferBmp(renderer.getFrameBuffer(), width, height, &BmpStream::write, &stream);
   stream.flush();
   LOG_INF("HOME", "Home preview of page %d sent in %lu ms", page + 1, millis() - start);
+}
+
+void refreshLists(WebServer& server) {
+  if (!BOOKORBIT_STORE.hasCredentials()) {
+    server.send(409, "text/plain", "No BookOrbit account on the device");
+    return;
+  }
+  if (!BookOrbitHomeStore::hasHeapForFetch()) {
+    LOG_ERR("HOME", "No heap to refresh the shelf lists from the portal (free=%u maxAlloc=%u)",
+            static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
+    server.send(503, "text/plain", "Not enough memory to ask the server: refresh the lists on the device");
+    return;
+  }
+  const unsigned long start = millis();
+  if (!BookOrbitHomeStore::refreshShelfOptions()) {
+    server.send(502, "text/plain", "The BookOrbit server did not send the lists");
+    return;
+  }
+  LOG_INF("HOME", "Shelf lists refreshed from the portal in %lu ms", millis() - start);
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "application/json", "");
+  WebJsonWriter json(server);
+  json.append("{");
+  appendOptions(json);
+  json.append("}");
+  json.flush();
 }
 
 bool takeSavedFromPortal() {

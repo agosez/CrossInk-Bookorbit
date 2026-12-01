@@ -165,12 +165,17 @@ If one is missing, leave and reopen Settings, or restart the reader.
 ### Home Screen
 
 The Home Screen tab edits the pages of the BookOrbit theme's Home screen, like
-**Menu > Customize** on the reader: add, name and delete pages after Home (up to
-five), pick each page's layout and the widget of every slot, a shelf's collection
-or SmartScope included, and draw up to five layouts of your own by selecting a cell
-and the size of the tile it starts. Beside the page, the reader draws a preview
-with its own data, a little after each change. **Save** writes everything at
-once; Home shows it the next time it opens. See
+**Menu > Customize** on the reader: add, name, move and delete pages after Home (up
+to five), pick each page's layout from drawings of them and the widget of every slot,
+a shelf's collection or SmartScope included, and draw and name up to five layouts of
+your own, starting from an empty grid, by selecting a cell and the size of the tile
+it starts. Two pages, or two layouts, cannot share a name: the field turns red and
+says which page or layout has it already. **Restore defaults** brings back the default
+three pages without your layouts; nothing changes on the reader until you save.
+**Refresh lists** fetches the collections and SmartScopes from the BookOrbit server
+again when the reader has joined a Wi-Fi network. Beside the page, the reader draws
+a preview with its own data, a little after each change. **Save** writes everything
+at once; Home shows it the next time it opens. See
 [BookOrbit Home](./reader-features.md#bookorbit-home).
 
 ## Security Notes

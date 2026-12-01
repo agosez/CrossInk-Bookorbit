@@ -80,9 +80,10 @@ class HomeActivity final : public Activity {
   OptionPopup quickActionsPopup;
   // What Customize opens once the popup on screen has closed: a popup's callback cannot
   // show another in its place. The slot is the widget list's, the layout the layout
-  // list's, the template the new page's.
+  // list's, the template the new page's, the move the way Customize reopens on.
   enum class EditorPopup : uint8_t {
     None,
+    Customize,
     Collections,
     SmartScopes,
     ShelfLimit,
@@ -90,14 +91,17 @@ class HomeActivity final : public Activity {
     NamePage,
     RenamePage,
     DeletePage,
+    RestorePages,
     Layouts,
     LayoutActions,
+    LayoutName,
     LayoutInUse,
     TileLimit,
   };
   EditorPopup pendingEditorPopup = EditorPopup::None;
   int pendingEditorSlot = 0;
   int pendingEditorLayout = 0;
+  int pendingPageMove = 0;
   BookOrbitHomePages::Template pendingPageTemplate = BookOrbitHomePages::Template::Empty;
   // The collections or SmartScopes the shelf list shows, while it is open: at most 64 of
   // 67 bytes.
@@ -182,7 +186,8 @@ class HomeActivity final : public Activity {
   void activateBookOrbitStop(const BookOrbitHomeUi::Stop& stop);
   void loadBookOrbitThumbnails();
   // The menu's Customize: its choices for the page on screen, then the page's editor.
-  void openBookOrbitCustomize();
+  // The page's move that way selected (-1 left, 1 right), after a move; Edit otherwise.
+  void openBookOrbitCustomize(int selectedMove = 0);
   void loopBookOrbitEditor();
   void openBookOrbitWidgetPicker(int slot);
   void openBookOrbitShelfList(int slot, BookOrbitHomeShelfKind kind);
@@ -193,9 +198,11 @@ class HomeActivity final : public Activity {
   void openBookOrbitNewPage();
   void openBookOrbitPageName(bool renaming);
   void openBookOrbitPageDeletion();
+  void openBookOrbitRestorePages();
   // The layouts drawn on the device, and the drawing of one over the page on screen.
   void openBookOrbitLayouts();
   void openBookOrbitLayoutActions(int index);
+  void openBookOrbitLayoutName(int index);
   void startBookOrbitDrawing(int index);
   void loopBookOrbitDrawing();
   void openBookOrbitTileSizes(int cell);

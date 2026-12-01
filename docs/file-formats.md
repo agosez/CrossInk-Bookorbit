@@ -1628,7 +1628,7 @@ settings chose them before each slot had its own source; no screen changes them 
 
 ## `/.crosspoint/bookorbit_home_pages.bin`
 
-### Version 3
+### Version 4
 
 The BookOrbit Home's pages (`src/BookOrbitHomePagesStore.h`): one to five, Home first,
 each one of the layouts of its grid of 4 columns by 6 rows with a widget in each of the
@@ -1643,20 +1643,21 @@ its template's again, and a template it does not know is an empty page's, so a p
 by a newer release never draws half a page. A custom layout whose tiles break the rules
 below is freed, which sends the pages it laid out back to their templates.
 
-Version 3 lets pages be added, named and deleted, and adds the custom layouts. Version 2
-had three fixed pages, which could be hidden; version 1 had a top and a bottom shelf
-widget, which followed the BookOrbit settings. Either is ignored, so Home starts again
-from its default pages.
+Version 4 names the custom layouts. Version 3 let pages be added, named and deleted,
+and added the custom layouts, without names; version 2 had three fixed pages, which
+could be hidden; version 1 had a top and a bottom shelf widget, which followed the
+BookOrbit settings. Any of them is ignored, so Home starts again from its default
+pages.
 
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 4 | Magic, `0x50484242` |
 | 4 | 2 | Version |
-| 6 | 2 | Payload size, 1023 |
+| 6 | 2 | Payload size, 1143 |
 | 8 | 1 | Page count, 1 to 5 |
 | 9 | 59 each | Five pages, Home first; those past the count are ignored |
 | 304 | 67 each | Six `BookOrbitHomeShelfSource`, as in `bookorbit_home_shelves.bin` with kinds 0 to 4; an entry no saved Shelf slot names is free |
-| 706 | 65 each | Five custom layouts |
+| 706 | 89 each | Five custom layouts |
 
 Each page:
 
@@ -1675,13 +1676,16 @@ Each custom layout:
 | --- | --- | --- |
 | 0 | 1 | Tile count, up to 16; 0 for a free layout |
 | 1 | 4 each | Sixteen tiles of column, row, columns and rows; those past the count are 0 |
+| 65 | 24 | Name, UTF-8, zero-terminated; empty for "Custom" and its number, so it follows the language, and for a free layout |
 
-A tile is 1×1, 2×1, 4×1, 2×2 or 4×2 cells; two columns wide starts on column 0 or 2,
-four on column 0; tiles do not overlap and come in reading order, top to bottom, then
-left to right. Cells no tile covers stay empty.
+A tile is 1×1, 2×1, 4×1, 2×2 or 4×2 cells, starting on any column it fits from; tiles
+do not overlap and come in reading order, top to bottom, then left to right. Cells no
+tile covers stay empty.
 
 The enums are saved by number and only ever grow at the end. The pages list at most six
-different shelves together, which is what a sync fetches.
+different shelves together, which is what a sync fetches. Pages and layouts are named
+apart: the web portal refuses a name another page or layout shows, and the reader numbers
+a page's name that another page has ("Library 2").
 
 ## `/.crosspoint/wallclock.bin`
 

@@ -223,3 +223,48 @@ select:not([multiple]):not([size])  {
   background-position: right 12px center;
   background-size: 14px;
 }
+
+/* Buttons shared by the Settings and Home Screen pages. */
+.btn-small {
+  padding: 8px 16px;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 0.9em;
+  font-weight: 600;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+.btn-small:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-add { background-color: var(--accent-color); color: white; }
+.btn-add:not(:disabled):hover { background-color: var(--accent-hover-color); }
+.btn-delete {
+  background-color: transparent;
+  border: 1px solid var(--border-color);
+  color: var(--label-color);
+}
+.btn-delete:not(:disabled):hover {
+  border-color: var(--danger-color);
+  color: var(--danger-color);
+  background-color: rgba(220, 38, 38, 0.06);
+}
+.save-container { text-align: center; margin: 20px 0; }
+.save-btn {
+  background-color: var(--accent-color);
+  color: white;
+  padding: 13px 44px;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 1.05em;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+  transition: background-color 0.15s, transform 0.05s;
+}
+.save-btn:hover { background-color: var(--accent-hover-color); }
+.save-btn:active { transform: translateY(1px); }
+.save-btn:disabled {
+  background-color: var(--label-color);
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+}

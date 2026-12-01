@@ -132,7 +132,7 @@ void fetchMissingCovers(const BookOrbitHomeSnapshot& snapshot, const StopCheck s
     char jpeg[64];
     jpegCoverPath(book, jpeg, sizeof(jpeg));
     if (Storage.exists(jpeg)) return;
-    if (ESP.getFreeHeap() < MIN_FREE_HEAP_FOR_FETCH || ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_FOR_FETCH) {
+    if (!hasHeapForFetch()) {
       LOG_INF("BookOrbit", "Leaving covers for the next sync (free=%u maxAlloc=%u)", ESP.getFreeHeap(),
               ESP.getMaxAllocHeap());
       stopped = true;
@@ -328,10 +328,14 @@ bool fetchShelf(BookOrbitHomeShelf& shelf) {
 }
 }  // namespace
 
+bool hasHeapForFetch() {
+  return ESP.getFreeHeap() >= MIN_FREE_HEAP_FOR_FETCH && ESP.getMaxAllocHeap() >= MIN_MAX_ALLOC_FOR_FETCH;
+}
+
 bool refresh(const StopCheck shouldStop, const CoverPlan& plan) {
   // The sleep sync comes here after the book's own exchanges. Everything below is
   // retried by the next sync, so short of heap it can simply wait for one.
-  if (ESP.getFreeHeap() < MIN_FREE_HEAP_FOR_FETCH || ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_FOR_FETCH) {
+  if (!hasHeapForFetch()) {
     LOG_INF("BookOrbit", "Leaving the Home snapshot for the next sync (free=%u maxAlloc=%u)", ESP.getFreeHeap(),
             ESP.getMaxAllocHeap());
     return false;

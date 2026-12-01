@@ -113,6 +113,73 @@ StrId layoutName(const BookOrbitHomePages::Layout layout) {
   return StrId::STR_HOME_LAYOUT_COMPACT;
 }
 
+void formatPageName(const BookOrbitHomePages::Config& config, const int page, char* out, const size_t outSize) {
+  using BookOrbitHomePages::Template;
+  if (page <= 0 || page >= config.pageCount) {
+    snprintf(out, outSize, "%s", tr(STR_HOME));
+    return;
+  }
+  const BookOrbitHomePages::PageEntry& entry = config.pages[page];
+  if (entry.name[0] != '\0') {
+    snprintf(out, outSize, "%s", entry.name);
+  } else if (entry.origin == Template::Library) {
+    snprintf(out, outSize, "%s", tr(STR_LIBRARY));
+  } else if (entry.origin == Template::Stats) {
+    snprintf(out, outSize, "%s", tr(STR_HOME_STATS));
+  } else {
+    snprintf(out, outSize, tr(STR_HOME_PAGE_NUMBER_FORMAT), page + 1);
+  }
+}
+
+void formatLayoutName(const BookOrbitHomePages::Config& config, const BookOrbitHomePages::Layout layout, char* out,
+                      const size_t outSize) {
+  const int custom = BookOrbitHomePages::customLayoutIndex(layout);
+  if (custom < 0) {
+    snprintf(out, outSize, "%s", I18N.get(layoutName(layout)));
+  } else if (config.layouts[custom].name[0] != '\0') {
+    snprintf(out, outSize, "%s", config.layouts[custom].name);
+  } else {
+    snprintf(out, outSize, tr(STR_HOME_CUSTOM_LAYOUT_FORMAT), custom + 1);
+  }
+}
+
+bool pageNameTaken(const BookOrbitHomePages::Config& config, const int page) {
+  char name[BookOrbitHomePages::kNameSize];
+  char other[BookOrbitHomePages::kNameSize];
+  formatPageName(config, page, name, sizeof(name));
+  for (int i = 0; i < config.pageCount; i++) {
+    if (i == page) continue;
+    formatPageName(config, i, other, sizeof(other));
+    if (BookOrbitHomePages::sameName(name, other)) return true;
+  }
+  return false;
+}
+
+bool layoutNameTaken(const BookOrbitHomePages::Config& config, const int index) {
+  using BookOrbitHomePages::Layout;
+  if (index < 0 || index >= BookOrbitHomePages::kMaxCustomLayouts) return false;
+  const BookOrbitHomePages::CustomLayout& custom = config.layouts[index];
+  // Unnamed, its number keeps it apart.
+  if (custom.count == 0 || custom.name[0] == '\0') return false;
+  for (int layout = 0; layout < static_cast<int>(Layout::Count); layout++) {
+    if (BookOrbitHomePages::sameName(custom.name, I18N.get(layoutName(static_cast<Layout>(layout))))) return true;
+  }
+  char other[BookOrbitHomePages::kNameSize];
+  for (int i = 0; i < BookOrbitHomePages::kMaxCustomLayouts; i++) {
+    if (i == index) continue;
+    formatLayoutName(config, BookOrbitHomePages::customLayout(i), other, sizeof(other));
+    if (BookOrbitHomePages::sameName(custom.name, other)) return true;
+  }
+  return false;
+}
+
+int layoutNameClash(const BookOrbitHomePages::Config& config) {
+  for (int i = 0; i < BookOrbitHomePages::kMaxCustomLayouts; i++) {
+    if (layoutNameTaken(config, i)) return i;
+  }
+  return -1;
+}
+
 StrId widgetName(const BookOrbitHomePages::Widget widget) {
   using Widget = BookOrbitHomePages::Widget;
   switch (widget) {
