@@ -68,6 +68,7 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 
 - The **Just downloaded** shelf now lists the books most recently added to your BookOrbit library first. Before, it kept the last 8 books downloaded, so while Download Missing Books worked through the rest of a big library, older books pushed the new ones off the shelf (and a night's new books showed oldest first).
 - The **Just downloaded** shelf now picks up the night's downloads even when the open book's own sync failed.
+- **Download Missing Books** now actually downloads during the sleep sync. It asked for more free memory than the reader has left once Wi-Fi and the rest of the sync have run, so every pass stopped before its first book while the other sync steps went through. It now uses the same memory check as the rest of the sync. It also joins Wi-Fi again if the open book's sync had turned it off, and writes how its last pass went to `.crosspoint/bookorbit_auto_download_last.txt` on the card.
 
 ### Removed
 

@@ -360,6 +360,12 @@ void BookOrbitSyncActivity::runSleepSync() {
   // Download Missing Books, once the scan has filed the books copied to the card, so none of
   // them comes down a second time. Its own checks (battery, heap, free space) end it early.
   if (wifiConnectedForSleepSync && BOOKORBIT_STORE.getAutoDownload() && !sleepSyncWakeRequested()) {
+    // A failed sync of the open book turns Wi-Fi off on its way out: join again (a no-op while
+    // still connected), or every listing request of the pass fails.
+    if (WiFi.status() != WL_CONNECTED) {
+      LOG_INF("BookOrbit", "Wi-Fi went down before Download Missing Books; joining again");
+      SavedWifiConnect::connect(&sleepSyncWakeRequested);
+    }
     const BookOrbitAutoDownload::Summary downloads = BookOrbitAutoDownload::run(&sleepSyncWakeRequested);
     // The Library must list the new books even if this sync ends before its rebuild below.
     if (downloads.downloaded > 0) library::invalidateLibraryIndex();

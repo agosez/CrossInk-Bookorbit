@@ -4,6 +4,7 @@
 #include <HalGPIO.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
+#include <KOReaderSyncClient.h>
 #include <Logging.h>
 #include <Memory.h>
 
@@ -22,14 +23,14 @@ namespace BookOrbitAutoDownload {
 namespace {
 constexpr char SEEN_PATH[] = "/.crosspoint/bookorbit_auto_download.bin";
 constexpr char SEEN_MAGIC[4] = {'B', 'O', 'A', '1'};
+// The last pass in one line, for a look at the card when no serial log is at hand.
+constexpr char LAST_PASS_PATH[] = "/.crosspoint/bookorbit_auto_download_last.txt";
 // Enough for a large library: the ids live in RAM while a pass runs.
 constexpr size_t MAX_SEEN = 8192;
 // Three requests for a library of a few hundred books, where the catalog's page takes 13.
 constexpr int LIST_PAGE_SIZE = 100;
 constexpr uint64_t MIN_FREE_BYTES = 512ULL * 1024ULL * 1024ULL;
 constexpr uint16_t MIN_BATTERY_PERCENT = 15;
-// Below this largest free block the TLS session of the next download may not fit.
-constexpr uint32_t MIN_MAX_ALLOC = 48 * 1024;
 
 bool (*stopRequested)() = nullptr;
 
@@ -83,6 +84,15 @@ bool isSeen(const std::vector<int64_t>& seen, const int64_t id) {
 void markSeen(std::vector<int64_t>& seen, const int64_t id) {
   const auto at = std::lower_bound(seen.begin(), seen.end(), id);
   if (at == seen.end() || *at != id) seen.insert(at, id);
+}
+
+// The admission budget every other TLS session of the sleep sync uses (positions, stats, the
+// Home refresh): a download is one more such session. This used to ask for a 48 KB block, which
+// the internal heap left by Wi-Fi and the sync's earlier steps rarely had on the X4 Classic, so
+// each pass stopped before its first book while the rest of the sync went through.
+bool heapTooLow() {
+  return ESP.getFreeHeap() < KOReaderSyncClient::MIN_FREE_HEAP_FOR_TLS ||
+         ESP.getMaxAllocHeap() < KOReaderSyncClient::MIN_MAX_ALLOC_HEAP_FOR_TLS;
 }
 
 bool batteryTooLow() {
@@ -139,6 +149,15 @@ Fetched download(const BookOrbitCatalogBook& book, Space& space) {
   return Fetched::Downloaded;
 }
 
+void saveLastPass(const char* line) {
+  FsFile file;
+  if (!Storage.openFileForWrite("BOAD", LAST_PASS_PATH, file)) return;  // logged by the storage layer
+  const size_t length = strlen(line);
+  if (file.write(line, length) != length || file.write("\n", 1) != 1)
+    LOG_ERR("BOAD", "Short write on %s", LAST_PASS_PATH);
+  file.close();
+}
+
 }  // namespace
 
 void forget() { Storage.remove(SEEN_PATH); }
@@ -181,7 +200,7 @@ Summary run(bool (*stop)()) {
       } else if (batteryTooLow()) {
         halted = true;
         why = "the battery is low";
-      } else if (ESP.getMaxAllocHeap() < MIN_MAX_ALLOC) {
+      } else if (heapTooLow()) {
         halted = true;
         why = "the heap is low";
       }
@@ -213,8 +232,15 @@ Summary run(bool (*stop)()) {
   stopRequested = nullptr;
   summary.complete = !halted;
   if (seen.size() != seenBefore || summary.downloaded > 0) saveSeen(seen);
-  LOG_INF("BOAD", "Download Missing Books: %u listed, %u downloaded, stopped for %s (%lu ms)",
-          static_cast<unsigned>(summary.listed), static_cast<unsigned>(summary.downloaded), why, millis() - startMs);
+  char line[192];
+  snprintf(line, sizeof(line),
+           "Download Missing Books: %u listed, %u downloaded, stopped for %s (%lu ms, free=%u maxAlloc=%u, "
+           "card free=%llu MB)",
+           static_cast<unsigned>(summary.listed), static_cast<unsigned>(summary.downloaded), why, millis() - startMs,
+           ESP.getFreeHeap(), ESP.getMaxAllocHeap(),
+           space.known ? static_cast<unsigned long long>(space.freeBytes / (1024ULL * 1024ULL)) : 0ULL);
+  LOG_INF("BOAD", "%s", line);
+  saveLastPass(line);
   return summary;
 }
 

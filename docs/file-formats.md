@@ -1394,6 +1394,14 @@ Binary layout (all little-endian):
 - `[4-7]` id count (`uint32_t`)
 - then each id (`int64_t`), in ascending order
 
+## `bookorbit_auto_download_last.txt`
+
+`/.crosspoint/bookorbit_auto_download_last.txt` holds one line about Download Missing Books'
+last pass, rewritten by each pass: books listed and downloaded, why it stopped, how long it
+took, the internal heap at the end, and the card's free space (measured once per pass, less
+what came down; 0 when the card could not tell). It is the same line the serial log shows,
+for a look at the card when no log is at hand. Nothing reads it.
+
 ## `bookorbit_new_books.bin`
 
 `/.crosspoint/bookorbit_new_books.bin` lists the books Download Missing Books downloaded for
