@@ -91,3 +91,13 @@
 #else
 #define CROSSINK_APP_INSTANT_WAKE 0
 #endif
+
+// Sync While Asleep (Settings > BookOrbit Sync, BookOrbitSleepSyncRepeat.h): the deep sleep
+// that ends a sleep sync wakes on a timer for the next one. Needs the battery latch held and
+// the RTC timer running through deep sleep: X4 Classic. Its simulator shows the setting and
+// logs the timer it would arm.
+#if CROSSINK_APP_DEVICE_X4CLASSIC || defined(SIMULATOR_DEVICE_X4_CLASSIC)
+#define CROSSINK_APP_SLEEP_SYNC_REPEAT 1
+#else
+#define CROSSINK_APP_SLEEP_SYNC_REPEAT 0
+#endif

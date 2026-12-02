@@ -32,7 +32,7 @@
 namespace fui = freeink::ui;
 
 namespace {
-constexpr int MENU_ITEMS = 10;
+constexpr int MENU_ITEMS = 10 + (CROSSINK_APP_SLEEP_SYNC_REPEAT ? 1 : 0);
 // The folder row reuses the OPDS strings: "Download Folder" and "SD Root" are
 // generic and already translated in every language file.
 const StrId menuNames[MENU_ITEMS] = {StrId::STR_USERNAME,
@@ -44,9 +44,14 @@ const StrId menuNames[MENU_ITEMS] = {StrId::STR_USERNAME,
                                      StrId::STR_SYNC_BEHAVIOR,
                                      StrId::STR_BOOKORBIT_SYNC_ON_SLEEP,
                                      StrId::STR_BOOKORBIT_AUTO_DOWNLOAD,
+#if CROSSINK_APP_SLEEP_SYNC_REPEAT
+                                     StrId::STR_BOOKORBIT_SLEEP_SYNC_REPEAT,
+#endif
                                      StrId::STR_HOME};
 constexpr int AUTO_DOWNLOAD_ROW = 8;
-constexpr int HOME_ROW = 9;
+// Sync While Asleep sits under Download Missing Books where the board has it; -1 elsewhere.
+constexpr int SLEEP_SYNC_REPEAT_ROW = CROSSINK_APP_SLEEP_SYNC_REPEAT ? 9 : -1;
+constexpr int HOME_ROW = MENU_ITEMS - 1;
 // The Home page: the top shelf, the bottom shelf, then the refresh.
 constexpr int HOME_ITEMS = 3;
 constexpr int REFRESH_ROW = 2;
@@ -258,6 +263,11 @@ void BookOrbitSettingsActivity::handleSelection() {
     // Off and on again starts over: books deleted since are downloaded again.
     BookOrbitAutoDownload::forget();
     requestUpdate();
+  } else if (static_cast<int>(selectedIndex) == SLEEP_SYNC_REPEAT_ROW) {
+    BOOKORBIT_STORE.setSleepSyncRepeatHours(
+        BookOrbitSleepSyncRepeat::nextHours(BOOKORBIT_STORE.getSleepSyncRepeatHours()));
+    BOOKORBIT_STORE.saveToFile();
+    requestUpdate();
   } else if (selectedIndex == HOME_ROW) {
     startActivityForResult(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInput, Page::Home),
                            [](const ActivityResult&) {});
@@ -400,6 +410,15 @@ void BookOrbitSettingsActivity::buildListScreen(UiApp::ScreenType& screen) {
       values[i] = BOOKORBIT_STORE.getSyncOnSleep() ? tr(STR_ON) : tr(STR_OFF);
     } else if (i == AUTO_DOWNLOAD_ROW) {
       values[i] = BOOKORBIT_STORE.getAutoDownload() ? tr(STR_ON) : tr(STR_OFF);
+    } else if (i == SLEEP_SYNC_REPEAT_ROW) {
+      const uint8_t hours = BookOrbitSleepSyncRepeat::sanitizeHours(BOOKORBIT_STORE.getSleepSyncRepeatHours());
+      if (hours == 0) {
+        values[i] = tr(STR_OFF);
+      } else {
+        char every[24];
+        snprintf(every, sizeof(every), tr(STR_EVERY_HOURS_FORMAT), static_cast<unsigned>(hours));
+        values[i] = every;
+      }
     } else if (i == HOME_ROW) {
       // A page of its own: no value.
     } else {

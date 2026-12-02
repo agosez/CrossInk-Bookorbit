@@ -24,6 +24,8 @@ STR_PEEK_PAGE_PINNED  # toast after pinning
 STR_PEEK_PAGE_UNPINNED  # toast after unpinning
 STR_NO_PEEK_PAGE  # toast when the shortcut finds no pin
 STR_BOOKORBIT_AUTO_DOWNLOAD
+STR_BOOKORBIT_SLEEP_SYNC_REPEAT  # Settings > BookOrbit Sync: hours between sleep syncs while asleep
+STR_EVERY_HOURS_FORMAT  # Sync While Asleep value
 STR_HOME_NEW_ON_READER
 STR_BOOKORBIT_FINISHING_DOWNLOADS_FORMAT
 STR_BOOKORBIT_DOWNLOAD_QUEUE_FULL

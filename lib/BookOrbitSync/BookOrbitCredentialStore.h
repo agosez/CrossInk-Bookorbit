@@ -5,6 +5,7 @@
 #include <string>
 
 #include "BookOrbitHomeShelfSource.h"
+#include "BookOrbitSleepSyncRepeat.h"
 
 /**
  * Singleton class for storing BookOrbit sync credentials on the SD card.
@@ -41,6 +42,8 @@ class BookOrbitCredentialStore : public PersistableStore<BookOrbitCredentialStor
   BookOrbitSyncBehavior syncBehavior = BookOrbitSyncBehavior::ASK_EVERY_TIME;
   bool syncOnSleep = false;
   bool autoDownload = false;  // Download Missing Books, in the sleep sync
+  // Sync While Asleep: hours between the sleep syncs of one long sleep, 0 Off.
+  uint8_t sleepSyncRepeatHours = BookOrbitSleepSyncRepeat::DEFAULT_HOURS;
   // Discover over Recently Added, the Library page before shelves could be chosen.
   BookOrbitHomeShelfSource homeShelves[HOME_SHELF_COUNT] = {
       {BookOrbitHomeShelfKind::DISCOVER, {}, {}},
@@ -100,6 +103,16 @@ class BookOrbitCredentialStore : public PersistableStore<BookOrbitCredentialStor
   bool getAutoDownload() const {
     ensureLoaded();
     return autoDownload;
+  }
+
+  // Sync While Asleep: after a sleep sync, wake every so many hours to run it again (0 Off).
+  void setSleepSyncRepeatHours(const uint8_t hours) {
+    ensureLoaded();
+    sleepSyncRepeatHours = BookOrbitSleepSyncRepeat::sanitizeHours(hours);
+  }
+  uint8_t getSleepSyncRepeatHours() const {
+    ensureLoaded();
+    return sleepSyncRepeatHours;
   }
 
   // What a Library page shelf lists: index 0 is the top shelf. The Home snapshot only

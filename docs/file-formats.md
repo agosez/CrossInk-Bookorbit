@@ -1396,17 +1396,22 @@ Binary layout (all little-endian):
 
 ## `bookorbit_new_books.bin`
 
-`/.crosspoint/bookorbit_new_books.bin` lists the books Download Missing Books downloaded,
-newest first, for the BookOrbit Home's "Just downloaded" shelf. A new download goes first
-and pushes the ninth off; opening a book leaves it in place. The Home skips a listed book
-no longer on the card.
+`/.crosspoint/bookorbit_new_books.bin` lists the books Download Missing Books downloaded for
+the BookOrbit Home's "Just downloaded" shelf, ordered by when BookOrbit added each book
+(newest first), not by when it came down, so a backlog of older books never pushes the
+library's newest off. A book goes before the first one added earlier and after those added
+at the same moment; with 8 listed, a book no newer than the last stays off. Opening a book
+leaves it in place. The Home skips a listed book no longer on the card.
 
 Binary layout (all little-endian):
 
-- `[0-3]` magic: ASCII `BON1`
+- `[0-3]` magic: ASCII `BON2`
 - `[4]` entry count (`uint8_t`, at most 8)
-- then each entry, 50 bytes: the BookOrbit book id (`int32_t`) and its title (46 bytes,
-  NUL-terminated UTF-8)
+- then each entry, 54 bytes: the BookOrbit book id (`int32_t`), when BookOrbit added it
+  (`uint32_t` UTC epoch seconds, 0 unknown) and its title (46 bytes, NUL-terminated UTF-8)
+
+Version 1 (`BON1`, build 18 and earlier) has 50-byte entries without the date. It still
+loads, its books dated 0, and the next download rewrites the file as `BON2`.
 
 ## `card_space.bin`
 

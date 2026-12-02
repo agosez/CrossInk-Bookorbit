@@ -134,7 +134,7 @@ Fetched download(const BookOrbitCatalogBook& book, Space& space) {
   if (result == HttpDownloader::INSUFFICIENT_SPACE) return Fetched::CardFull;
   if (result != HttpDownloader::OK) return Fetched::Failed;
   if (space.known) space.freeBytes = space.freeBytes > file.sizeBytes ? space.freeBytes - file.sizeBytes : 0;
-  BookOrbitNewBooks::add(static_cast<int32_t>(book.id), detail.title.c_str());
+  BookOrbitNewBooks::add(static_cast<int32_t>(book.id), detail.title.c_str(), book.addedAt);
   LOG_INF("BOAD", "Downloaded book %lld to %s", static_cast<long long>(book.id), path.c_str());
   return Fetched::Downloaded;
 }

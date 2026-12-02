@@ -35,6 +35,7 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - **Stars in the lists.** Every EPUB shows five stars at the right of its row in the Library and in Browse Files: empty until you rate it, then filled to its rating (in Browse Files they take the place of the file extension; a pinned file keeps its pin mark).
 - **Half stars.** Ratings now go in half stars, as BookOrbit keeps them. A half star shows as a half-filled star everywhere stars show. On the end-of-book screen, Left and Right move half a star at a time; hold the button to move a whole star (and another every half second). On a touch screen, tapping the left half of a star gives half of it. Rate Book in the Library and Browse Files lists every step from 0.5 to 5 stars. A half star you give on the reader reaches BookOrbit exactly. BookOrbit only sends whole stars to readers (it rounds 3.5 up to 4), so a half star given on the BookOrbit website shows rounded up on the reader; one you gave on the reader stays as you gave it.
 - **Ratings sync both ways.** Each sleep sync now also brings down BookOrbit's ratings for every book on the card, not just the open one, so a book you rate in BookOrbit shows its stars on the reader, and a rating you clear there is cleared here. A rating you gave on the reader that has not reached BookOrbit yet always wins. The first sync after the update reads each book once to identify it (up to 400 books per sync), so it can take a little longer on a big card.
+- **Sync While Asleep** (Settings > BookOrbit Sync, every 4 hours by default). Once a sleep sync has run, the reader now wakes itself behind the sleep screen every few hours, runs the sleep sync again (Download Missing Books included) and goes back to sleep, so books you add to BookOrbit come down while the reader lies asleep instead of waiting until the next time you put it to sleep. Choose Off, or every 2, 4, 8, 12 or 24 hours. It skips its next wake when the battery is under 20% with no charger, and pressing Power wakes the reader as usual. X4 Classic only.
 - **Dog-ears.** A bookmarked page shows a small folded corner at its top right. **Next Dog-Ear** and **Previous Dog-Ear** in the reader menu's Location tab, beside View Bookmarks, jump to the nearest bookmarked page either way.
 
 ### Changed
@@ -62,6 +63,11 @@ Little Library build for the Xteink X4 Classic. Based on CrossInk-Bookorbit v2.0
 - Scanning the card for the Library is quicker: the folder walk keeps each folder open instead of reopening it for every book (from CrossInk `0168bcc5`).
 - Two speed-ups from CrossInk: page drawing does less work on the X4 Classic, and opening a book for the first time reuses the open EPUB file instead of reopening it for every part.
 - **Back returns to the Home menu.** With the BookOrbit Home, Back from a screen opened from the Home menu (Library, Browse Files, BookOrbit, Plugins, File Transfer or Settings) now lands on the menu with that entry still selected instead of on Home, also after the restart some of these screens make on the way out. Back again goes Home. Leaving a book still goes straight Home.
+
+### Fixed
+
+- The **Just downloaded** shelf now lists the books most recently added to your BookOrbit library first. Before, it kept the last 8 books downloaded, so while Download Missing Books worked through the rest of a big library, older books pushed the new ones off the shelf (and a night's new books showed oldest first).
+- The **Just downloaded** shelf now picks up the night's downloads even when the open book's own sync failed.
 
 ### Removed
 

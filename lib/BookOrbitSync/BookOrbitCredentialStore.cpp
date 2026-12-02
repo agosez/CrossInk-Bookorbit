@@ -60,6 +60,7 @@ void BookOrbitCredentialStore::toJson(JsonDocument& doc) const {
   doc["syncBehavior"] = static_cast<uint8_t>(syncBehavior);
   doc["syncOnSleep"] = syncOnSleep;
   doc["autoDownload"] = autoDownload;
+  doc["sleepSyncRepeatHours"] = sleepSyncRepeatHours;
   for (int i = 0; i < HOME_SHELF_COUNT; i++) {
     const BookOrbitHomeShelfSource& shelf = homeShelves[i];
     char value[sizeof(shelf.id) + sizeof(shelf.name) + 4];
@@ -92,6 +93,8 @@ bool BookOrbitCredentialStore::fromJson(JsonVariantConst doc) {
                                                                                 : BookOrbitSyncBehavior::ASK_EVERY_TIME;
   syncOnSleep = doc["syncOnSleep"] | false;
   autoDownload = doc["autoDownload"] | false;
+  sleepSyncRepeatHours = BookOrbitSleepSyncRepeat::sanitizeHours(
+      doc["sleepSyncRepeatHours"] | static_cast<uint8_t>(BookOrbitSleepSyncRepeat::DEFAULT_HOURS));
 
   // A missing or unreadable shelf is the one the Home had before shelves could be chosen.
   for (int i = 0; i < HOME_SHELF_COUNT; i++) {

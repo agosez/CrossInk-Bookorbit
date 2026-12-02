@@ -53,11 +53,17 @@ def write_seen(fs: SimFs, ids: list[int]) -> None:
 
 
 def read_new_books(fs: SimFs) -> list[int]:
-    """The "Just downloaded" list (BON1), newest first."""
+    """The "Just downloaded" list (BON2), newest added to BookOrbit first."""
     raw = (fs.crosspoint / NEW_BOOKS_FILE).read_bytes()
-    assert raw[:4] == b"BON1", f"unexpected {NEW_BOOKS_FILE} header {raw[:4]!r}"
+    assert raw[:4] == b"BON2", f"unexpected {NEW_BOOKS_FILE} header {raw[:4]!r}"
     count = raw[4]
-    return [struct.unpack_from("<i", raw, 5 + i * 50)[0] for i in range(count)]
+    return [struct.unpack_from("<i", raw, 5 + i * 54)[0] for i in range(count)]
+
+
+def write_new_books(fs: SimFs, ids: list[int]) -> None:
+    """An older "Just downloaded" list (BON1, no dates), as build 18 and before wrote it."""
+    entries = b"".join(struct.pack("<i", i) + f"Old {i}".encode().ljust(46, b"\0") for i in ids)
+    (fs.crosspoint / NEW_BOOKS_FILE).write_bytes(b"BON1" + bytes([len(ids)]) + entries)
 
 
 @needs(*PSRAM_SIM_ENVS)
@@ -75,6 +81,10 @@ def scenario_sleep_sync_downloads_missing_books() -> None:
         fs.update_bookorbit(autoDownload=True)
         fs.update_settings(uiTheme=UI_THEME_BOOKORBIT)
         write_seen(fs, ids[3:])
+        # A list from before the dates: its books stay, below the new ones (these two are not
+        # on the card, so the shelf leaves them out).
+        old_list = [900002, 900001]
+        write_new_books(fs, old_list)
 
         output = sleep_sync(fs, timeout_s=180)
         match = AUTO_DOWNLOAD_LOG.search(output)
@@ -92,11 +102,13 @@ def scenario_sleep_sync_downloads_missing_books() -> None:
         assert set(wanted) <= set(index), f"the missing books are not in the download index: {index}"
         for book_id in wanted:
             assert fs.path(index[book_id]).exists(), f"book {book_id} is not on the card at {index[book_id]}"
-        # Downloaded newest first, each put first on the list: the newest ends last.
-        assert read_new_books(fs) == list(reversed(wanted)), f"the Just downloaded list: {read_new_books(fs)}"
+        # Listed by when BookOrbit added them, newest first, ahead of the older list's
+        # undated books.
+        assert read_new_books(fs)[:3] == wanted, f"the Just downloaded list: {read_new_books(fs)}"
+        assert read_new_books(fs)[3:] == old_list, f"the older list's books: {read_new_books(fs)}"
         shelves = home_snapshot_shelves(fs)
         assert shelves[1]["kind"] == SHELF_NEW_ON_READER, f"the bottom shelf is not Just downloaded: {shelves}"
-        assert shelves[1]["ids"] == list(reversed(wanted)), f"Just downloaded shows {shelves[1]['ids']}"
+        assert shelves[1]["ids"] == wanted, f"Just downloaded shows {shelves[1]['ids']}"
 
         # Deleted from the card: it stays deleted.
         fs.path(index[wanted[0]]).unlink()

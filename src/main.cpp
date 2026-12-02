@@ -429,6 +429,24 @@ static bool sleepSyncBoot = false;
 static PowerButtonWakeWatcher sleepSyncWakeWatcher;
 // Set from BOOKORBIT_SLEEP_SYNC_PAYLOAD_QUICK_RESUME.
 static bool sleepSyncAfterQuickResumeSleep = false;
+#if CROSSINK_APP_SLEEP_SYNC_REPEAT
+// Sync While Asleep (BookOrbitSleepSyncRepeat.h): the deep sleep that ends a sleep sync
+// arms the RTC timer and leaves the next sleep sync's payload here. RTC_NOINIT survives deep
+// sleep and ESP.restart() but not power loss, hence the magic. A timer wake turns it into
+// the sleep sync's restart token; any other wake drops it.
+constexpr uint32_t SLEEP_SYNC_REPEAT_MAGIC = 0xC1EAB037;
+RTC_NOINIT_ATTR uint32_t sleepSyncRepeatMagic;
+RTC_NOINIT_ATTR uint32_t sleepSyncRepeatPayload;
+RTC_NOINIT_ATTR uint32_t sleepSyncRepeatSeconds;
+static void armSleepSyncRepeat();
+#if !defined(SIMULATOR)
+static void startSleepSyncRepeatIfDue(esp_reset_reason_t resetReason, esp_sleep_wakeup_cause_t wakeupCause);
+static void rearmSleepSyncRepeatAfterFalseWake();
+// The repeat the sleep just ended had armed: a Power press too short to wake goes back to
+// that sleep with its timer.
+static bool sleepSyncRepeatWasArmed = false;
+#endif
+#endif
 // Defined after enterDeepSleep(), which upstream's sleep-overlay test expects right after
 // the Picco charge overlay (test/scripts/test_sleep_charge_overlay.py).
 static void powerDownForDeepSleep(bool monochromeSleepFrame);
@@ -1586,6 +1604,10 @@ static void powerDownForDeepSleep([[maybe_unused]] const bool monochromeSleepFra
   std::optional<RenderLock> storageSleepLock;
   if (!RenderLock::heldByCurrentTask()) storageSleepLock.emplace();
   libraryScanSleepToken.save(!library::libraryIndexNeedsRefresh());
+#if CROSSINK_APP_SLEEP_SYNC_REPEAT
+  // Decided while the card still answers: the settings it reads are loaded by now anyway.
+  armSleepSyncRepeat();
+#endif
   // Flush and stop SDMMC before cutting rails or isolating the bus pads.
 #if FREEINK_DEVICE_PICCO && CROSSINK_BATTERY_DIAG_LOG
   // Preserve writes before a potentially hours-long USB hold, then leave the
@@ -1734,6 +1756,71 @@ void wakeFromSleepSync() {
   // A wake the user asked for: restart even if the card would not flush.
   restartForSleepSync(false);
 }
+
+#if CROSSINK_APP_SLEEP_SYNC_REPEAT
+// Every deep sleep comes through here. Only the one that ends a sleep sync wakes for the
+// next: an ordinary sleep has its sync at its start, and a sleep without one wants none.
+static void armSleepSyncRepeat() {
+  sleepSyncRepeatMagic = 0;
+#ifndef SIMULATOR
+  // A sleep cancelled after arming (the card would not shut down) must not leave the timer
+  // for the next one.
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+#endif
+  if (!sleepSyncBoot) return;
+  if (!BOOKORBIT_STORE.getSyncOnSleep() || !BOOKORBIT_STORE.hasCredentials() || WIFI_STORE.getCredentialCount() == 0) {
+    return;
+  }
+  const uint8_t hours = BookOrbitSleepSyncRepeat::sanitizeHours(BOOKORBIT_STORE.getSleepSyncRepeatHours());
+  const uint16_t battery = powerManager.getBatteryPercentage();
+  const bool usb = gpio.isUsbConnected();
+  if (!BookOrbitSleepSyncRepeat::shouldArm(hours, battery, usb)) {
+    if (hours != 0) {
+      LOG_INF("SLP", "Sync While Asleep: battery at %u%%, sleeping until woken", static_cast<unsigned>(battery));
+    }
+    return;
+  }
+  sleepSyncRepeatSeconds = static_cast<uint32_t>(hours) * 3600u;
+  // Like restartIntoSleepSync(): Power is not down, the sleep screen is the one this sync
+  // drew again, and the sync left the Library index current.
+  sleepSyncRepeatPayload = (sleepSyncAfterQuickResumeSleep ? BOOKORBIT_SLEEP_SYNC_PAYLOAD_QUICK_RESUME : 0) |
+                           (library::libraryIndexNeedsRefresh() ? 0 : BOOKORBIT_SLEEP_SYNC_PAYLOAD_LIBRARY_CURRENT);
+#ifndef SIMULATOR
+  esp_sleep_enable_timer_wakeup(BookOrbitSleepSyncRepeat::intervalUs(hours));
+#endif
+  sleepSyncRepeatMagic = SLEEP_SYNC_REPEAT_MAGIC;
+  LOG_INF("SLP", "Sync While Asleep: next sleep sync in %u h", static_cast<unsigned>(hours));
+}
+
+#ifndef SIMULATOR
+// At the very start of setup(): a timer wake from the sleep that armed the repeat restarts
+// straight into the sleep sync, the way restartIntoSleepSync() does, so that boot is the
+// sleep sync boot every sync takes. Nothing has touched the panel yet: the sleep screen stays.
+static void startSleepSyncRepeatIfDue(const esp_reset_reason_t resetReason,
+                                      const esp_sleep_wakeup_cause_t wakeupCause) {
+  const bool armed = sleepSyncRepeatMagic == SLEEP_SYNC_REPEAT_MAGIC;
+  sleepSyncRepeatMagic = 0;
+  if (!armed || resetReason != ESP_RST_DEEPSLEEP) return;
+  if (wakeupCause != ESP_SLEEP_WAKEUP_TIMER) {
+    sleepSyncRepeatWasArmed = true;
+    return;
+  }
+  clearSilentRestartReaderPageBuild();
+  // The light went out with the sleep screen.
+  silentRebootTarget = static_cast<uint32_t>(NetworkBootTarget::BOOKORBIT_SLEEP_SYNC) | SILENT_REBOOT_FRONTLIGHT_VALID;
+  silentRebootPayload = sleepSyncRepeatPayload;
+  silentRebootMagic = SILENT_REBOOT_MAGIC;
+  ESP.restart();
+}
+
+static void rearmSleepSyncRepeatAfterFalseWake() {
+  if (!sleepSyncRepeatWasArmed || sleepSyncRepeatSeconds == 0) return;
+  // Counted from now, not from the sleep's start: the RTC cannot tell how long is left.
+  esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(sleepSyncRepeatSeconds) * 1000000ULL);
+  sleepSyncRepeatMagic = SLEEP_SYNC_REPEAT_MAGIC;
+}
+#endif
+#endif
 
 // The sleep screen loses contrast while the sync runs behind it: draw it again over the
 // faded one. The Quick Resume frame is the page shown before sleep, which this boot never
@@ -2033,6 +2120,10 @@ void setup() {
     ProgressBookIterator::resetLegacyLookups();
   }
   const esp_sleep_wakeup_cause_t rawWakeupCause = esp_sleep_get_wakeup_cause();
+#if CROSSINK_APP_SLEEP_SYNC_REPEAT && !defined(SIMULATOR)
+  // Sync While Asleep: a timer wake restarts into the sleep sync here and never returns.
+  startSleepSyncRepeatIfDue(rawResetReason, rawWakeupCause);
+#endif
 #if FREEINK_DEVICE_PICCO
   const bool usbSleepWake = piccoUsbWakeToken.consume(rawResetReason == ESP_RST_SW);
 #else
@@ -2136,6 +2227,9 @@ void setup() {
       !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected()) &&
       !gpio.verifyPowerButtonWakeup(shortPressWakes, CrossPointSettings::POWER_BUTTON_LONG_PRESS_MS)) {
     LOG_DBG("MAIN", "Power-button wake not held through verification, sleeping");
+#if CROSSINK_APP_SLEEP_SYNC_REPEAT
+    rearmSleepSyncRepeatAfterFalseWake();
+#endif
     powerManager.startDeepSleep(gpio, keepLatchInSleep);
   }
 #endif

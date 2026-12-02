@@ -349,6 +349,7 @@ void BookOrbitSyncActivity::runSleepSync() {
   const bool refreshHome = homeShown && state != SYNC_FAILED;
   if (homeShown && !refreshHome) LOG_INF("BookOrbit", "Sleep sync failed: the Home snapshot stays as it was");
   const auto homeCoverSizes = BookOrbitHomeLayout::coverSizes(renderer);
+  bool newBooksShelfRefreshed = false;
   if (refreshHome && !sleepSyncWakeRequested()) BookOrbitHomeStore::refresh(&sleepSyncWakeRequested, homeCoverSizes);
   if (refreshHome && !sleepSyncWakeRequested()) BookOrbitDeviceScan::run(&sleepSyncWakeRequested);
 #if CROSSINK_APP_SLEEP_UPDATE_CHECK
@@ -362,12 +363,14 @@ void BookOrbitSyncActivity::runSleepSync() {
     const BookOrbitAutoDownload::Summary downloads = BookOrbitAutoDownload::run(&sleepSyncWakeRequested);
     // The Library must list the new books even if this sync ends before its rebuild below.
     if (downloads.downloaded > 0) library::invalidateLibraryIndex();
-    if (refreshHome && downloads.downloaded > 0 && !sleepSyncWakeRequested()) {
-      BookOrbitHomeStore::refreshNewBooksShelf(&sleepSyncWakeRequested, homeCoverSizes);
+    // The "Just downloaded" shelf is this device's own list: it takes in the new books even
+    // when the open book's sync failed and the rest of the snapshot stays as it was.
+    if (homeShown && downloads.downloaded > 0 && !sleepSyncWakeRequested()) {
+      newBooksShelfRefreshed = BookOrbitHomeStore::refreshNewBooksShelf(&sleepSyncWakeRequested, homeCoverSizes);
     }
   }
   SavedWifiConnect::disconnect();
-  if (refreshHome && !sleepSyncWakeRequested()) {
+  if ((refreshHome || newBooksShelfRefreshed) && !sleepSyncWakeRequested()) {
     BookOrbitHomeStore::decodePendingCovers(&sleepSyncWakeRequested, homeCoverSizes);
   }
   // Offline, behind the sleep screen: the Library index and the newest books' first-open
