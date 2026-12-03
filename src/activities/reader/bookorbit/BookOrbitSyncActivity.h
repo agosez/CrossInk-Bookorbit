@@ -64,6 +64,15 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncReport
   // No gesture may act on a device the user sees asleep.
   bool blocksGlobalInput() const override { return sleepSync; }
 
+  // Under the BookOrbit theme a manual sync also refreshes the Home, as the sleep sync does:
+  // BookOrbitHomeRefreshActivity joins Wi-Fi, runs this one as its child, then refreshes the
+  // Home on the same connection and decides where the device goes. Wi-Fi is up when this sync
+  // starts and stays up when it ends, and its end hands back to that activity.
+  void runInsideHomeSync() { inHomeSync = true; }
+  // The orientation the sync's screens use: the reader's, when the sync came from a book shown
+  // in its own orientation.
+  uint8_t screenOrientation() const;
+
  private:
   // The integration harness reads these values from the logs (test/integration/harness/sim.py): keep the order.
   enum State {
@@ -107,6 +116,13 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncReport
   void runSleepSync();
   // True once the sync has been abandoned for a wake press; the device is rebooting.
   bool stopIfWoken();
+
+  // See runInsideHomeSync(). The sync starts from the first loop(), where its steps can be drawn.
+  bool inHomeSync = false;
+  bool startPending = false;
+  // Wi-Fi goes down with this sync, unless the Home refresh follows on the same connection.
+  void releaseWifi();
+  uint8_t screenOrientation(bool& fromReader) const;
 
   State state = WIFI_SELECTION;
   std::string statusMessage;

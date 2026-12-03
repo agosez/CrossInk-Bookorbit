@@ -1,18 +1,24 @@
 """The BookOrbit Home theme: the tile's sync and the snapshot the page draws from, the
 Library shelves and the sources they list, a download started from a shelf, and the
-sleep sync's refresh of the snapshot."""
+Home refresh the sleep sync and BookOrbit Sync run with the book's."""
 
 from __future__ import annotations
 
 import json
 import struct
+import time
 import urllib.error
 import urllib.request
 
 from formats import listings_by_key
-from server import load_seed, server_with_failing_progress, sim_device, want_to_read_epubs
-from sim import (BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, UI_THEME_BOOKORBIT, SimFs, file_transfer_portal, run_simulator,
-                 sd_card, sleep_sync)
+from server import load_seed, peer_device, server_with_failing_progress, sim_device, want_to_read_epubs
+from sim import (BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, SIM_DEVICE_ID, UI_THEME_BOOKORBIT, SimFs, file_transfer_portal,
+                 run_simulator, sd_card, sleep_sync, sync)
+
+# The shelves' network boot (NetworkBootTarget::BOOKORBIT_HOME_SHELVES), which BookOrbit
+# Sync > Home > Refresh lists restarts into, booted into straight away.
+HOME_SHELVES_BOOT = {"CROSSPOINT_SIM_SILENT_REBOOT_MAGIC": str(0xC1EAB007),
+                     "CROSSPOINT_SIM_SILENT_REBOOT_TARGET": "37", "CROSSPOINT_SIM_SILENT_REBOOT_PAYLOAD": "0"}
 
 # /.crosspoint/bookorbit_home.bin, BookOrbitHomeSnapshot.
 # BookOrbitHomeBook: int32 id, uint32 coverVersion, uint8 progress, bool hasCover, char[46].
@@ -549,12 +555,16 @@ def scenario_home_shelf_sources() -> None:
         assert set(bottom["ids"]) <= want_ids and len(bottom["ids"]) == min(4, len(want_ids)), \
             f"want-to-read shelf {bottom['ids']} is not the server's {want_ids}"
 
-        # Power (BookOrbit Sync without a book) opens its settings; Up wraps to Home, the
-        # last row, whose page holds Refresh lists alone: it restarts into the shelves'
-        # boot, which fetches, and Back from there restarts to Home.
-        script = "3000:POWER:120;4500:UP:120;5500:CONFIRM:120;6500:CONFIRM:120"
-        output = run_simulator(fs, input_script=script, choice="none", timeout_s=30,
-                               after_reboot_script="9000:BACK:120")
+        # Power (BookOrbit Sync) without a book syncs the Home alone, as its tile does.
+        output = run_simulator(fs, input_script="3000:POWER:120", choice="none", timeout_s=14)
+        assert "Silent restart (target=network/36 " in output, "BookOrbit Sync without a book left the Home alone"
+        assert "Home refresh over (ok=1" in output, "BookOrbit Sync without a book did not refresh the Home"
+        assert "BookOrbit sync starting" not in output, "the Home sync synced a book that is not open"
+
+        # Settings > BookOrbit Sync > Home > Refresh lists restarts into the shelves' boot,
+        # which fetches; Back from there restarts to Home.
+        output = run_simulator(fs, input_script="9000:BACK:120", choice="none", timeout_s=20,
+                               extra_env=HOME_SHELVES_BOOT)
         assert "Saved 3 shelf options" in output, "Refresh lists did not save both collections and the scope"
 
         # The Library page's Customize > Edit this page: its top shelf's widget list opens
@@ -587,6 +597,75 @@ def scenario_home_shelf_sources() -> None:
         assert set(top["ids"]) <= scope_ids and len(top["ids"]) == min(4, len(scope_ids)), \
             f"scope shelf {top['ids']} is not the scope's {scope_ids}"
         assert bottom["kind"] == HOME_SHELF_KIND["want_to_read"], f"the bottom shelf changed: {bottom}"
+
+
+def scenario_home_tile_syncs_book() -> None:
+    """The Home tile syncs the open book before the Home, as BookOrbit Sync and the sleep
+    sync do: the device's further position reaches the server, then the snapshot is written
+    on the same connection, and the sync ends at Home."""
+    manifest, _ = load_seed()
+    seeded = manifest["progress"][2]
+    book_hash = seeded["hash"]
+    peer = peer_device(manifest)
+    # The peer's 40% is the newest thing on the server again, whatever earlier runs left.
+    peer.put_progress(book_hash, seeded["progress"], seeded["percentage"])
+
+    with sd_card(manifest) as fs:
+        fs.update_settings(uiTheme=UI_THEME_BOOKORBIT)
+        fs.open_book(seeded, progress=(4, 0, 1))
+        # Synced after the peer's upload: the smart rules upload without asking.
+        fs.write_sync_marker(book_hash, int(time.time()) + 3600)
+
+        # The current book's tile comes first, then the BookOrbit tile, as without a book.
+        output = run_simulator(fs, input_script=HOME_TILE_SYNC, choice="none", timeout_s=30)
+        assert "Silent restart (target=network/36 " in output, "the tile did not restart into the Home sync"
+        assert "Book sync over" in output, "the tile did not sync the open book"
+        assert output.index("Book sync over") < output.index("Home refresh over (ok=1"), \
+            "the Home was not refreshed after the book"
+        assert "sync scenario finished" in output, "the Home sync never reached its end marker"
+        assert home_snapshot_header(fs) is not None, "the tile wrote no Home snapshot"
+
+    remote = peer.get_progress(book_hash)
+    assert float(remote.get("percentage", 0)) > 0.5, f"server progress not advanced: {remote}"
+    assert remote.get("device_id") == SIM_DEVICE_ID, f"unexpected device id: {remote}"
+
+
+def scenario_home_tile_failure_keeps_home() -> None:
+    """A tile sync that fails for the book leaves the Home snapshot alone, as the sleep sync
+    does: the tile dates the snapshot as the last sync. The error screen waits for Back,
+    pressed once the device has restarted into the Home sync."""
+    manifest, _ = load_seed()
+
+    with sd_card(manifest) as fs, server_with_failing_progress() as url:
+        fs.update_bookorbit(serverUrl=url)
+        fs.update_settings(uiTheme=UI_THEME_BOOKORBIT)
+        fs.open_book(manifest["progress"][2], progress=(4, 0, 1))
+
+        output = run_simulator(fs, input_script=HOME_TILE_SYNC, choice="none", timeout_s=30,
+                               after_reboot_script="7000:BACK:120;10000:BACK:120;13000:BACK:120")
+        assert "Silent restart (target=network/36 " in output, "the tile did not restart into the Home sync"
+        assert "Book sync over (state=%d)" % BOOKORBIT_SYNC_FAILED in output, "the book sync did not fail"
+        assert "Home refresh over" not in output, "the Home was refreshed after a failed book sync"
+        assert "sync scenario finished" in output, "the Home sync never reached its end marker"
+        assert home_snapshot_header(fs) is None, "a failed tile sync wrote a Home snapshot"
+
+
+def scenario_sync_shortcut_refreshes_home() -> None:
+    """BookOrbit Sync refreshes the Home after the book, as the tile does, but only under the
+    BookOrbit theme; elsewhere it syncs the book alone, as before."""
+    manifest, _ = load_seed()
+    seeded = manifest["progress"][2]
+    for theme, expected in ((UI_THEME_BOOKORBIT, True), (None, False)):
+        with sd_card(manifest) as fs:
+            if theme is not None:
+                fs.update_settings(uiTheme=theme)
+            fs.open_book(seeded, progress=(4, 0, 1))
+            fs.write_sync_marker(seeded["hash"], int(time.time()) + 3600)
+            output = sync(fs, "none")
+            assert "Silent restart (target=network/32 " in output, f"theme {theme}: Power started no book sync"
+            assert "Document hash" in output, f"theme {theme}: the book was not synced"
+            refreshed = home_snapshot_header(fs) is not None
+            assert refreshed == expected, f"theme {theme}: Home snapshot written={refreshed}, expected={expected}"
 
 
 def scenario_sleep_sync_refreshes_home() -> None:

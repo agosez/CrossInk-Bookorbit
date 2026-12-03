@@ -1802,7 +1802,8 @@ void HomeActivity::activateBookOrbitStop(const BookOrbitHomeUi::Stop& stop) {
       break;
     }
     case BookOrbitHomeUi::Action::Refresh:
-      silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH);
+      // The whole sync, as BookOrbit Sync and the sleep sync: the open book, then the Home.
+      silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH, BOOKORBIT_HOME_REFRESH_PAYLOAD_SYNC_BOOK);
       break;
     case BookOrbitHomeUi::Action::EditSlot:  // the editor's own
     case BookOrbitHomeUi::Action::None:

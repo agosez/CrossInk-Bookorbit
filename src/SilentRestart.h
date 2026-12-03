@@ -33,7 +33,8 @@ enum class NetworkBootTarget : uint32_t {
   // listing it loads is a TLS session that needs a 16 KB record buffer in one block,
   // which the rest of the app's heap no longer has after a few pages (issue #96).
   BOOKORBIT_CATALOG = 35,
-  // The BookOrbit Home's own sync: replaces its snapshot, then restarts to Home.
+  // The BookOrbit Home's own sync: syncs the open book when its tile asked, replaces the
+  // Home snapshot, then restarts to Home.
   BOOKORBIT_HOME_REFRESH = 36,
   // BookOrbit Sync > Home, refreshing the collections and SmartScopes its shelves are
   // picked from before it shows them.
@@ -51,6 +52,10 @@ constexpr uint32_t BOOKORBIT_SYNC_PAYLOAD_HAS_PARAGRAPH = 1u << 16;
 // (Mirrors the KOReader sync orientation payload.)
 constexpr uint32_t BOOKORBIT_SYNC_PAYLOAD_ORIENTATION_SHIFT = 17u;
 constexpr uint32_t BOOKORBIT_SYNC_PAYLOAD_ORIENTATION_MASK = 0x7u << BOOKORBIT_SYNC_PAYLOAD_ORIENTATION_SHIFT;
+// Bit 20: the Library index matched the card before the restart. Under the BookOrbit theme
+// the sync runs the device scan too, which would otherwise rebuild that index for nothing
+// (see BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT).
+constexpr uint32_t BOOKORBIT_SYNC_PAYLOAD_LIBRARY_CURRENT = 1u << 20;
 // BOOKORBIT_SLEEP_SYNC payload: Power was still held when the device went to sleep (a
 // long-press sleep), so that press belongs to the sleep gesture and must be released
 // before a press can wake the device out of the sync.
@@ -65,6 +70,9 @@ constexpr uint32_t BOOKORBIT_SLEEP_SYNC_PAYLOAD_LIBRARY_CURRENT = 1u << 2;
 // BOOKORBIT_HOME_REFRESH payload: the same for the Home tile's sync, whose device scan
 // would otherwise rebuild a Library index that still matches the card.
 constexpr uint32_t BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT = 1u << 0;
+// BOOKORBIT_HOME_REFRESH payload: the Home tile's sync, which syncs the open book first, as
+// BookOrbit Sync does. A Home edit that needs a new shelf refreshes the Home alone.
+constexpr uint32_t BOOKORBIT_HOME_REFRESH_PAYLOAD_SYNC_BOOK = 1u << 1;
 
 constexpr bool isNetworkBootTargetValue(const uint32_t value) {
   switch (static_cast<NetworkBootTarget>(value)) {

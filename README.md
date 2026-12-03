@@ -115,6 +115,8 @@ BookOrbit identifies books by the binary partial-MD5 hash of the EPUB file (the 
 
 **Settings → Controls** lets you bind _BookOrbit Sync_ to the power button (short or long press) or to a long press on Menu or Back. The action also works outside the reader: it syncs the book you last had open, or opens the BookOrbit settings if no account is configured yet.
 
+With the BookOrbit Home theme, BookOrbit Sync, from the menu or a shortcut, does what the BookOrbit tile and Sync on Sleep do: once the book is synced, it refreshes Home and looks for BookOrbit books copied to the card, on the same connection, before taking you back to the book. With no book open, it refreshes Home alone.
+
 ### Syncing when the device goes to sleep
 
 Turn on **Settings → System → BookOrbit Sync → Sync on Sleep** and the device syncs the book you last had open every time it goes to sleep, whether from the power button, the sleep timer or a Quick Lock timeout. The sleep screen goes up first. The device then joins a saved Wi-Fi network (the last one used first, then any other saved network in range), runs a full sync behind that screen, draws the sleep screen again and finishes going to sleep. Nothing else is shown. The second refresh is there because the sleep screen loses some contrast while the sync runs behind it; a Quick Resume screen comes back in plain black and white, without the smoothed text the reader draws.

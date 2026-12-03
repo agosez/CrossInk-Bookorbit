@@ -262,10 +262,14 @@ Opening Home never uses the network. It draws from what is on the SD card:
 - the statistics recorded on the device;
 - a snapshot of your BookOrbit data.
 
-**Sync on Sleep**, or selecting the BookOrbit tile, refreshes the snapshot: the goal, the
-badge, the highlight, the shelves and their covers, and reading from your other devices.
-Reading on the device counts straight away. Once a sync has sent it to BookOrbit, the next
-refresh shows the server's own numbers.
+**Sync on Sleep**, **BookOrbit Sync** or selecting the BookOrbit tile refreshes the
+snapshot: the goal, the badge, the highlight, the shelves and their covers, and reading from
+your other devices. All three run the same sync: the book you last had open first, then the
+snapshot. If the book could not be synced, the snapshot stays as it was until the next sync,
+so the tile's age still tells you when a sync last went through. The tile then brings you
+back to Home, and BookOrbit Sync to the book. Reading on
+the device counts straight away. Once a sync has sent it to BookOrbit, the next refresh shows
+the server's own numbers.
 
 Covers drawn at a new size are prepared when you save a page, without the network. A
 cover the reader has not fetched yet comes with the next sync.

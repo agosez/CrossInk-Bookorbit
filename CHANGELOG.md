@@ -5,6 +5,14 @@ records only its own additions. Each release states the CrossInk version it is b
 on; for everything inherited from upstream, see the
 [CrossInk changelog](https://github.com/uxjulia/CrossInk/blob/main/CHANGELOG.md).
 
+## [Unreleased]
+
+Based on CrossInk v2.0.0.
+
+### Changed
+
+- With the BookOrbit Home theme, **BookOrbit Sync** and the Home's BookOrbit tile now run the same sync, the one Sync on Sleep already runs: first the open book (position, reading stats, highlights and bookmarks), then the Home's statistics and shelves and the scan for books copied to the card, on a single connection. Until now BookOrbit Sync left the Home as it was, and the tile left the book alone. The tile still brings you back to Home, and BookOrbit Sync to the book; without an open book, BookOrbit Sync now refreshes the Home instead of opening its settings, which stay in **Settings**. With the other themes, BookOrbit Sync still syncs the book alone.
+
 ## [v2.0.0+bookorbit.2] - 2026-12-01
 
 Based on CrossInk v2.0.0.

@@ -542,6 +542,9 @@ bool silentRestartToNetwork(const NetworkBootTarget target, const uint32_t paylo
   if (target == NetworkBootTarget::BOOKORBIT_HOME_REFRESH && !library::libraryIndexNeedsRefresh()) {
     bootPayload |= BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT;
   }
+  if (target == NetworkBootTarget::BOOKORBIT_SYNC && !library::libraryIndexNeedsRefresh()) {
+    bootPayload |= BOOKORBIT_SYNC_PAYLOAD_LIBRARY_CURRENT;
+  }
   LOG_DBG("MAIN", "Silent restart (target=network/%lu payload=%lu)", static_cast<unsigned long>(target),
           static_cast<unsigned long>(bootPayload));
   return restartWithSilentToken(static_cast<uint32_t>(target), bootPayload);
@@ -605,44 +608,23 @@ bool startGlobalSyncProgress(const bool networkBootReady, const uint8_t readerOr
 #endif
 }
 
-// Mirrors startGlobalSyncProgress() for the BookOrbit provider (kept separate, like the
-// sync activities themselves, so BookOrbit support cannot regress the KOReader path).
-// networkBootReady mirrors the KOReader flow: false is a live request, which restarts
-// into a minimal network boot like KOReader does; true is the resume after that
-// restart. The payload is the BOOKORBIT_SYNC restart payload. sleepSync starts the
-// sync that runs behind the sleep screen; it always comes from its own network boot.
-bool startGlobalBookOrbitSync(const bool networkBootReady, const uint32_t payload, const bool sleepSync) {
-  if (!BOOKORBIT_STORE.hasCredentials()) {
-    if (networkBootReady) return false;
-    activityManager.pushActivity(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInputManager));
-    return true;
-  }
+static bool isSyncableBook(const std::string& epubPath) {
+  return !epubPath.empty() && FsHelpers::hasEpubExtension(epubPath) && Storage.exists(epubPath.c_str());
+}
 
-  const std::string epubPath = APP_STATE.openEpubPath;
-  if (epubPath.empty() || !FsHelpers::hasEpubExtension(epubPath) || !Storage.exists(epubPath.c_str())) {
-    if (networkBootReady) return false;
-    LOG_DBG("MAIN", "No syncable EPUB open, opening BookOrbit settings instead");
-    activityManager.pushActivity(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInputManager));
-    return true;
-  }
-
-  // Restart before loading anything: the epub load below would only be thrown away, and
-  // BookOrbitSyncActivity::onEnter() would order this same restart anyway. The position
-  // comes from saved progress here, so the restart payload carries no paragraph anchor.
-  if (!networkBootReady) {
-    silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_SYNC);
-    return true;
-  }
-
+// The book sync of a BookOrbit network boot. The position comes from saved progress, plus
+// the paragraph anchor and the reader orientation the BOOKORBIT_SYNC payload carries (0 for
+// none). Null when the book cannot be loaded (bookLoaded false) or on OOM.
+static std::unique_ptr<BookOrbitSyncActivity> makeBookOrbitBookSync(const std::string& epubPath, const uint32_t payload,
+                                                                    const bool sleepSync, bool& bookLoaded) {
   // A catalog update this book has not finished (see ReaderActivity::loadEpub): the sync must
   // see the state under the new copy's hash, and no highlight whose chapter changed.
   if (BookUpdateMigration::pending(epubPath)) BookUpdateMigration::begin(epubPath, /*renderCacheIsOld=*/false);
   auto epub = std::make_shared<Epub>(epubPath, "/.crosspoint");
-  if (!epub->load(true, SETTINGS.embeddedStyle == 0)) {
+  bookLoaded = epub->load(true, SETTINGS.embeddedStyle == 0);
+  if (!bookLoaded) {
     LOG_ERR("MAIN", "Failed to load EPUB for global BookOrbit sync: %s", epubPath.c_str());
-    if (sleepSync) return false;
-    activityManager.pushActivity(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInputManager));
-    return true;
+    return nullptr;
   }
   BookUpdateMigration::finish(*epub);
 
@@ -689,13 +671,91 @@ bool startGlobalBookOrbitSync(const bool networkBootReady, const uint32_t payloa
 
   auto syncActivity = makeUniqueNoThrow<BookOrbitSyncActivity>(
       renderer, mappedInputManager, epubPath, spineIndex, pageNumber, totalPagesInSpine, std::move(localKoPos),
-      std::move(localChapterName), paragraphIndex, networkBootReady, readerOrientation, sleepSync);
+      std::move(localChapterName), paragraphIndex, /*networkBoot=*/true, readerOrientation, sleepSync);
   if (!syncActivity) {
     LOG_ERR("MAIN", "OOM: BookOrbit sync activity (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  }
+  return syncActivity;
+}
+
+// The BookOrbit theme's manual sync, in its network boot: the book's, when there is one,
+// then the Home's (BookOrbitHomeRefreshActivity).
+static bool startBookOrbitHomeSync(std::unique_ptr<BookOrbitSyncActivity> bookSync,
+                                   const BookOrbitHomeRefreshActivity::Landing landing) {
+  auto homeSync =
+      makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager, std::move(bookSync), landing);
+  if (!homeSync) {
+    LOG_ERR("MAIN", "OOM: BookOrbit Home sync after minimal boot (free=%u maxAlloc=%u)", ESP.getFreeHeap(),
+            ESP.getMaxAllocHeap());
     return false;
   }
+  activityManager.replaceActivity(std::move(homeSync));
+  return true;
+}
+
+// Mirrors startGlobalSyncProgress() for the BookOrbit provider (kept separate, like the
+// sync activities themselves, so BookOrbit support cannot regress the KOReader path).
+// networkBootReady mirrors the KOReader flow: false is a live request, which restarts
+// into a minimal network boot like KOReader does; true is the resume after that
+// restart. The payload is the BOOKORBIT_SYNC restart payload. sleepSync starts the
+// sync that runs behind the sleep screen; it always comes from its own network boot.
+// Under the BookOrbit theme the sync does what the sleep sync and the Home tile do: the
+// book, then the Home and the card scan, on one connection, or the Home alone without a book.
+bool startGlobalBookOrbitSync(const bool networkBootReady, const uint32_t payload, const bool sleepSync) {
+  if (!BOOKORBIT_STORE.hasCredentials()) {
+    if (networkBootReady) return false;
+    activityManager.pushActivity(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInputManager));
+    return true;
+  }
+
+  // The sleep sync refreshes the Home itself (BookOrbitSyncActivity::runSleepSync()).
+  const bool withHome = !sleepSync && UITheme::hasBookOrbitHome();
+  const std::string epubPath = APP_STATE.openEpubPath;
+  if (!isSyncableBook(epubPath)) {
+    if (networkBootReady) return false;
+    if (withHome) {
+      LOG_DBG("MAIN", "No syncable EPUB open, syncing the BookOrbit Home alone");
+      silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH);
+      return true;
+    }
+    LOG_DBG("MAIN", "No syncable EPUB open, opening BookOrbit settings instead");
+    activityManager.pushActivity(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInputManager));
+    return true;
+  }
+
+  // Restart before loading anything: the epub load below would only be thrown away, and
+  // BookOrbitSyncActivity::onEnter() would order this same restart anyway. The position
+  // comes from saved progress here, so the restart payload carries no paragraph anchor.
+  if (!networkBootReady) {
+    silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_SYNC);
+    return true;
+  }
+
+  bool bookLoaded = false;
+  auto syncActivity = makeBookOrbitBookSync(epubPath, payload, sleepSync, bookLoaded);
+  if (!bookLoaded) {
+    if (sleepSync) return false;
+    activityManager.pushActivity(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInputManager));
+    return true;
+  }
+  if (!syncActivity) return false;
+  if (withHome) return startBookOrbitHomeSync(std::move(syncActivity), BookOrbitHomeRefreshActivity::Landing::Reader);
   activityManager.replaceActivity(std::move(syncActivity));
   return true;
+}
+
+// NetworkBootTarget::BOOKORBIT_HOME_REFRESH. From the Home tile it syncs the open book first,
+// as BookOrbit Sync does; without one, or for a Home edit, it refreshes the Home alone.
+static bool startBookOrbitHomeRefresh(const uint32_t payload) {
+  std::unique_ptr<BookOrbitSyncActivity> bookSync;
+  const std::string& epubPath = APP_STATE.openEpubPath;
+  if ((payload & BOOKORBIT_HOME_REFRESH_PAYLOAD_SYNC_BOOK) != 0 && BOOKORBIT_STORE.hasCredentials() &&
+      isSyncableBook(epubPath)) {
+    // A book that cannot be loaded leaves the Home to refresh alone.
+    bool bookLoaded = false;
+    bookSync = makeBookOrbitBookSync(epubPath, 0, false, bookLoaded);
+  }
+  return startBookOrbitHomeSync(std::move(bookSync), BookOrbitHomeRefreshActivity::Landing::Home);
 }
 
 CrossPointSettings::SHORT_PWRBTN getPowerButtonAction() {
@@ -2183,6 +2243,9 @@ void setup() {
         launched = startGlobalSyncProgress(true, decodeKOReaderSyncOrientation(snapshotPayload));
         break;
       case NetworkBootTarget::BOOKORBIT_SYNC:
+        if ((snapshotPayload & BOOKORBIT_SYNC_PAYLOAD_LIBRARY_CURRENT) != 0) {
+          library::restoreLibraryIndexAfterSleep();
+        }
         launched = startGlobalBookOrbitSync(true, snapshotPayload);
         break;
       case NetworkBootTarget::BOOKORBIT_SLEEP_SYNC:
@@ -2194,20 +2257,12 @@ void setup() {
       case NetworkBootTarget::BOOKORBIT_CATALOG:
         launched = activityManager.goToBookOrbitCatalog(/*networkBootReady=*/true);
         break;
-      case NetworkBootTarget::BOOKORBIT_HOME_REFRESH: {
+      case NetworkBootTarget::BOOKORBIT_HOME_REFRESH:
         if ((snapshotPayload & BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT) != 0) {
           library::restoreLibraryIndexAfterSleep();
         }
-        auto refresh = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager);
-        if (refresh) {
-          activityManager.replaceActivity(std::move(refresh));
-          launched = true;
-        } else {
-          LOG_ERR("MAIN", "OOM: BookOrbit Home refresh after minimal boot (free=%u maxAlloc=%u)", ESP.getFreeHeap(),
-                  ESP.getMaxAllocHeap());
-        }
+        launched = startBookOrbitHomeRefresh(snapshotPayload);
         break;
-      }
       case NetworkBootTarget::BOOKORBIT_HOME_SHELVES: {
         auto shelves = makeUniqueNoThrow<BookOrbitSettingsActivity>(
             renderer, mappedInputManager, BookOrbitSettingsActivity::Page::Home, /*networkBoot=*/true);

@@ -25,8 +25,9 @@
  * keyed by the book's content, so the copy kept has them. Books in /Read stay put, as does
  * a book whose destination holds a different file.
  *
- * Runs in two halves around the network, from the BookOrbit theme's syncs (the sleep sync
- * and the Home tile's refresh). Both are blocking and poll `cancelled` between steps.
+ * Runs in two halves around the network, from the BookOrbit theme's syncs (the sleep sync,
+ * and the manual one its Home tile and BookOrbit Sync start). Both are blocking and poll
+ * `cancelled` between steps.
  */
 namespace BookOrbitDeviceScan {
 

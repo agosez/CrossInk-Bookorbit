@@ -302,8 +302,9 @@ def presses(start_ms: int, key: str, count: int, step_ms: int = 350) -> list[str
 TO_CATALOG = ["6000:DOWN", "6500:DOWN", "7000:CONFIRM"]
 # The catalog's root, left once built: it counts the books on the card as it builds.
 CATALOG_ROOT = ";".join(TO_CATALOG + ["13000:QUIT"])
-# The BookOrbit Home's tile, the page's second stop without books: Confirm syncs the Home,
-# over two restarts, so such a run can only end on its timeout.
+# The BookOrbit Home's tile, the page's second stop, after the current book's (or its empty
+# place): Confirm syncs the open book, if any, then the Home, over two restarts, so a run
+# without a book can only end on its timeout.
 HOME_TILE_SYNC = "3000:DOWN:120;4500:CONFIRM:120"
 
 

@@ -186,11 +186,28 @@ void BookOrbitSyncActivity::returnToReader() {
   // next manual sync does.
   if (sleepSync) return;
   if (offerBookUpdate()) return;
+  if (inHomeSync) {
+    // The Home refresh follows unless the book failed (reported as cancelled, see
+    // BookOrbitHomeRefreshActivity::runBookSync()); that activity also ends the simulator's
+    // scripted runs.
+    LOG_INF("BookOrbit", "Book sync over (state=%d)", static_cast<int>(state));
+    ActivityResult result;
+    result.isCancelled = state == SYNC_FAILED;
+    setResult(std::move(result));
+    syncSession.reset();
+    finish();
+    return;
+  }
 #ifdef SIMULATOR
   endSimulatorScenarioIfRequested(static_cast<int>(state));
 #endif
   syncSession.reset();
   activityManager.goToReader(epubPath);
+}
+
+void BookOrbitSyncActivity::releaseWifi() {
+  // The sleep sync closes the connection itself, once the Home is refreshed (runSleepSync()).
+  if (!sleepSync && !inHomeSync) SavedWifiConnect::disconnect();
 }
 
 void BookOrbitSyncActivity::resolveUpdateBook() {
@@ -403,7 +420,7 @@ void BookOrbitSyncActivity::performSync() {
   }
   if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
     LOG_ERR("BookOrbit", "Fetch progress screen could not be rendered synchronously; aborting sync");
-    SavedWifiConnect::disconnect();
+    releaseWifi();
     fail(tr(STR_SYNC_FAILED_MSG));
     return;
   }
@@ -638,7 +655,7 @@ void BookOrbitSyncActivity::performUpload() {
   if (!localProgress.valid || localProgress.xpath.empty()) {
     LOG_ERR("BookOrbit", "Local position has no structural xpointer; not uploading it");
     syncSession.reset();
-    SavedWifiConnect::disconnect();
+    releaseWifi();
     fail(tr(STR_SYNC_FAILED_MSG));
     return;
   }
@@ -650,7 +667,7 @@ void BookOrbitSyncActivity::performUpload() {
   if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
     LOG_ERR("BookOrbit", "Upload progress screen could not be rendered synchronously; aborting upload");
     syncSession.reset();
-    SavedWifiConnect::disconnect();
+    releaseWifi();
     fail(tr(STR_SYNC_FAILED_MSG));
     return;
   }
@@ -671,8 +688,7 @@ void BookOrbitSyncActivity::performUpload() {
   const auto result = BookOrbitSyncClient::updateProgress(progress);
 
   syncSession.reset();
-  // The sleep sync refreshes Home on this connection next; runSleepSync() closes it.
-  if (!sleepSync) SavedWifiConnect::disconnect();
+  releaseWifi();
 
   if (result != BookOrbitSyncClient::OK) {
     {
@@ -690,7 +706,8 @@ void BookOrbitSyncActivity::performUpload() {
     RenderLock lock(*this);
     state = UPLOAD_COMPLETE;
   }
-  if (smartSyncEnabled()) {
+  // Inside the Home sync the screen moves on too: the Home refresh is still to come.
+  if (smartSyncEnabled() || inHomeSync) {
     markAutoReturn();
   }
   requestUpdate(true);
@@ -701,6 +718,23 @@ void BookOrbitSyncActivity::uploadFromNoRemotePrompt() {
     documentHash = KOReaderDocumentId::calculate(epubPath);
   }
   performUpload();
+}
+
+uint8_t BookOrbitSyncActivity::screenOrientation(bool& fromReader) const {
+  fromReader = readerOrientation < CrossPointSettings::ORIENTATION_COUNT;
+  uint8_t orientation = fromReader ? readerOrientation : SETTINGS.orientation;
+  const PendingOverlayResume& resume = APP_STATE.pendingOverlayResume;
+  if (resume.origin == PendingOverlayOrigin::Reader && resume.overlay == PendingOverlayType::FrontlightDrawer &&
+      resume.preserveReaderOrientation && resume.readerOrientation < CrossPointSettings::ORIENTATION_COUNT) {
+    orientation = resume.readerOrientation;
+    fromReader = true;
+  }
+  return orientation;
+}
+
+uint8_t BookOrbitSyncActivity::screenOrientation() const {
+  bool fromReader = false;
+  return screenOrientation(fromReader);
 }
 
 void BookOrbitSyncActivity::onEnter() {
@@ -720,14 +754,8 @@ void BookOrbitSyncActivity::onEnter() {
     touchOverrideActive = true;
   }
 
-  bool hasReaderOrientation = readerOrientation < CrossPointSettings::ORIENTATION_COUNT;
-  uint8_t syncOrientation = hasReaderOrientation ? readerOrientation : SETTINGS.orientation;
-  const PendingOverlayResume& resume = APP_STATE.pendingOverlayResume;
-  if (resume.origin == PendingOverlayOrigin::Reader && resume.overlay == PendingOverlayType::FrontlightDrawer &&
-      resume.preserveReaderOrientation && resume.readerOrientation < CrossPointSettings::ORIENTATION_COUNT) {
-    syncOrientation = resume.readerOrientation;
-    hasReaderOrientation = true;
-  }
+  bool hasReaderOrientation = false;
+  const uint8_t syncOrientation = screenOrientation(hasReaderOrientation);
   ReaderUtils::applyOrientation(renderer, syncOrientation);
   lockInitialConfirmRelease = mappedInput.isPressed(MappedInputManager::Button::Confirm);
 
@@ -754,6 +782,13 @@ void BookOrbitSyncActivity::onEnter() {
         (currentParagraphIndex ? (BOOKORBIT_SYNC_PAYLOAD_HAS_PARAGRAPH | *currentParagraphIndex) : 0);
     silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_SYNC, payload);
     return;  // only reached when a deep sleep in progress suppressed the restart
+  }
+
+  if (inHomeSync) {
+    // Wi-Fi belongs to the Home sync, which already joined it. From onEnter() a step's
+    // render would only be drawn once the whole sync was over.
+    startPending = true;
+    return;
   }
 
   sdFontSystem.releaseLoadedFont(renderer);
@@ -901,6 +936,12 @@ void BookOrbitSyncActivity::renderResult(const Rect& screen, const ThemeMetrics&
 void BookOrbitSyncActivity::loop() {
   if (sleepSync) {
     runSleepSync();  // ends in deep sleep or in a wake restart
+    return;
+  }
+
+  if (startPending) {
+    startPending = false;
+    onWifiSelectionComplete(true);
     return;
   }
 
