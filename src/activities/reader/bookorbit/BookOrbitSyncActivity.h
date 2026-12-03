@@ -60,10 +60,7 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncEngine
     NO_REMOTE_PROGRESS,
     SYNC_FAILED,
     NO_CREDENTIALS,
-    SYNC_COMPLETE,
-    // The server knows the book but not this copy of it (positionIncompatible): offered once
-    // the sync is over, on the way back to the book.
-    UPDATE_OFFER
+    SYNC_COMPLETE
   };
 
   using Outcome = BookOrbitSyncEngine::Outcome;
@@ -140,12 +137,11 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncEngine
   void handleResultInput(bool backRequested);
   void handleNoRemoteProgressInput(bool backRequested);
 
-  // See BookOrbitSyncEngine::documentIncompatible().
+  // The server knows the book but not this copy of it (BookOrbitSyncEngine::documentIncompatible()):
+  // BookOrbitBookUpdateOfferActivity is offered once the sync is over, on the way back to the book.
   bool updateOffered = false;
-  // Shows the offer and returns true, once per sync; false lets the sync end.
+  // Opens the offer and returns true, once per sync; false lets the sync end.
   bool offerBookUpdate();
-  void startBookUpdate();
-  void handleUpdateOfferInput(bool backRequested);
 
   bool consumeInitialConfirmRelease();
   void returnToReader();

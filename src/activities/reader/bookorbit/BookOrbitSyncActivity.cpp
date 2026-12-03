@@ -3,11 +3,13 @@
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Memory.h>
 #include <WiFi.h>
 
 #include <string>
 #include <utility>
 
+#include "BookOrbitBookUpdateOfferActivity.h"
 #include "BookOrbitCredentialStore.h"
 #include "BookOrbitSyncLaunch.h"
 #include "BookOrbitSyncScreens.h"
@@ -18,8 +20,6 @@
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
-#include "activities/browser/bookorbit/BookOrbitCatalogLink.h"
-#include "activities/browser/bookorbit/BookOrbitCatalogListCache.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/reader/ReaderUtils.h"
 #include "components/TouchActionButtons.h"
@@ -211,73 +211,15 @@ bool BookOrbitSyncActivity::offerBookUpdate() {
   if (updateOffered || !engine.documentIncompatible()) return false;
   updateOffered = true;
   engine.closeSession();  // nothing more goes over it; the update restarts into the catalog
-  {
-    RenderLock lock(*this);
-    state = UPDATE_OFFER;
+  auto offer = makeUniqueNoThrow<BookOrbitBookUpdateOfferActivity>(renderer, mappedInput, engine.bookPath(),
+                                                                   engine.updateBookId());
+  if (!offer) {
+    LOG_ERR("BookOrbit", "OOM: book update offer (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+    return false;
   }
-  requestUpdate(true);
+  // The offer only returns when declined (an update restarts into the catalog): the sync ends.
+  startActivityForResult(std::move(offer), [this](const ActivityResult&) { returnToReader(); });
   return true;
-}
-
-void BookOrbitSyncActivity::startBookUpdate() {
-  const std::string& epubPath = engine.bookPath();
-  BookOrbitCatalogLink link;
-  link.bookId = engine.updateBookId();
-  link.replacePath = epubPath;
-  // Shown on the download screen; the file name is what this device calls the book.
-  link.title = epubPath.substr(epubPath.find_last_of('/') + 1);
-  const size_t dot = link.title.rfind('.');
-  if (dot != std::string::npos) link.title.resize(dot);
-  // Through the catalog's network boot rather than a pushed catalog: leaving this activity in
-  // place would run onExit()'s restart into the reader. The catalog reads the link back,
-  // downloads over this file and reopens it.
-  if (!BookOrbitCatalogListCache::saveEntryLink(link)) {
-    LOG_ERR("BookOrbit", "Could not save the catalog link to update this copy");
-    returnToReader();
-    return;
-  }
-  LOG_INF("BookOrbit", "Restarting into the catalog to update %s (book %lld)", epubPath.c_str(),
-          static_cast<long long>(link.bookId));
-  SavedWifiConnect::disconnect();
-  silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_CATALOG);
-  // Only returns when deep sleep is already under way, which ends this session anyway.
-  BookOrbitCatalogListCache::discardEntryLink();
-}
-
-void BookOrbitSyncActivity::handleUpdateOfferInput(const bool backRequested) {
-  const bool canUpdate = engine.updateBookId() != 0;
-  if (BookOrbitSyncSimHooks::updateScripted() && canUpdate) {
-    startBookUpdate();
-    return;
-  }
-  if (BookOrbitSyncSimHooks::runScripted()) {
-    returnToReader();
-    return;
-  }
-  if (canUpdate && mappedInput.hasTouch()) {
-    const Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-    int touchedOption = -1;
-    const auto touch =
-        BookOrbitSyncScreens::promptTouch(mappedInput, screen, UITheme::getInstance().getMetrics(), touchedOption);
-    if (touch == MappedInputManager::RowTouch::Down) return;
-    if (touch == MappedInputManager::RowTouch::Tap) {
-      if (touchedOption == 0) {
-        startBookUpdate();
-      } else if (touchedOption == 1) {
-        returnToReader();
-      }
-      return;
-    }
-  }
-  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    if (canUpdate) {
-      startBookUpdate();
-    } else {
-      returnToReader();
-    }
-    return;
-  }
-  if (backRequested) returnToReader();
 }
 
 bool BookOrbitSyncActivity::consumeInitialConfirmRelease() {
@@ -400,12 +342,8 @@ void BookOrbitSyncActivity::onExit() {
 }
 
 Rect BookOrbitSyncActivity::headerBandRect() const {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  // Touch devices get the compact band the back button is drawn into, which is
-  // not metrics.headerHeight: content below it starts lower.
-  return Rect{screen.x, screen.y + metrics.topPadding, screen.width,
-              TouchHeaderBackButton::height(metrics, mappedInput)};
+  return BookOrbitSyncScreens::headerBand(UITheme::getInstance().getScreenSafeArea(renderer, true, false),
+                                          UITheme::getInstance().getMetrics(), mappedInput);
 }
 
 void BookOrbitSyncActivity::drawHints(const char* confirm, const char* up, const char* down) {
@@ -419,14 +357,8 @@ void BookOrbitSyncActivity::render(RenderLock&&) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
 
-  // On touch devices the title band carries the way back: the result screen's
-  // choices are the only other tap targets, and the rest have none at all.
   const Rect header = headerBandRect();
-  if (mappedInput.hasTouchHardware()) {
-    TouchHeaderBackButton::draw(renderer, header, tr(STR_BOOKORBIT_SYNC), /*readerContext=*/true);
-  } else {
-    GUI.drawHeader(renderer, header, tr(STR_BOOKORBIT_SYNC));
-  }
+  BookOrbitSyncScreens::drawHeader(renderer, header, mappedInput.hasTouchHardware());
 
   const int top = screen.y + screen.height / 2 - 40;
   switch (state) {
@@ -469,14 +401,6 @@ void BookOrbitSyncActivity::render(RenderLock&&) {
       BookOrbitSyncScreens::drawFailure(renderer, screen, metrics, top, statusMessage.c_str());
       drawHints();
       break;
-    case UPDATE_OFFER: {
-      const bool canUpdate = engine.updateBookId() != 0;
-      BookOrbitSyncScreens::drawUpdateOffer(renderer, screen, metrics, top, canUpdate && mappedInput.hasTouch());
-      const auto labels =
-          mappedInput.mapLabels(canUpdate ? tr(STR_NOT_NOW) : tr(STR_BACK), canUpdate ? tr(STR_UPDATE) : "", "", "");
-      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, true);
-      break;
-    }
     case WIFI_SELECTION:
     case CONNECTING:
       // Nothing of this activity's own is shown before the sync starts.
@@ -543,11 +467,6 @@ void BookOrbitSyncActivity::loop() {
 
   if (state == SHOWING_RESULT) {
     handleResultInput(backRequested);
-    return;
-  }
-
-  if (state == UPDATE_OFFER) {
-    handleUpdateOfferInput(backRequested);
     return;
   }
 

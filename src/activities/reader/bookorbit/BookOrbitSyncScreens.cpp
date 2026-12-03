@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -101,6 +102,20 @@ void drawProgressCard(const GfxRenderer& renderer, const Rect& card, const Progr
   renderer.drawText(UI_10_FONT_ID, x, y, chapter.c_str());
 }
 }  // namespace
+
+Rect headerBand(const Rect& screen, const ThemeMetrics& metrics, const MappedInputManager& input) {
+  // Touch devices get the compact band the back button is drawn into, which is
+  // not metrics.headerHeight: content below it starts lower.
+  return Rect{screen.x, screen.y + metrics.topPadding, screen.width, TouchHeaderBackButton::height(metrics, input)};
+}
+
+void drawHeader(GfxRenderer& renderer, const Rect& band, const bool hasTouchHardware) {
+  if (hasTouchHardware) {
+    TouchHeaderBackButton::draw(renderer, band, tr(STR_BOOKORBIT_SYNC), /*readerContext=*/true);
+  } else {
+    GUI.drawHeader(renderer, band, tr(STR_BOOKORBIT_SYNC));
+  }
+}
 
 TouchActionButtons::Layout resultActionLayout(const Rect& screen, const ThemeMetrics& metrics, const bool hasTouch) {
   constexpr uint8_t buttonCount = 2;

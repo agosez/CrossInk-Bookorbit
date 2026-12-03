@@ -29,6 +29,14 @@ struct ProgressCard {
   float percentage;  // 0.0 - 1.0
 };
 
+// The title band, whose height differs on touch devices: content below it starts from this
+// rect, never from metrics.headerHeight.
+Rect headerBand(const Rect& screen, const ThemeMetrics& metrics, const MappedInputManager& input);
+
+// The sync's title in the band, with the way back on touch devices: the screens' choices are
+// their only other tap targets, and the rest have none at all.
+void drawHeader(GfxRenderer& renderer, const Rect& band, bool hasTouchHardware);
+
 // Apply/Upload buttons are pinned above the button hints (or the bottom edge on touch devices) so the
 // progress cards can use the space above them.
 TouchActionButtons::Layout resultActionLayout(const Rect& screen, const ThemeMetrics& metrics, bool hasTouch);
