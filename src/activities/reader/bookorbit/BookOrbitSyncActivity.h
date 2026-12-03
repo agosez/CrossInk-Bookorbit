@@ -1,17 +1,10 @@
 #pragma once
-#include <Epub.h>
 
-#include <memory>
 #include <optional>
 #include <string>
 
-#include "BookOrbitBookmarkSync.h"
-#include "BookOrbitHighlightSync.h"
-#include "BookOrbitSyncClient.h"
-#include "BookOrbitSyncReporter.h"
-#include "ProgressMapper.h"
+#include "BookOrbitSyncEngine.h"
 #include "activities/Activity.h"
-#include "util/BookOrbitSmartSync.h"
 
 struct Rect;
 struct ThemeMetrics;
@@ -25,34 +18,19 @@ struct ThemeMetrics;
  *
  * Flow:
  * 1. Connect to WiFi (if not connected)
- * 2. Calculate document hash
- * 3. Fetch remote progress
- * 4. Exchange the reading stats, highlights and bookmarks on the same session
- *    (BookOrbitStatsUpload, BookOrbitHighlightSync, BookOrbitBookmarkSync)
- * 5. Show comparison and options (Apply/Upload), or let smart sync decide
- * 6. Apply or upload progress
+ * 2. Run the sync's network steps (BookOrbitSyncEngine): hash, remote progress, then the
+ *    reading stats, highlights and bookmarks on the same session
+ * 3. Show comparison and options (Apply/Upload), or let smart sync decide
+ * 4. Apply or upload progress
  */
-class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncReporter {
+class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncEngine::Host {
  public:
   explicit BookOrbitSyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const std::string& epubPath,
                                  int currentSpineIndex, int currentPage, int totalPagesInSpine,
                                  KOReaderPosition localKoPos, std::string localChapterName,
                                  std::optional<uint16_t> currentParagraphIndex = std::nullopt, bool networkBoot = false,
                                  uint8_t readerOrientation = CrossPointSettings::ORIENTATION_COUNT,
-                                 bool sleepSync = false)
-      : Activity("BookOrbitSync", renderer, mappedInput),
-        epubPath(epubPath),
-        currentSpineIndex(currentSpineIndex),
-        currentPage(currentPage),
-        totalPagesInSpine(totalPagesInSpine),
-        currentParagraphIndex(currentParagraphIndex),
-        localChapterName(std::move(localChapterName)),
-        networkBoot(networkBoot),
-        readerOrientation(readerOrientation),
-        sleepSync(sleepSync),
-        remoteProgress{},
-        remotePosition{},
-        localProgress(std::move(localKoPos)) {}
+                                 bool sleepSync = false);
 
   void onEnter() override;
   void onExit() override;
@@ -91,12 +69,9 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncReport
     UPDATE_OFFER
   };
 
-  std::shared_ptr<Epub> epub;  // null until lazy-loaded after TLS in performSync()
-  std::string epubPath;
+  using Outcome = BookOrbitSyncEngine::Outcome;
+
   std::string localChapterName;
-  int currentSpineIndex;
-  int currentPage;
-  int totalPagesInSpine;
   std::optional<uint16_t> currentParagraphIndex;
 
   // True when this instance was created by the minimal network-boot resume (see
@@ -114,19 +89,18 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncReport
   // decide. Power is the only input: the press that would wake the device cancels it.
   bool sleepSync = false;
   void runSleepSync();
-  // True once the sync has been abandoned for a wake press; the device is rebooting.
-  bool stopIfWoken();
+  // Abandons the sleep sync for a wake press: the device reboots.
+  void wake();
+
+  BookOrbitSyncEngine engine;
 
   // See runInsideHomeSync(). The sync starts from the first loop(), where its steps can be drawn.
   bool inHomeSync = false;
   bool startPending = false;
-  // Wi-Fi goes down with this sync, unless the Home refresh follows on the same connection.
-  void releaseWifi();
   uint8_t screenOrientation(bool& fromReader) const;
 
   State state = WIFI_SELECTION;
   std::string statusMessage;
-  std::string documentHash;
 
   // Progress of the phase under way (reading sessions, then highlights), drawn under
   // the status message (see BookOrbitSyncReporter). 0 total = no bar.
@@ -134,18 +108,6 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncReport
   size_t progressTotal = 0;
   // A summary's lines under its title (the status message), in place of the count and bar.
   std::string summaryLines[2];
-
-  // Remote progress data
-  bool hasRemoteProgress = false;
-  KOReaderProgress remoteProgress;
-  CrossPointPosition remotePosition;
-  // The remote position's percentage recomputed in the local model (see
-  // BookOrbitRemotePosition::localPercent): the sender's raw percentage comes from a
-  // different engine and orders wrongly here.
-  float remoteLocalPercent = 0.0f;
-
-  // Local progress as KOReader-format wire data (pre-computed before Epub was released)
-  KOReaderPosition localProgress;
 
   // Selection in result screen (0=Apply, 1=Upload)
   int selectedOption = 0;
@@ -156,14 +118,6 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncReport
   static constexpr unsigned long AUTO_RETURN_DELAY_MS = 1200;
   bool smartSyncEnabled() const;
   void markAutoReturn();
-  void completeAlreadySynced();
-
-  // The sync's one TLS session, created in performSync() and held through every request
-  // that follows
-  std::unique_ptr<BookOrbitSyncClient::Session> syncSession;
-
-  BookOrbitHighlightSync highlights{epubPath, documentHash};
-  BookOrbitBookmarkSync bookmarks{epubPath, documentHash};
 
   // See KOReaderSyncActivity for why this tracking exists (esp_wifi_stop() during
   // performUpload() makes WiFi.getMode() unreliable for the onExit() decision).
@@ -172,28 +126,23 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncReport
   bool touchOverrideActive = false;
 
   void onWifiSelectionComplete(bool success);
-  void performSync();
-  // The reading stats, then the highlights and bookmarks, on the session performSync()
-  // opened. False when a wake press ended the sleep sync on the way.
-  bool exchangeReadingData();
-  void showExchangeSummaries();
-  // statsAccepted: the reading-session events the server accepted this sync.
-  void recordSweep(size_t statsAccepted);
-  // Maps the server's position into local pages, then lets smart sync decide or asks.
-  void resolveRemoteProgress();
-  // True when smart sync settled the outcome without asking.
-  bool decideAutomatically(const BookOrbitSmartSync::Position& local, const BookOrbitSmartSync::Position& remote);
-  void performUpload();
-  void uploadFromNoRemotePrompt();
+  // The screen an outcome of the engine leads to.
+  void showOutcome(Outcome outcome);
 
   void setStatus(const char* message);
   void fail(const char* message);
 
-  // BookOrbitSyncReporter, for the phases that run one batch per request.
+  // BookOrbitSyncEngine::Host.
   void beginPhase(const char* status, size_t total) override;
   void reportProgress(size_t done, size_t total) override;
   void endPhase() override;
   bool wakeRequested() const override;
+  void showStatus(const char* message) override;
+  bool showStatusNow(const char* message) override;
+  bool showUploadNow() override;
+  void showSummary(const char* title, const char* line1, const char* line2) override;
+  // Wi-Fi goes down with this sync, unless the Home refresh follows on the same connection.
+  void releaseNetwork() override;
 
   // The title band, whose height differs on touch devices: content below it
   // starts from this rect, never from metrics.headerHeight.
@@ -203,25 +152,13 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncReport
   void handleResultInput(bool backRequested);
   void handleNoRemoteProgressInput(bool backRequested);
 
-  // The server answered the highlight or bookmark exchange with positionIncompatible: its
-  // library file changed after this copy was made (a metadata write-back does that), so it
-  // takes none of this copy's highlights or bookmarks. A manual sync offers to download the
-  // library's copy over this one (BookOrbitCatalogLink::replacePath), which carries the local
-  // state across (BookUpdateMigration); a sleep sync leaves the offer to the next manual one.
-  bool documentIncompatible() const { return highlights.documentIncompatible() || bookmarks.documentIncompatible(); }
-  // The catalog book to download, from the download index or, for a copy that reached the card
-  // another way, from the server's match check (which resolves the copy's older hash). 0 when
-  // neither knows it: the offer then has no Update.
-  int64_t updateBookId = 0;
+  // See BookOrbitSyncEngine::documentIncompatible().
   bool updateOffered = false;
-  void resolveUpdateBook();
   // Shows the offer and returns true, once per sync; false lets the sync end.
   bool offerBookUpdate();
   void startBookUpdate();
   void handleUpdateOfferInput(bool backRequested);
 
   bool consumeInitialConfirmRelease();
-  void ensureEpubLoaded();
-  void saveProgressAndReturn(const CrossPointPosition& position);
   void returnToReader();
 };
