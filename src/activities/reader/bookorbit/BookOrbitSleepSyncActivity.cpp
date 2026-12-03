@@ -68,12 +68,14 @@ void BookOrbitSleepSyncActivity::loop() {
   const std::unique_ptr<BookOrbitHomeStore::CoverPlan> homeCovers =
       refreshHome ? makeUniqueNoThrow<BookOrbitHomeStore::CoverPlan>() : nullptr;
   if (refreshHome && !homeCovers) LOG_ERR("BookOrbit", "Cannot allocate the Home plan: the snapshot waits");
-  const bool planned = homeCovers != nullptr;
-  if (planned) BookOrbitHomeCovers::forSync(renderer, SETTINGS.shouldTrackReadingStats(), *homeCovers);
-  if (planned && !sleepSyncWakeRequested()) BookOrbitHomeStore::refresh(&sleepSyncWakeRequested, *homeCovers);
-  if (refreshHome && !sleepSyncWakeRequested()) BookOrbitDeviceScan::run(&sleepSyncWakeRequested);
+  if (homeCovers) BookOrbitHomeCovers::forSync(renderer, SETTINGS.shouldTrackReadingStats(), *homeCovers);
+  const bool refreshed =
+      homeCovers && !sleepSyncWakeRequested() && BookOrbitHomeStore::refresh(&sleepSyncWakeRequested, *homeCovers);
+  // As the manual sync does, a refresh that failed leaves the scan and the covers to the next
+  // sync: the server or the connection is likely gone, and Home decodes what covers wait.
+  if (refreshed && !sleepSyncWakeRequested()) BookOrbitDeviceScan::run(&sleepSyncWakeRequested);
   SavedWifiConnect::disconnect();
-  if (planned && !sleepSyncWakeRequested()) {
+  if (refreshed && !sleepSyncWakeRequested()) {
     BookOrbitHomeStore::decodePendingCovers(&sleepSyncWakeRequested, *homeCovers);
   }
   LOG_INF("BookOrbit", "Sleep sync over (outcome=%d)", static_cast<int>(outcome));
