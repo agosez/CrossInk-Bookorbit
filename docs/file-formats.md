@@ -1297,7 +1297,7 @@ be uploaded to a BookOrbit server's page-stats endpoint
 (the server clusters raw page events into the reading sessions that power its
 time/streak/pace stats). The reader buffers one record per qualifying forward
 page read in RAM and appends them as a single batch when the session ends;
-BookOrbitSyncActivity uploads and deletes the file on the next successful
+BookOrbitSyncEngine uploads and deletes the file on the next successful
 BookOrbit sync of that book. The queue is capped at 2000 records; on overflow
 the oldest records are dropped.
 

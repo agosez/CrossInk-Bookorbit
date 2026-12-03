@@ -8,7 +8,8 @@
  * The reading stats and the highlights go out (or come in) one batch per request, so a long
  * backlog takes a minute: the screen draws the phase's status under the title with a
  * "done / total" count and a bar, or it holds a single unchanging line and looks stalled.
- * Implemented by BookOrbitSyncActivity, which owns the screen state and its RenderLock.
+ * Implemented through BookOrbitSyncEngine::Host by BookOrbitSyncActivity, which owns the screen
+ * state and its RenderLock, and by BookOrbitSleepSyncActivity, which draws nothing.
  */
 class BookOrbitSyncReporter {
  public:

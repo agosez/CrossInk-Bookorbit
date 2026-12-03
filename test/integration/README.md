@@ -51,11 +51,11 @@ push and on CI.
   network reboot re-execs the process in place, so a sync flow runs unattended
   end to end. Synthetic input does not survive that reboot (the simulator only
   promotes `_AFTER_WAKE` scripts on deep-sleep wakes), so the sync's screens
-  are answered by firmware-side scenario hooks in `BookOrbitSyncActivity`'s
-  `#ifdef SIMULATOR` blocks: `CROSSINK_SIM_BOOKORBIT_CHOICE=apply|upload`
-  answers the choice screens, `CROSSINK_SIM_BOOKORBIT_QUIT_AFTER_SYNC=1` ends
-  the process with a `sync scenario finished (state=N)` marker once the sync
-  settles.
+  are answered by firmware-side scenario hooks (`BookOrbitSyncSimHooks`):
+  `CROSSINK_SIM_BOOKORBIT_CHOICE=apply|upload` answers the choice screens,
+  `CROSSINK_SIM_BOOKORBIT_QUIT_AFTER_SYNC=1` ends the process with a
+  `sync scenario finished (state=N)` marker once the sync settles
+  (`(outcome=N)` for the sleep sync).
 
 The simulator binary is a plain host process: locally it runs natively
 (fast pre-push loop); on CI the same harness runs inside a Linux container.

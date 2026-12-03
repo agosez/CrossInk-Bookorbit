@@ -12,8 +12,8 @@ import urllib.request
 
 from formats import listings_by_key
 from server import load_seed, peer_device, server_with_failing_progress, sim_device, want_to_read_epubs
-from sim import (BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, SIM_DEVICE_ID, UI_THEME_BOOKORBIT, SimFs, file_transfer_portal,
-                 run_simulator, sd_card, sleep_sync, sync)
+from sim import (BOOKORBIT_OUTCOME_FAILED, BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, SIM_DEVICE_ID, UI_THEME_BOOKORBIT,
+                 SimFs, file_transfer_portal, run_simulator, sd_card, sleep_sync, sync)
 
 # The shelves' network boot (NetworkBootTarget::BOOKORBIT_HOME_SHELVES), which BookOrbit
 # Sync > Home > Refresh lists restarts into, booted into straight away.
@@ -696,5 +696,5 @@ def scenario_sleep_sync_failure_keeps_home() -> None:
 
         output = sleep_sync(fs)
         assert "Restarting into the BookOrbit sleep sync" in output, "sleep did not hand over to the sleep sync"
-        assert "Sleep sync over (state=%d)" % BOOKORBIT_SYNC_FAILED in output, "the sleep sync did not fail"
+        assert "Sleep sync over (outcome=%d)" % BOOKORBIT_OUTCOME_FAILED in output, "the sleep sync did not fail"
         assert home_snapshot_header(fs) is None, "a failed sleep sync wrote a Home snapshot"

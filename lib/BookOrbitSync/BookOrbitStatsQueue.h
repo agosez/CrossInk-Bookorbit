@@ -35,7 +35,7 @@ static_assert(sizeof(BookOrbitStatEvent) == 16, "queue file records are raw 16-b
  * On-SD queue of per-page reading events, one file per book in the book's cache
  * directory (see docs/file-formats.md). The reader buffers events in RAM during a
  * session and appends them as one batch when it closes (never once per page turn),
- * and BookOrbitSyncActivity drains the file on the next successful sync.
+ * and BookOrbitSyncEngine drains the file on the next successful sync.
  */
 class BookOrbitStatsQueue {
  public:

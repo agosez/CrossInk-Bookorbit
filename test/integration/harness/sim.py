@@ -4,7 +4,7 @@ input that drives it.
 The simulator runs headless in the card's parent folder, whose fs_/ is the SD card. A
 synthetic Power press starts a sync, whose silent network reboot re-execs the process in
 place. Synthetic input does not survive that reboot, so firmware-side hooks answer the
-sync's screens and end the run (see BookOrbitSyncActivity's SIMULATOR blocks).
+sync's screens and end the run (see BookOrbitSyncSimHooks).
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ BOOKORBIT_SHORTCUT_IDS = 3
 SYNC_BEHAVIOR_SMART = 1
 UI_THEME_BOOKORBIT = 8
 BOOKORBIT_SYNC_FAILED = 7  # BookOrbitSyncActivity::SYNC_FAILED
+BOOKORBIT_OUTCOME_FAILED = 0  # BookOrbitSyncEngine::Outcome::Failed, in the sleep sync's log
 SYNC_MARKER_MAGIC = 0x424F5359  # "BOSY", BookOrbitSmartSync::MARKER_MAGIC
 SYNC_MARKER_FILE = "bookorbit_sync.bin"
 ANNOTATION_STORE = "bookorbit_annotations.bin"
@@ -240,8 +241,8 @@ def run_simulator(fs: SimFs, input_script: str, choice: str, timeout_s: int,
     if wake_into_reader:
         # A power-button wake: with set_asleep_in_book, boot resumes the reader.
         env["CROSSPOINT_SIM_WAKE_REASON"] = "power"
-    # Firmware-side scenario hooks (see BookOrbitSyncActivity's SIMULATOR
-    # blocks): they answer the sync's screens and end the run, because
+    # Firmware-side scenario hooks (see BookOrbitSyncSimHooks): they answer
+    # the sync's screens and end the run, because
     # synthetic input does not survive the silent network reboot.
     env["CROSSINK_SIM_BOOKORBIT_CHOICE"] = choice
     env["CROSSINK_SIM_BOOKORBIT_QUIT_AFTER_SYNC"] = "1"

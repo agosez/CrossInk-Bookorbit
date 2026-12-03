@@ -121,6 +121,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "activities/reader/ReaderUtils.h"
 #include "activities/reader/ReadingStatsUtils.h"
 #include "activities/reader/StatsBackup.h"
+#include "activities/reader/bookorbit/BookOrbitSleepSyncActivity.h"
 #include "activities/reader/bookorbit/BookOrbitSyncActivity.h"
 #include "activities/reader/bookorbit/BookOrbitSyncLaunch.h"
 #include "activities/settings/AssetDownloadActivity.h"
@@ -614,14 +615,14 @@ static bool isSyncableBook(const std::string& epubPath) {
 // The book sync of a BookOrbit network boot (see BookOrbitSyncLaunch). Null when the book
 // cannot be loaded (bookLoaded false) or on OOM.
 static std::unique_ptr<BookOrbitSyncActivity> makeBookOrbitBookSync(const std::string& epubPath, const uint32_t payload,
-                                                                    const bool sleepSync, bool& bookLoaded) {
+                                                                    bool& bookLoaded) {
   BookOrbitSyncBook book;
   bookLoaded = BookOrbitSyncLaunch::loadBook(epubPath, payload, book);
   if (!bookLoaded) return nullptr;
   auto syncActivity = makeUniqueNoThrow<BookOrbitSyncActivity>(
       renderer, mappedInputManager, epubPath, book.spineIndex, book.pageNumber, book.totalPagesInSpine,
       std::move(book.localProgress), std::move(book.chapterName), book.paragraphIndex, /*networkBoot=*/true,
-      book.readerOrientation, sleepSync);
+      book.readerOrientation);
   if (!syncActivity) {
     LOG_ERR("MAIN", "OOM: BookOrbit sync activity (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
   }
@@ -647,19 +648,17 @@ static bool startBookOrbitHomeSync(std::unique_ptr<BookOrbitSyncActivity> bookSy
 // sync activities themselves, so BookOrbit support cannot regress the KOReader path).
 // networkBootReady mirrors the KOReader flow: false is a live request, which restarts
 // into a minimal network boot like KOReader does; true is the resume after that
-// restart. The payload is the BOOKORBIT_SYNC restart payload. sleepSync starts the
-// sync that runs behind the sleep screen; it always comes from its own network boot.
+// restart. The payload is the BOOKORBIT_SYNC restart payload.
 // Under the BookOrbit theme the sync does what the sleep sync and the Home tile do: the
 // book, then the Home and the card scan, on one connection, or the Home alone without a book.
-bool startGlobalBookOrbitSync(const bool networkBootReady, const uint32_t payload, const bool sleepSync) {
+bool startGlobalBookOrbitSync(const bool networkBootReady, const uint32_t payload) {
   if (!BOOKORBIT_STORE.hasCredentials()) {
     if (networkBootReady) return false;
     activityManager.pushActivity(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInputManager));
     return true;
   }
 
-  // The sleep sync refreshes the Home itself (BookOrbitSyncActivity::runSleepSync()).
-  const bool withHome = !sleepSync && UITheme::hasBookOrbitHome();
+  const bool withHome = UITheme::hasBookOrbitHome();
   const std::string epubPath = APP_STATE.openEpubPath;
   if (!isSyncableBook(epubPath)) {
     if (networkBootReady) return false;
@@ -682,9 +681,8 @@ bool startGlobalBookOrbitSync(const bool networkBootReady, const uint32_t payloa
   }
 
   bool bookLoaded = false;
-  auto syncActivity = makeBookOrbitBookSync(epubPath, payload, sleepSync, bookLoaded);
+  auto syncActivity = makeBookOrbitBookSync(epubPath, payload, bookLoaded);
   if (!bookLoaded) {
-    if (sleepSync) return false;
     activityManager.pushActivity(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInputManager));
     return true;
   }
@@ -703,7 +701,7 @@ static bool startBookOrbitHomeRefresh(const uint32_t payload) {
       isSyncableBook(epubPath)) {
     // A book that cannot be loaded leaves the Home to refresh alone.
     bool bookLoaded = false;
-    bookSync = makeBookOrbitBookSync(epubPath, 0, false, bookLoaded);
+    bookSync = makeBookOrbitBookSync(epubPath, 0, bookLoaded);
   }
   return startBookOrbitHomeSync(std::move(bookSync), BookOrbitHomeRefreshActivity::Landing::Home);
 }
@@ -1619,7 +1617,21 @@ static bool startBookOrbitSleepSync(const uint32_t payload) {
   // time, so the button handling there cannot see a press made meanwhile: this task
   // samples it and remembers the press until the sync reaches a step it can stop at.
   if (!sleepSyncWakeWatcher.start(holdMs, (payload & BOOKORBIT_SLEEP_SYNC_PAYLOAD_POWER_HELD) != 0)) return false;
-  return startGlobalBookOrbitSync(true, 0, true);
+  // From here a false return puts the device back to sleep without the sync.
+  if (!BOOKORBIT_STORE.hasCredentials() || !isSyncableBook(APP_STATE.openEpubPath)) return false;
+  const std::string epubPath = APP_STATE.openEpubPath;
+  BookOrbitSyncBook book;
+  if (!BookOrbitSyncLaunch::loadBook(epubPath, 0, book)) return false;
+  auto syncActivity = makeUniqueNoThrow<BookOrbitSleepSyncActivity>(
+      renderer, mappedInputManager, epubPath,
+      BookOrbitSyncEngine::LocalPosition{book.spineIndex, book.pageNumber, book.totalPagesInSpine,
+                                         std::move(book.localProgress)});
+  if (!syncActivity) {
+    LOG_ERR("MAIN", "OOM: BookOrbit sleep sync (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+    return false;
+  }
+  activityManager.replaceActivity(std::move(syncActivity));
+  return true;
 }
 
 bool sleepSyncWakeRequested() { return sleepSyncWakeWatcher.wakeRequested(); }

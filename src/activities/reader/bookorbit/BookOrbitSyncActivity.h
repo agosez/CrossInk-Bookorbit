@@ -29,8 +29,7 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncEngine
                                  int currentSpineIndex, int currentPage, int totalPagesInSpine,
                                  KOReaderPosition localKoPos, std::string localChapterName,
                                  std::optional<uint16_t> currentParagraphIndex = std::nullopt, bool networkBoot = false,
-                                 uint8_t readerOrientation = CrossPointSettings::ORIENTATION_COUNT,
-                                 bool sleepSync = false);
+                                 uint8_t readerOrientation = CrossPointSettings::ORIENTATION_COUNT);
 
   void onEnter() override;
   void onExit() override;
@@ -39,8 +38,6 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncEngine
   bool preventAutoSleep() override { return state == CONNECTING || state == SYNCING; }
   bool isReaderActivity() const override { return true; }
   bool allowPowerAsConfirmInReaderMode() const override { return true; }
-  // No gesture may act on a device the user sees asleep.
-  bool blocksGlobalInput() const override { return sleepSync; }
 
   // Under the BookOrbit theme a manual sync also refreshes the Home, as the sleep sync does:
   // BookOrbitHomeRefreshActivity joins Wi-Fi, runs this one as its child, then refreshes the
@@ -81,16 +78,6 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncEngine
   // this activity gets control. Keep that one value through the lightweight network
   // reboot so every sync screen matches the book. (Mirrors KOReaderSyncActivity.)
   uint8_t readerOrientation = CrossPointSettings::ORIENTATION_COUNT;
-
-  // The sync that runs behind the sleep screen (NetworkBootTarget::BOOKORBIT_SLEEP_SYNC).
-  // Nothing is drawn, so the sleep screen stays on the panel; the whole attempt runs
-  // inside the first loop() and ends in deep sleep. With nobody there to answer the choice
-  // screen, progress follows smart sync's rules and is left alone when they cannot
-  // decide. Power is the only input: the press that would wake the device cancels it.
-  bool sleepSync = false;
-  void runSleepSync();
-  // Abandons the sleep sync for a wake press: the device reboots.
-  void wake();
 
   BookOrbitSyncEngine engine;
 
@@ -136,7 +123,8 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncEngine
   void beginPhase(const char* status, size_t total) override;
   void reportProgress(size_t done, size_t total) override;
   void endPhase() override;
-  bool wakeRequested() const override;
+  // Only the sleep sync is cancelled by a wake press (BookOrbitSleepSyncActivity).
+  bool wakeRequested() const override { return false; }
   void showStatus(const char* message) override;
   bool showStatusNow(const char* message) override;
   bool showUploadNow() override;

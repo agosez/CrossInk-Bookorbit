@@ -77,7 +77,7 @@ void BookOrbitHomeRefreshActivity::connect() {
 void BookOrbitHomeRefreshActivity::runBookSync() {
   bookSyncRan = true;
   startActivityForResult(std::move(bookSync), [this](const ActivityResult& result) {
-    // As after the sleep sync (BookOrbitSyncActivity::runSleepSync()): a book that failed to
+    // As after the sleep sync (BookOrbitSleepSyncActivity::loop()): a book that failed to
     // sync leaves the Home snapshot and the card as they were, or the tile would date as
     // done a sync whose progress never reached the server. The sync's screen said so.
     if (result.isCancelled) {
