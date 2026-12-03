@@ -18,6 +18,7 @@
 #include "BookOrbitHomeStore.h"
 #include "BookOrbitRemotePosition.h"
 #include "BookOrbitStatsUpload.h"
+#include "BookOrbitSyncLaunch.h"
 #include "BookOrbitSyncMarkerFile.h"
 #include "BookOrbitSyncScreens.h"
 #include "BookOrbitSyncSimHooks.h"
@@ -742,17 +743,9 @@ void BookOrbitSyncActivity::onEnter() {
   // progress is saved and the reading-session stats are queued, so nothing is lost to the restart.
   // The paragraph anchor is the one piece of the position that lives only in RAM
   if (!networkBoot) {
-    // Orientation rides one-based so 0 keeps meaning "no reader override".
-    static_assert(CrossPointSettings::ORIENTATION_COUNT <=
-                      (BOOKORBIT_SYNC_PAYLOAD_ORIENTATION_MASK >> BOOKORBIT_SYNC_PAYLOAD_ORIENTATION_SHIFT),
-                  "orientation payload field too small");
-    const uint32_t orientationPayload = hasReaderOrientation ? (static_cast<uint32_t>(syncOrientation) + 1)
-                                                                   << BOOKORBIT_SYNC_PAYLOAD_ORIENTATION_SHIFT
-                                                             : 0;
-    const uint32_t payload =
-        orientationPayload |
-        (currentParagraphIndex ? (BOOKORBIT_SYNC_PAYLOAD_HAS_PARAGRAPH | *currentParagraphIndex) : 0);
-    silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_SYNC, payload);
+    silentRestartToNetwork(
+        NetworkBootTarget::BOOKORBIT_SYNC,
+        BookOrbitSyncLaunch::restartPayload(currentParagraphIndex, syncOrientation, hasReaderOrientation));
     return;  // only reached when a deep sleep in progress suppressed the restart
   }
 

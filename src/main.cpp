@@ -117,12 +117,12 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "activities/boot_sleep/SleepActivity.h"
 #include "activities/home/BookActions.h"
 #include "activities/network/BookOrbitHomeRefreshActivity.h"
-#include "activities/reader/EpubReaderUtils.h"
 #include "activities/reader/KOReaderSyncActivity.h"
 #include "activities/reader/ReaderUtils.h"
 #include "activities/reader/ReadingStatsUtils.h"
 #include "activities/reader/StatsBackup.h"
 #include "activities/reader/bookorbit/BookOrbitSyncActivity.h"
+#include "activities/reader/bookorbit/BookOrbitSyncLaunch.h"
 #include "activities/settings/AssetDownloadActivity.h"
 #include "activities/settings/BookOrbitSettingsActivity.h"
 #include "activities/settings/FontDownloadActivity.h"
@@ -143,7 +143,6 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "simulator/SimulatorSmokeTest.h"
 #endif
 #include "util/BatteryDiagnosticLog.h"
-#include "util/BookUpdateMigration.h"
 #include "util/ButtonNavigator.h"
 #include "util/ButtonShortcutController.h"
 #include "util/Dictionary.h"
@@ -612,66 +611,17 @@ static bool isSyncableBook(const std::string& epubPath) {
   return !epubPath.empty() && FsHelpers::hasEpubExtension(epubPath) && Storage.exists(epubPath.c_str());
 }
 
-// The book sync of a BookOrbit network boot. The position comes from saved progress, plus
-// the paragraph anchor and the reader orientation the BOOKORBIT_SYNC payload carries (0 for
-// none). Null when the book cannot be loaded (bookLoaded false) or on OOM.
+// The book sync of a BookOrbit network boot (see BookOrbitSyncLaunch). Null when the book
+// cannot be loaded (bookLoaded false) or on OOM.
 static std::unique_ptr<BookOrbitSyncActivity> makeBookOrbitBookSync(const std::string& epubPath, const uint32_t payload,
                                                                     const bool sleepSync, bool& bookLoaded) {
-  // A catalog update this book has not finished (see ReaderActivity::loadEpub): the sync must
-  // see the state under the new copy's hash, and no highlight whose chapter changed.
-  if (BookUpdateMigration::pending(epubPath)) BookUpdateMigration::begin(epubPath, /*renderCacheIsOld=*/false);
-  auto epub = std::make_shared<Epub>(epubPath, "/.crosspoint");
-  bookLoaded = epub->load(true, SETTINGS.embeddedStyle == 0);
-  if (!bookLoaded) {
-    LOG_ERR("MAIN", "Failed to load EPUB for global BookOrbit sync: %s", epubPath.c_str());
-    return nullptr;
-  }
-  BookUpdateMigration::finish(*epub);
-
-  epub->setupCacheDir();
-
-  int spineIndex = 0;
-  int pageNumber = 0;
-  int totalPagesInSpine = 1;
-  EpubReaderUtils::Progress progress;
-  if (EpubReaderUtils::loadProgress(*epub, progress, "MAIN")) {
-    spineIndex = progress.spineIndex;
-    pageNumber = progress.pageNumber;
-    if (progress.hasPageCount) {
-      totalPagesInSpine = std::max(1, progress.pageCount);
-    }
-  }
-
-  if (spineIndex < 0 || spineIndex >= epub->getSpineItemsCount()) {
-    spineIndex = 0;
-  }
-
-  CrossPointPosition localPos = {spineIndex, pageNumber, totalPagesInSpine};
-  if (progress.hasVisibleTextOffset) {
-    localPos.visibleTextOffset = progress.visibleTextOffset;
-    localPos.hasVisibleTextOffset = true;
-  }
-  std::optional<uint16_t> paragraphIndex;
-  if ((payload & BOOKORBIT_SYNC_PAYLOAD_HAS_PARAGRAPH) != 0) {
-    paragraphIndex = static_cast<uint16_t>(payload & 0xFFFFu);
-    localPos.paragraphIndex = *paragraphIndex;
-    localPos.hasParagraphIndex = true;
-  }
-  KOReaderPosition localKoPos = ProgressMapper::toKOReader(epub, localPos);
-  const int tocIdx = epub->getTocIndexForSpineIndex(spineIndex);
-  std::string localChapterName = (tocIdx >= 0) ? epub->getTocItem(tocIdx).title : "";
-
-  // One-based in the payload; 0 means the sync ran without a reader orientation
-  // override and follows the global setting (see SilentRestart.h).
-  const uint32_t orientationBits =
-      (payload & BOOKORBIT_SYNC_PAYLOAD_ORIENTATION_MASK) >> BOOKORBIT_SYNC_PAYLOAD_ORIENTATION_SHIFT;
-  const uint8_t readerOrientation = orientationBits > 0 && orientationBits <= CrossPointSettings::ORIENTATION_COUNT
-                                        ? static_cast<uint8_t>(orientationBits - 1)
-                                        : CrossPointSettings::ORIENTATION_COUNT;
-
+  BookOrbitSyncBook book;
+  bookLoaded = BookOrbitSyncLaunch::loadBook(epubPath, payload, book);
+  if (!bookLoaded) return nullptr;
   auto syncActivity = makeUniqueNoThrow<BookOrbitSyncActivity>(
-      renderer, mappedInputManager, epubPath, spineIndex, pageNumber, totalPagesInSpine, std::move(localKoPos),
-      std::move(localChapterName), paragraphIndex, /*networkBoot=*/true, readerOrientation, sleepSync);
+      renderer, mappedInputManager, epubPath, book.spineIndex, book.pageNumber, book.totalPagesInSpine,
+      std::move(book.localProgress), std::move(book.chapterName), book.paragraphIndex, /*networkBoot=*/true,
+      book.readerOrientation, sleepSync);
   if (!syncActivity) {
     LOG_ERR("MAIN", "OOM: BookOrbit sync activity (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
   }
