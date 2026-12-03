@@ -2,20 +2,16 @@
 
 #include <Arduino.h>
 #include <Logging.h>
-#include <Memory.h>
 #include <WiFi.h>
 
-#include <memory>
 #include <utility>
 
 #include "BookOrbitDeviceScan.h"
-#include "BookOrbitHomeStore.h"
+#include "BookOrbitHomeSync.h"
 #include "BookOrbitSyncSimHooks.h"
-#include "CrossPointSettings.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "components/UITheme.h"
-#include "components/themes/bookorbit/BookOrbitHomeCovers.h"
 #include "network/SavedWifiConnect.h"
 
 BookOrbitSleepSyncActivity::BookOrbitSleepSyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -64,20 +60,10 @@ void BookOrbitSleepSyncActivity::loop() {
   const bool homeShown = connected && bookOrbitHome;
   const bool refreshHome = homeShown && outcome != Outcome::Failed;
   if (homeShown && !refreshHome) LOG_INF("BookOrbit", "Sleep sync failed: the Home snapshot stays as it was");
-  // On the heap: the loop task's stack holds the TLS session.
-  const std::unique_ptr<BookOrbitHomeStore::CoverPlan> homeCovers =
-      refreshHome ? makeUniqueNoThrow<BookOrbitHomeStore::CoverPlan>() : nullptr;
-  if (refreshHome && !homeCovers) LOG_ERR("BookOrbit", "Cannot allocate the Home plan: the snapshot waits");
-  if (homeCovers) BookOrbitHomeCovers::forSync(renderer, SETTINGS.shouldTrackReadingStats(), *homeCovers);
-  const bool refreshed =
-      homeCovers && !sleepSyncWakeRequested() && BookOrbitHomeStore::refresh(&sleepSyncWakeRequested, *homeCovers);
-  // As the manual sync does, a refresh that failed leaves the scan and the covers to the next
-  // sync: the server or the connection is likely gone, and Home decodes what covers wait.
-  if (refreshed && !sleepSyncWakeRequested()) BookOrbitDeviceScan::run(&sleepSyncWakeRequested);
+  BookOrbitHomeSync home(renderer, &sleepSyncWakeRequested);
+  if (refreshHome) home.refreshAndScan();
   SavedWifiConnect::disconnect();
-  if (refreshed && !sleepSyncWakeRequested()) {
-    BookOrbitHomeStore::decodePendingCovers(&sleepSyncWakeRequested, *homeCovers);
-  }
+  home.decodeCovers();
   LOG_INF("BookOrbit", "Sleep sync over (outcome=%d)", static_cast<int>(outcome));
   BookOrbitSyncSimHooks::endRunIfScripted("outcome", static_cast<int>(outcome));
   completeSleepAfterSleepSync();

@@ -14,7 +14,7 @@
  * unattended mode). Power is the only input: the press that would wake the device cancels it.
  *
  * Under the BookOrbit theme it then refreshes the Home snapshot and runs the card scan on the
- * same connection, as the manual sync does (BookOrbitHomeRefreshActivity).
+ * same connection, the step it shares with the manual sync (BookOrbitHomeSync).
  */
 class BookOrbitSleepSyncActivity final : public Activity, private BookOrbitSyncEngine::Host {
  public:
