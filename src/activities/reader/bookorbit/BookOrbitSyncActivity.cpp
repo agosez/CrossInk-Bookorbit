@@ -1,11 +1,6 @@
 #include "BookOrbitSyncActivity.h"
 
 #include <GfxRenderer.h>
-
-#ifdef SIMULATOR
-#include <cstdlib>
-#include <cstring>
-#endif
 #include <HalClock.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -25,6 +20,7 @@
 #include "BookOrbitStatsUpload.h"
 #include "BookOrbitSyncMarkerFile.h"
 #include "BookOrbitSyncScreens.h"
+#include "BookOrbitSyncSimHooks.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "KOReaderDocumentId.h"
@@ -62,19 +58,6 @@ void syncTimeWithNTP() {
   }
 #endif
 }
-
-#ifdef SIMULATOR
-// Integration-test hook (test/integration/): every sync outcome funnels through
-// returnToReader(), and every sleep sync through the end of runSleepSync(), once its
-// files and uploads are settled. Those are the deterministic places a scripted run can
-// end at. The state says how it went.
-void endSimulatorScenarioIfRequested(const int state) {
-  if (std::getenv("CROSSINK_SIM_BOOKORBIT_QUIT_AFTER_SYNC") != nullptr) {
-    LOG_INF("BookOrbit", "Simulator sync scenario finished (state=%d)", state);
-    std::_Exit(0);
-  }
-}
-#endif
 }  // namespace
 
 void BookOrbitSyncActivity::ensureEpubLoaded() {
@@ -198,9 +181,8 @@ void BookOrbitSyncActivity::returnToReader() {
     finish();
     return;
   }
-#ifdef SIMULATOR
-  endSimulatorScenarioIfRequested(static_cast<int>(state));
-#endif
+  // Every sync outcome funnels through here: the deterministic place a scripted run ends at.
+  BookOrbitSyncSimHooks::endRunIfScripted("state", static_cast<int>(state));
   syncSession.reset();
   activityManager.goToReader(epubPath);
 }
@@ -267,27 +249,19 @@ void BookOrbitSyncActivity::startBookUpdate() {
 
 void BookOrbitSyncActivity::handleUpdateOfferInput(const bool backRequested) {
   const bool canUpdate = updateBookId != 0;
-#ifdef SIMULATOR
-  // Scripted runs: CROSSINK_SIM_BOOKORBIT_UPDATE takes the update, any other scripted run
-  // declines it and ends as usual.
-  if (std::getenv("CROSSINK_SIM_BOOKORBIT_UPDATE") != nullptr && canUpdate) {
+  if (BookOrbitSyncSimHooks::updateScripted() && canUpdate) {
     startBookUpdate();
     return;
   }
-  if (std::getenv("CROSSINK_SIM_BOOKORBIT_QUIT_AFTER_SYNC") != nullptr) {
+  if (BookOrbitSyncSimHooks::runScripted()) {
     returnToReader();
     return;
   }
-#endif
   if (canUpdate && mappedInput.hasTouch()) {
-    const auto& metrics = UITheme::getInstance().getMetrics();
     const Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-    const auto actions = BookOrbitSyncScreens::noRemoteProgressActionLayout(screen, metrics);
     int touchedOption = -1;
-    const auto touch = mappedInput.rowTouch(touchedOption, actions.buttons[0].y,
-                                            TouchActionButtons::kDefaultHeight + TouchActionButtons::kDefaultGap,
-                                            actions.count, actions.buttons[0].x,
-                                            actions.buttons[0].x + actions.buttons[0].width, actions.buttons[0].height);
+    const auto touch =
+        BookOrbitSyncScreens::promptTouch(mappedInput, screen, UITheme::getInstance().getMetrics(), touchedOption);
     if (touch == MappedInputManager::RowTouch::Down) return;
     if (touch == MappedInputManager::RowTouch::Tap) {
       if (touchedOption == 0) {
@@ -346,9 +320,7 @@ void BookOrbitSyncActivity::runSleepSync() {
     BookOrbitHomeStore::decodePendingCovers(&sleepSyncWakeRequested, *homeCovers);
   }
   LOG_INF("BookOrbit", "Sleep sync over (state=%d)", static_cast<int>(state));
-#ifdef SIMULATOR
-  endSimulatorScenarioIfRequested(static_cast<int>(state));
-#endif
+  BookOrbitSyncSimHooks::endRunIfScripted("state", static_cast<int>(state));
   completeSleepAfterSleepSync();
 }
 
@@ -982,21 +954,16 @@ void BookOrbitSyncActivity::loop() {
 }
 
 void BookOrbitSyncActivity::handleResultInput(const bool backRequested) {
-#ifdef SIMULATOR
-  // Integration-test hook: synthetic input cannot be scheduled across the
-  // silent network reboot (the simulator only promotes after-wake input
-  // scripts on deep-sleep wakes), so the harness answers the choice screen
-  // through the environment instead.
-  if (const char* choice = std::getenv("CROSSINK_SIM_BOOKORBIT_CHOICE")) {
-    LOG_INF("BookOrbit", "Simulator scripted choice: %s", choice);
-    if (std::strcmp(choice, "upload") == 0) {
+  switch (BookOrbitSyncSimHooks::scriptedChoice()) {
+    case BookOrbitSyncSimHooks::Choice::Upload:
       performUpload();
-    } else {
+      return;
+    case BookOrbitSyncSimHooks::Choice::Apply:
       saveProgressAndReturn(remotePosition);
-    }
-    return;
+      return;
+    case BookOrbitSyncSimHooks::Choice::None:
+      break;
   }
-#endif
   // Touch: pressing a button highlights it, releasing on it takes the choice.
   // The same layout the draw used, so a translated label cannot move one
   // without the other.
@@ -1050,23 +1017,16 @@ void BookOrbitSyncActivity::handleResultInput(const bool backRequested) {
 }
 
 void BookOrbitSyncActivity::handleNoRemoteProgressInput(const bool backRequested) {
-#ifdef SIMULATOR
-  // Scripted runs answer the "no progress on the server yet" prompt too;
-  // uploading is its only affirmative action, whatever the choice value.
-  if (std::getenv("CROSSINK_SIM_BOOKORBIT_CHOICE") != nullptr) {
+  // Uploading is the prompt's only affirmative action, whatever the scripted choice.
+  if (BookOrbitSyncSimHooks::scriptedChoice() != BookOrbitSyncSimHooks::Choice::None) {
     uploadFromNoRemotePrompt();
     return;
   }
-#endif
   if (mappedInput.hasTouch()) {
-    const auto& metrics = UITheme::getInstance().getMetrics();
     const Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-    const auto actions = BookOrbitSyncScreens::noRemoteProgressActionLayout(screen, metrics);
     int touchedOption = -1;
-    const auto touch = mappedInput.rowTouch(touchedOption, actions.buttons[0].y,
-                                            TouchActionButtons::kDefaultHeight + TouchActionButtons::kDefaultGap,
-                                            actions.count, actions.buttons[0].x,
-                                            actions.buttons[0].x + actions.buttons[0].width, actions.buttons[0].height);
+    const auto touch =
+        BookOrbitSyncScreens::promptTouch(mappedInput, screen, UITheme::getInstance().getMetrics(), touchedOption);
     if (touch == MappedInputManager::RowTouch::Down) return;
     if (touch == MappedInputManager::RowTouch::Tap) {
       if (touchedOption == 0) {

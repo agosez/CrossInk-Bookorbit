@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <string>
 
+#include "MappedInputManager.h"
 #include "components/TouchActionButtons.h"
 
 class GfxRenderer;
@@ -33,6 +34,11 @@ struct ProgressCard {
 TouchActionButtons::Layout resultActionLayout(const Rect& screen, const ThemeMetrics& metrics, bool hasTouch);
 
 TouchActionButtons::Layout noRemoteProgressActionLayout(const Rect& screen, const ThemeMetrics& metrics);
+
+// The touch on the two buttons of noRemoteProgressActionLayout, which the update offer shares:
+// Tap sets `option` to the button lifted off, Down holds while a finger rests on one.
+MappedInputManager::RowTouch promptTouch(const MappedInputManager& input, const Rect& screen,
+                                         const ThemeMetrics& metrics, int& option);
 
 // The phase under way: its status message, then either a summary's lines or the phase's
 // "done / total" count and bar (0 total = no bar).

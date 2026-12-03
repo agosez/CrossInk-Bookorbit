@@ -10,9 +10,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#ifdef SIMULATOR
-#include <cstdlib>
-#endif
 
 #include "BookOrbitHomeStore.h"
 #include "CrossPointSettings.h"
@@ -21,6 +18,7 @@
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/reader/ReaderUtils.h"
 #include "activities/reader/bookorbit/BookOrbitSyncActivity.h"
+#include "activities/reader/bookorbit/BookOrbitSyncSimHooks.h"
 #include "components/UITheme.h"
 #include "components/themes/bookorbit/BookOrbitHomeCovers.h"
 #include "fontIds.h"
@@ -94,13 +92,8 @@ void BookOrbitHomeRefreshActivity::runBookSync() {
 }
 
 void BookOrbitHomeRefreshActivity::land() {
-#ifdef SIMULATOR
-  // Integration-test hook, as at the end of a sync without the Home (see BookOrbitSyncActivity).
-  if (bookSyncRan && std::getenv("CROSSINK_SIM_BOOKORBIT_QUIT_AFTER_SYNC") != nullptr) {
-    LOG_INF("BookOrbit", "Simulator sync scenario finished (Home sync)");
-    std::_Exit(0);
-  }
-#endif
+  // A scripted book sync ends here, past the Home refresh that follows it.
+  if (bookSyncRan) BookOrbitSyncSimHooks::endRunIfScripted("Home sync");
   if (landing == Landing::Reader) {
     silentRestartToReader();
   } else {

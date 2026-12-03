@@ -124,6 +124,15 @@ TouchActionButtons::Layout noRemoteProgressActionLayout(const Rect& screen, cons
   return TouchActionButtons::vertical(container, buttonCount);
 }
 
+MappedInputManager::RowTouch promptTouch(const MappedInputManager& input, const Rect& screen,
+                                         const ThemeMetrics& metrics, int& option) {
+  const auto actions = noRemoteProgressActionLayout(screen, metrics);
+  const Rect& first = actions.buttons[0];
+  option = -1;
+  return input.rowTouch(option, first.y, TouchActionButtons::kDefaultHeight + TouchActionButtons::kDefaultGap,
+                        actions.count, first.x, first.x + first.width, first.height);
+}
+
 void drawStatus(const GfxRenderer& renderer, const Rect& screen, const ThemeMetrics& metrics, const int top,
                 const char* status, const std::string (&summaryLines)[2], const size_t progressDone,
                 const size_t progressTotal) {
