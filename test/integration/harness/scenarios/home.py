@@ -9,11 +9,14 @@ import struct
 import time
 import urllib.error
 import urllib.request
+import zipfile
+from pathlib import Path
 
 from formats import listings_by_key
+from kosync import partial_md5
 from server import load_seed, peer_device, server_with_failing_progress, sim_device, want_to_read_epubs
-from sim import (BOOKORBIT_OUTCOME_FAILED, BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, SIM_DEVICE_ID, UI_THEME_BOOKORBIT,
-                 SimFs, file_transfer_portal, run_simulator, sd_card, sleep_sync, sync)
+from sim import (BOOKORBIT_NOT_IN_LIBRARY, BOOKORBIT_OUTCOME_FAILED, BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, LIBRARY, SIM_DEVICE_ID, UI_THEME_BOOKORBIT, SimFs,
+                 file_transfer_portal, run_simulator, sd_card, sleep_sync, sync)
 
 # The shelves' network boot (NetworkBootTarget::BOOKORBIT_HOME_SHELVES), which BookOrbit
 # Sync > Home > Refresh lists restarts into, booted into straight away.
@@ -648,6 +651,47 @@ def scenario_home_tile_failure_keeps_home() -> None:
         assert "Home refresh over" not in output, "the Home was refreshed after a failed book sync"
         assert "sync scenario finished" in output, "the Home sync never reached its end marker"
         assert home_snapshot_header(fs) is None, "a failed tile sync wrote a Home snapshot"
+
+
+def open_unknown_copy(fs: SimFs, book: dict) -> None:
+    """Opens another file of a library book, one the server's library has no copy of: a
+    paragraph added to its first chapter changes its partial MD5. Its position is the
+    seeded books' usual one."""
+    sim_path = fs.open_book(book, progress=(4, 0, 1))
+    copy = fs.path(sim_path)
+    copy.unlink()
+    changed = False
+    with zipfile.ZipFile(LIBRARY / book["file"]) as src, zipfile.ZipFile(copy, "w") as out:
+        for info in src.infolist():
+            data = src.read(info.filename)
+            if not changed and info.filename.endswith((".xhtml", ".html")) and b"</body>" in data:
+                data = data.replace(b"</body>", b"<p>A paragraph only this copy has.</p></body>", 1)
+                changed = True
+            out.writestr(info, data, compress_type=info.compress_type)
+    assert changed, f"{book['file']} has no chapter to change"
+    assert partial_md5(copy) != book["hash"], "the changed copy kept the library file's hash"
+
+
+def scenario_unknown_book_refreshes_home() -> None:
+    """A book whose file the server's library lacks cannot have its position saved: BookOrbit
+    answers the upload with 404 ("Book not found for the given document hash"). The sync says
+    so, then refreshes the Home all the same: unlike a failure the next sync may get past, no
+    sync will ever take this file's position. (The sleep sync never gets that far: BookOrbit
+    gives no date for a book it lacks, so smart sync's rules leave the choice to a manual sync.)"""
+    manifest, _ = load_seed()
+    book = manifest["progress"][2]
+
+    with sd_card(manifest) as fs:
+        fs.update_settings(uiTheme=UI_THEME_BOOKORBIT)
+        open_unknown_copy(fs, book)
+        # The message waits for Back, pressed once the device has restarted into the Home sync.
+        output = run_simulator(fs, input_script=HOME_TILE_SYNC, choice="upload", timeout_s=45,
+                               after_reboot_script="7000:BACK:120;10000:BACK:120;13000:BACK:120;16000:BACK:120")
+        assert "the server's library has no file with this hash" in output, "the upload was not refused as unknown"
+        assert "Book sync over (state=%d)" % BOOKORBIT_NOT_IN_LIBRARY in output, "the sync did not say so"
+        assert output.index("Book sync over") < output.index("Home refresh over (ok=1"), \
+            "the Home was not refreshed after the book"
+        assert home_snapshot_header(fs) is not None, "the tile wrote no Home snapshot"
 
 
 def scenario_sync_shortcut_refreshes_home() -> None:

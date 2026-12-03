@@ -44,6 +44,7 @@ BOOKORBIT_SHORTCUT_IDS = 3
 SYNC_BEHAVIOR_SMART = 1
 UI_THEME_BOOKORBIT = 8
 BOOKORBIT_SYNC_FAILED = 7  # BookOrbitSyncActivity::SYNC_FAILED
+BOOKORBIT_NOT_IN_LIBRARY = 10  # BookOrbitSyncActivity::NOT_IN_LIBRARY
 BOOKORBIT_OUTCOME_FAILED = 0  # BookOrbitSyncEngine::Outcome::Failed, in the sleep sync's log
 SYNC_MARKER_MAGIC = 0x424F5359  # "BOSY", BookOrbitSmartSync::MARKER_MAGIC
 SYNC_MARKER_FILE = "bookorbit_sync.bin"

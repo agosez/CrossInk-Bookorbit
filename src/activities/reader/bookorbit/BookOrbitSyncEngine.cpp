@@ -369,7 +369,18 @@ BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::uploadLocal() {
   session.reset();
   host.releaseNetwork();
 
-  if (result != BookOrbitSyncClient::OK) return failed(BookOrbitSyncClient::errorString(result));
+  // The progress fetch has just reached this server's sync routes, so a 404 here is not a
+  // missing endpoint: BookOrbit answers "Book not found for the given document hash".
+  if (result == BookOrbitSyncClient::SERVER_ERROR && BookOrbitSyncClient::lastHttpCode == 404) {
+    LOG_INF("BookOrbit", "Progress not uploaded: the server's library has no file with this hash");
+    failureMessage = tr(STR_BOOKORBIT_SYNC_NOT_IN_LIBRARY);
+    return Outcome::NotInLibrary;
+  }
+  if (result != BookOrbitSyncClient::OK) {
+    LOG_ERR("BookOrbit", "Progress upload failed (result=%d, http=%d)", static_cast<int>(result),
+            BookOrbitSyncClient::lastHttpCode);
+    return failed(BookOrbitSyncClient::errorString(result));
+  }
 
   BookOrbitSyncMarkerFile::write(BookContentId::bookStateDir(epubPath), progress.timestamp,
                                  {localPosition.spineIndex, localPosition.pageNumber, localPosition.totalPagesInSpine});

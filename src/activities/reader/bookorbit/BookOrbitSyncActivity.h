@@ -60,7 +60,9 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncEngine
     NO_REMOTE_PROGRESS,
     SYNC_FAILED,
     NO_CREDENTIALS,
-    SYNC_COMPLETE
+    SYNC_COMPLETE,
+    // Drawn as SYNC_FAILED, but no later sync can do better: the Home refresh still follows.
+    NOT_IN_LIBRARY
   };
 
   using Outcome = BookOrbitSyncEngine::Outcome;

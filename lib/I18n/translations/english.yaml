@@ -618,6 +618,7 @@ STR_KOREADER_SYNC_NETWORK_REFUSED: "Sync server refused the connection. Check th
 STR_KOREADER_SYNC_NETWORK_TIMEOUT: "Sync server timed out. Check WiFi strength and try again."
 STR_KOREADER_SYNC_HTTP_404: "Sync endpoint not found. Check that the server URL points to your KOReader sync server."
 STR_BOOKORBIT_SYNC_HTTP_404: "Sync endpoint not found. Check that the server URL points to your BookOrbit server."
+STR_BOOKORBIT_SYNC_NOT_IN_LIBRARY: "BookOrbit has no book with this file, so its position stays on this reader. Link the file to its book in BookOrbit, then sync again."
 STR_KOREADER_SYNC_HTTP_STATUS_FORMAT: "Sync server returned HTTP %d. Try again later."
 STR_KOREADER_SYNC_SERVER_ERROR: "Sync server returned an unexpected response. Try again later."
 STR_KOREADER_SYNC_BAD_RESPONSE: "Sync server replied with invalid data. Check the server URL or proxy setup."

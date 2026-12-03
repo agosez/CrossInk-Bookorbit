@@ -175,6 +175,15 @@ void BookOrbitSyncActivity::showOutcome(const Outcome outcome) {
       requestUpdate(true);
       return;
     }
+    case Outcome::NotInLibrary: {
+      {
+        RenderLock lock(*this);
+        state = NOT_IN_LIBRARY;
+        statusMessage = engine.failure();
+      }
+      requestUpdate(true);
+      return;
+    }
     case Outcome::Postponed:
     case Outcome::Woken:
       // Unattended outcomes: only the sleep sync's engine reports them.
@@ -187,7 +196,7 @@ void BookOrbitSyncActivity::returnToReader() {
   if (inHomeSync) {
     // The Home refresh follows unless the book failed (reported as cancelled, see
     // BookOrbitHomeRefreshActivity::runBookSync()); that activity also ends the simulator's
-    // scripted runs.
+    // scripted runs. A book the server's library lacks (NOT_IN_LIBRARY) is no such failure.
     LOG_INF("BookOrbit", "Book sync over (state=%d)", static_cast<int>(state));
     ActivityResult result;
     result.isCancelled = state == SYNC_FAILED;
@@ -398,6 +407,7 @@ void BookOrbitSyncActivity::render(RenderLock&&) {
       drawHints();
       break;
     case SYNC_FAILED:
+    case NOT_IN_LIBRARY:
       BookOrbitSyncScreens::drawFailure(renderer, screen, metrics, top, statusMessage.c_str());
       drawHints();
       break;
@@ -452,7 +462,8 @@ void BookOrbitSyncActivity::loop() {
   const bool backRequested = mappedInput.wasReleased(MappedInputManager::Button::Back) ||
                              TouchHeaderBackButton::wasTapped(mappedInput, headerBandRect());
 
-  if (state == NO_CREDENTIALS || state == SYNC_FAILED || state == UPLOAD_COMPLETE || state == SYNC_COMPLETE) {
+  if (state == NO_CREDENTIALS || state == SYNC_FAILED || state == NOT_IN_LIBRARY || state == UPLOAD_COMPLETE ||
+      state == SYNC_COMPLETE) {
     // Armed only by the smart outcomes: the screen already said everything it
     // has to say, so it walks back to the book on its own.
     if (autoReturnAt != 0 && millis() >= autoReturnAt) {

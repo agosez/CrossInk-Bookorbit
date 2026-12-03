@@ -76,7 +76,8 @@ void BookOrbitHomeRefreshActivity::runBookSync() {
   startActivityForResult(std::move(bookSync), [this](const ActivityResult& result) {
     // As after the sleep sync (BookOrbitSleepSyncActivity::loop()): a book that failed to
     // sync leaves the Home snapshot and the card as they were, or the tile would date as
-    // done a sync whose progress never reached the server. The sync's screen said so.
+    // done a sync whose progress never reached the server. The sync's screen said so. A book
+    // the server's library lacks is not reported as one: no sync will ever take its position.
     if (result.isCancelled) {
       LOG_INF("BookOrbit", "Book sync failed: the Home snapshot stays as it was");
       SavedWifiConnect::disconnect();

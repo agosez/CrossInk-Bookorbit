@@ -56,7 +56,8 @@ void BookOrbitSleepSyncActivity::loop() {
   // The BookOrbit Home draws from what this boot's network leaves behind. Each step is
   // retried by the next sync, so a wake press can end it anywhere. Its tile dates the
   // snapshot as the last sync: a sync that failed for the book leaves it as it was, or
-  // the tile would report as done a sync whose progress never reached the server.
+  // the tile would report as done a sync whose progress never reached the server. A book the
+  // server's library lacks is no failure (Outcome::NotInLibrary): no sync will ever take it.
   const bool homeShown = connected && bookOrbitHome;
   const bool refreshHome = homeShown && outcome != Outcome::Failed;
   if (homeShown && !refreshHome) LOG_INF("BookOrbit", "Sleep sync failed: the Home snapshot stays as it was");
