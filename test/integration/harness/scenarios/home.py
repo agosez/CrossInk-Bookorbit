@@ -15,7 +15,8 @@ from pathlib import Path
 from formats import listings_by_key
 from kosync import partial_md5
 from server import load_seed, peer_device, server_with_failing_progress, sim_device, want_to_read_epubs
-from sim import (BOOKORBIT_NOT_IN_LIBRARY, BOOKORBIT_OUTCOME_FAILED, BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, LIBRARY, SIM_DEVICE_ID, UI_THEME_BOOKORBIT, SimFs,
+from sim import (BOOKORBIT_NOT_IN_LIBRARY, BOOKORBIT_OUTCOME_FAILED, BOOKORBIT_OUTCOME_NOT_IN_LIBRARY, BOOKORBIT_SYNC_FAILED,
+                 HOME_TILE_SYNC, LIBRARY, SIM_DEVICE_ID, SYNC_NOT_FOUND, UI_THEME_BOOKORBIT, SimFs,
                  file_transfer_portal, run_simulator, sd_card, sleep_sync, sync)
 
 # The shelves' network boot (NetworkBootTarget::BOOKORBIT_HOME_SHELVES), which BookOrbit
@@ -674,10 +675,10 @@ def open_unknown_copy(fs: SimFs, book: dict) -> None:
 
 def scenario_unknown_book_refreshes_home() -> None:
     """A book whose file the server's library lacks cannot have its position saved: BookOrbit
-    answers the upload with 404 ("Book not found for the given document hash"). The sync says
-    so, then refreshes the Home all the same: unlike a failure the next sync may get past, no
-    sync will ever take this file's position. (The sleep sync never gets that far: BookOrbit
-    gives no date for a book it lacks, so smart sync's rules leave the choice to a manual sync.)"""
+    answers the upload with 404 ("Book not found for the given document hash"). Both syncs say
+    so, then refresh the Home all the same: unlike a failure the next sync may get past, no
+    sync will ever take this file's position. Its progress fetch gets `{}`, which reads as no
+    position on the server (not as one on the first page), so the sleep sync uploads alone."""
     manifest, _ = load_seed()
     book = manifest["progress"][2]
 
@@ -687,11 +688,22 @@ def scenario_unknown_book_refreshes_home() -> None:
         # The message waits for Back, pressed once the device has restarted into the Home sync.
         output = run_simulator(fs, input_script=HOME_TILE_SYNC, choice="upload", timeout_s=45,
                                after_reboot_script="7000:BACK:120;10000:BACK:120;13000:BACK:120;16000:BACK:120")
+        assert "Progress fetch result=%d (http=200)" % SYNC_NOT_FOUND in output, \
+            "the server's empty reply was read as a position"
         assert "the server's library has no file with this hash" in output, "the upload was not refused as unknown"
         assert "Book sync over (state=%d)" % BOOKORBIT_NOT_IN_LIBRARY in output, "the sync did not say so"
         assert output.index("Book sync over") < output.index("Home refresh over (ok=1"), \
             "the Home was not refreshed after the book"
         assert home_snapshot_header(fs) is not None, "the tile wrote no Home snapshot"
+
+    with sd_card(manifest) as fs:
+        fs.enable_sync_on_sleep()
+        fs.update_settings(uiTheme=UI_THEME_BOOKORBIT)
+        open_unknown_copy(fs, book)
+        output = sleep_sync(fs)
+        assert "Sleep sync over (outcome=%d)" % BOOKORBIT_OUTCOME_NOT_IN_LIBRARY in output, \
+            "the sleep sync did not end on the unknown book"
+        assert home_snapshot_header(fs) is not None, "the sleep sync wrote no Home snapshot"
 
 
 def scenario_sync_shortcut_refreshes_home() -> None:

@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -130,6 +131,18 @@ void logJsonParseFailure(const char* context, DeserializationError error, const 
 
   LOG_ERR("BookOrbit", "%s JSON parse failed: %s (%s, preview=\"%s\")", context, error.c_str(), classifyJsonBody(body),
           preview);
+}
+
+// BookOrbit answers a book it holds no position for with 200 and `{}` where a KOSync server
+// answers 404. Taken as a position, that reply is the book's first page stamped at time 0: the
+// choice screen offered to jump there, and the sleep sync, finding no date to compare, left
+// every such book for later. A stored position may lack `progress` (a file whose positions do
+// not carry over), but then it has its percentage. Same test as KOReaderSyncClient::getProgress.
+bool holdsNoPosition(const JsonDocument& doc) {
+  const JsonVariantConst percentage = doc["percentage"];
+  const bool hasPercentage = percentage.is<float>() && std::isfinite(percentage.as<float>()) &&
+                             percentage.as<float>() >= 0 && percentage.as<float>() <= 1;
+  return doc["progress"].isNull() && !hasPercentage;
 }
 
 BookOrbitSyncClient::Error validateAuthResponse(const char* body) {
@@ -611,6 +624,10 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::getProgress(const std::string& d
       logJsonParseFailure("Get progress", error, responseBody.c_str());
       return JSON_ERROR;
     }
+    if (holdsNoPosition(doc)) {
+      LOG_DBG("BookOrbit", "No stored progress in successful response");
+      return NOT_FOUND;
+    }
 
     outProgress.document = documentHash;
     outProgress.progress = doc["progress"].as<std::string>();
@@ -646,6 +663,10 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::getProgress(const std::string& d
     if (error) {
       logJsonParseFailure("Get progress", error, body.c_str());
       return JSON_ERROR;
+    }
+    if (holdsNoPosition(doc)) {
+      LOG_DBG("BookOrbit", "No stored progress in successful response");
+      return NOT_FOUND;
     }
 
     outProgress.document = documentHash;

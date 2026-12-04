@@ -93,7 +93,8 @@ class BookOrbitSyncClient {
    * Get reading progress for a document.
    * @param documentHash The binary partial-MD5 document hash
    * @param outProgress Output: the progress data
-   * @return OK on success, NOT_FOUND if no progress exists, error code on failure
+   * @return OK on success, NOT_FOUND if no progress exists (BookOrbit then answers `{}`),
+   *         error code on failure
    */
   static Error getProgress(const std::string& documentHash, KOReaderProgress& outProgress);
 
