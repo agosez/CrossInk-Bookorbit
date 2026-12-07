@@ -92,7 +92,10 @@ bool createFile(HalFile& file, const uint32_t lastDay) {
 bool advanceWindow(HalFile& file, uint32_t& lastDay, const uint32_t dayIndex) {
   const bool jumpedBack = lastDay >= dayIndex + DAYS;
   if (dayIndex <= lastDay && !jumpedBack) return true;
-  const uint32_t first = !jumpedBack && dayIndex - lastDay < DAYS ? lastDay + 1 : dayIndex - DAYS + 1;
+  // A clock chip that lost its time goes back to 2000-01-01, day 0: the window then
+  // starts there, and the slots of the days before it are cleared as they come in.
+  const uint32_t windowStart = dayIndex + 1 >= DAYS ? dayIndex + 1 - DAYS : 0;
+  const uint32_t first = !jumpedBack && dayIndex - lastDay < DAYS ? lastDay + 1 : windowStart;
   for (uint32_t day = first; day <= dayIndex; day++) {
     if (!writeSlot(file, day, 0) || !writeSlot(file, day, 0, Column::Pending)) return false;
   }

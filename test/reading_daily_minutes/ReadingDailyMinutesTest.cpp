@@ -114,6 +114,21 @@ TEST_F(ReadingDailyMinutesTest, AClockCorrectedBackPastTheWindowStartsOver) {
   EXPECT_EQ(minutesOn(dayOf(2030, 1, 1)), 0);
 }
 
+// A clock chip that lost its time reads 2000-01-01, where day indexes start.
+TEST_F(ReadingDailyMinutesTest, AClockResetTo2000StartsOver) {
+  const uint32_t reset = dayOf(2000, 1, 3);
+  ReadingStatsDate sameSlot;  // a day of 2026 kept in the slot 2000-01-03 uses
+  ASSERT_TRUE(readingStatsDateFromDayIndex(reset + 26 * ReadingDailyMinutes::DAYS, sameSlot));
+  const auto before = at(sameSlot.year, sameSlot.month, sameSlot.day, 10);
+  ReadingDailyMinutes::record(&before, 600);
+
+  const auto afterReset = at(2000, 1, 3, 10);
+  ReadingDailyMinutes::record(&afterReset, 300);
+
+  EXPECT_EQ(minutesOn(reset), 5);
+  EXPECT_EQ(pendingOn(reset), 5);
+}
+
 TEST_F(ReadingDailyMinutesTest, WithoutAStartTheSpanEndsNow) {
   ReadingStatsDateTime now;
   ASSERT_TRUE(getCurrentLocalReadingStatsDateTimeAnyClock(now));
