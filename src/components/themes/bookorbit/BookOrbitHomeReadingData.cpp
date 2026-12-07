@@ -45,7 +45,8 @@ void BookOrbitHomeReadingData::compute(const BookOrbitHomeSource& data, const Bo
   const GlobalReadingStats& stats = *data.stats;
 
   // The window starts on a Monday, so the columns are calendar weeks and the last one
-  // holds today.
+  // holds today. Day indexes count from 2000-01-01, where a clock chip that lost its time
+  // starts again: in 2000 the window starts before day 0 and yearFirstDay wraps.
   const uint32_t todayIndex = readingStatsDayIndex(today.date);
   const uint32_t daysIntoWeek = readingStatsDayOfWeekIndex(today.date);
   yearFirstDay = todayIndex - daysIntoWeek - (YEAR_WEEKS - 1) * 7u;
@@ -65,6 +66,12 @@ void BookOrbitHomeReadingData::compute(const BookOrbitHomeSource& data, const Bo
   uint16_t run = 0;
   for (uint16_t cell = 0; cell < yearCellCount; cell++) {
     const uint32_t day = yearFirstDay + cell;
+    // Compare days through daysAgo only: day itself may have wrapped, and day + 7 with it.
+    const uint32_t daysAgo = static_cast<uint32_t>(yearCellCount - 1 - cell);
+    if (daysAgo > todayIndex) {  // before 2000-01-01: nothing was read
+      run = 0;
+      continue;
+    }
     // The server's minutes hold every device's reading up to the fetch; this device adds
     // what the snapshot cannot hold yet. Without a snapshot, local reading is all there is.
     const uint16_t minutes =
@@ -86,14 +93,14 @@ void BookOrbitHomeReadingData::compute(const BookOrbitHomeSource& data, const Bo
     if (read) yearDaysRead++;
     yearMinutes += minutes;
 
-    const uint32_t weekday = (daysIntoWeek + 7u - (todayIndex - day) % 7u) % 7u;
+    const uint32_t weekday = (daysIntoWeek + 7u - daysAgo % 7u) % 7u;
     weekdayMinutes[weekday] += minutes;
 
     // A streak survives today until today is over.
     if (read) {
       run++;
       longestStreak = std::max(longestStreak, run);
-    } else if (day != todayIndex) {
+    } else if (daysAgo != 0) {
       run = 0;
     }
 
@@ -109,13 +116,13 @@ void BookOrbitHomeReadingData::compute(const BookOrbitHomeSource& data, const Bo
       monthMinutes += minutes;
     }
 
-    if (day + 7u > todayIndex) {
-      const size_t slot = day + 6u - todayIndex;
+    if (daysAgo < weekMinutes.size()) {
+      const size_t slot = weekMinutes.size() - 1 - daysAgo;
       weekMinutes[slot] = minutes;
       weekTotal += minutes;
       if (read) lastSevenDays |= static_cast<uint8_t>(1u << slot);
     }
-    if (day + kForecastPaceDays > todayIndex) recentMinutes += minutes;
+    if (daysAgo < kForecastPaceDays) recentMinutes += minutes;
   }
   if (monthIsWhole) yearBestMonthMinutes = std::max(yearBestMonthMinutes, monthMinutes);
   streak = run;

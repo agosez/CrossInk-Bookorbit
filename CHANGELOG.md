@@ -15,6 +15,7 @@ Based on CrossInk v2.0.0.
 
 ### Fixed
 
+- The BookOrbit Home theme no longer makes the reader crash ("System crash", then again at every start) when its clock reads a date in 2000, as the clock of an X3 can before its date is first set: Home now opens, its reading statistics starting on 1 January 2000 until the date is set (**Settings > System > Device > Sync Date/Time**) ([#146](https://github.com/agosez/CrossInk-Bookorbit/issues/146)).
 - BookOrbit Sync no longer says "Sync endpoint not found" when your BookOrbit library has no copy of the book's file (copied from elsewhere, or a file BookOrbit never had): it now says that the position stays on the reader until the file is linked to its book in BookOrbit. With the BookOrbit Home theme, the Home is now refreshed after such a book all the same, from its tile, from BookOrbit Sync and from Sync on Sleep; until now, choosing to upload its position left the Home as it was.
 - BookOrbit Sync no longer offers to jump to the start of a book BookOrbit holds no position for: it says "No remote progress found" and offers to upload the reader's position, or uploads it by itself with Smart Sync. Sync on Sleep now uploads that position too, where it used to leave such a book for a manual sync every time.
 
