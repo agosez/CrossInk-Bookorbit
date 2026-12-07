@@ -129,6 +129,16 @@ cannot revive history from a previous session. This new sidecar does not change
 EPUB layout cache formats. As with in-memory Back history, changing font or
 layout may shift the destination page.
 
+## `epub_<hash>/finished_elsewhere.bin`
+
+An empty file: its presence records that a BookOrbit sync marked the book finished
+because the server lists it as read, read to the end on another device. While it
+exists, later syncs do not mark the book finished again, so a book marked unfinished
+on the reader stays unfinished; a sync that finds the book listed as anything but
+read deletes it, and the next finish on the server applies again. It sits in the
+cache folder beside the book's stats, so a move to /Read takes it along, and
+clearing the cache forgets it.
+
 ## `/.crosspoint/home_carousel_cache_<index>.bin`
 
 ### Version 7

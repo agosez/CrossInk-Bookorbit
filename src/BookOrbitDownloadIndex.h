@@ -65,6 +65,10 @@ void forEachExisting(void (*visit)(int64_t bookId, const std::string& path, void
 // the server's file changed after it was downloaded.
 bool bookIdForPath(const std::string& path, int64_t& outBookId);
 
+// bookIdForPath() for several paths in one pass: outBookIds[i] is 0 when no recorded
+// download claims paths[i].
+void bookIdsForPaths(const std::string* paths, size_t n, int64_t* outBookIds);
+
 // Follows a recorded download that was renamed or moved on the device, so the catalog
 // still finds it. No-op when oldPath was never a catalog download.
 void relocate(const std::string& oldPath, const std::string& newPath);

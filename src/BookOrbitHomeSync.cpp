@@ -18,7 +18,13 @@ bool BookOrbitHomeSync::refreshAndScan(const BookOrbitDeviceScan::Progress* scan
   BookOrbitHomeCovers::forSync(renderer, SETTINGS.shouldTrackReadingStats(), *plan);
   refreshed = !stopped() && BookOrbitHomeStore::refresh(cancelled, *plan);
   if (refreshed && !stopped()) scan = BookOrbitDeviceScan::run(cancelled, scanProgress);
+  // After the scan, which may add Recent Books to the download index.
+  if (refreshed && !stopped()) finished.fetch();
   return refreshed;
+}
+
+void BookOrbitHomeSync::markFinishedBooks() {
+  if (refreshed && !stopped()) finished.apply(cancelled);
 }
 
 bool BookOrbitHomeSync::hasPendingCovers() const {

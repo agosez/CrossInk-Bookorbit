@@ -81,6 +81,7 @@ struct BookOrbitBookQuery {
   std::string collectionId;  // numeric collection filter (facet entry id)
   std::string smartScopeId;  // numeric SmartScope filter (facet entry id)
   std::string libraryId;     // numeric library filter; combinable with every field above
+  std::string ids;           // comma-separated book ids; a server without the filter ignores it
 };
 
 /** Full detail for a single BookOrbit book, including its downloadable files. */
@@ -180,6 +181,15 @@ class BookOrbitCatalogClient {
 
   /** The total of a books listing, read from a single-item page. -1 on failure. */
   static int fetchBookTotal(const BookOrbitBookQuery& query);
+
+  /**
+   * The account's read status of each of these books, in one listing request: `found` gets
+   * the book's index in bookIds and its status ("read", "reading", "rereading", "abandoned"
+   * and so on; empty when it has none). Books the server does not list are not passed.
+   * False when the request failed.
+   */
+  static bool fetchReadStatuses(const int64_t* bookIds, size_t count,
+                                void (*found)(size_t index, const char* status, void* context), void* context);
 
   /**
    * Fetch a page of a drill-down facet listing ("authors" or "series").

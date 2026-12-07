@@ -37,6 +37,10 @@ bool isBookCompletedForList(const std::string& fullPath);
 bool isBookStatsTrackingEnabled(const std::string& fullPath);
 bool toggleBookStatsTracking(const std::string& fullPath, bool& enabled);
 bool toggleBookCompleted(const std::string& fullPath, const std::string& displayName, bool& completed);
+// A book read to the end on another device: finished as toggleBookCompleted() would finish
+// it, Recent Books and /Read settings included, but neither dated nor counted here, and
+// shown at 100% on Home. No-op on a book already finished.
+bool markBookFinishedElsewhere(const std::string& fullPath, const std::string& displayName);
 void drawToast(const GfxRenderer& renderer, const char* msg, const char* detail = nullptr);
 enum class TouchscreenToggleSource { Button, FrontlightDrawer };
 // Only drawer toggles need the Picco recovery hint and longer reading time.

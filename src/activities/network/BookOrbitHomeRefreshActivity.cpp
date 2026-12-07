@@ -149,6 +149,7 @@ void BookOrbitHomeRefreshActivity::runRefresh() {
   if (refreshed) setScanSummary(home.scanSummary());
 
   SavedWifiConnect::disconnect();
+  home.markFinishedBooks();
 
   if (home.hasPendingCovers()) {
     showStep(State::DecodingCovers);

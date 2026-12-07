@@ -64,6 +64,7 @@ void BookOrbitSleepSyncActivity::loop() {
   BookOrbitHomeSync home(renderer, &sleepSyncWakeRequested);
   if (refreshHome) home.refreshAndScan();
   SavedWifiConnect::disconnect();
+  home.markFinishedBooks();
   home.decodeCovers();
   LOG_INF("BookOrbit", "Sleep sync over (outcome=%d)", static_cast<int>(outcome));
   BookOrbitSyncSimHooks::endRunIfScripted("outcome", static_cast<int>(outcome));

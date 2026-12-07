@@ -12,9 +12,9 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from formats import listings_by_key
+from formats import listings_by_key, write_progress_bin
 from kosync import partial_md5
-from server import load_seed, peer_device, server_with_failing_progress, sim_device, want_to_read_epubs
+from server import FRESH_BOOK, load_seed, peer_device, server_with_failing_progress, sim_device, want_to_read_epubs
 from sim import (BOOKORBIT_NOT_IN_LIBRARY, BOOKORBIT_OUTCOME_FAILED, BOOKORBIT_OUTCOME_NOT_IN_LIBRARY, BOOKORBIT_SYNC_FAILED,
                  HOME_TILE_SYNC, LIBRARY, SIM_DEVICE_ID, SYNC_NOT_FOUND, UI_THEME_BOOKORBIT, SimFs,
                  file_transfer_portal, run_simulator, sd_card, sleep_sync, sync)
@@ -754,3 +754,97 @@ def scenario_sleep_sync_failure_keeps_home() -> None:
         assert "Restarting into the BookOrbit sleep sync" in output, "sleep did not hand over to the sleep sync"
         assert "Sleep sync over (outcome=%d)" % BOOKORBIT_OUTCOME_FAILED in output, "the sleep sync did not fail"
         assert home_snapshot_header(fs) is None, "a failed sleep sync wrote a Home snapshot"
+
+
+# progress_percent.bin in a book's cache folder (RecentBookProgress): magic "EPRP", version,
+# then the percentage Home shows, in basis points.
+EPUB_PERCENT = struct.Struct("<IBH")
+EPUB_PERCENT_MAGIC = 0x45505250
+
+
+def write_recent_books(fs: SimFs, books: list[tuple[str, dict]]) -> None:
+    """The reader's history (recent.json), most recent first: (SD path, library book) pairs."""
+    (fs.crosspoint / "recent.json").write_text(json.dumps({"books": [
+        {"path": path, "title": book["title"], "author": book["author"], "coverBmpPath": "", "coverState": 0}
+        for path, book in books]}))
+
+
+def recent_paths(fs: SimFs) -> list[str]:
+    return [book["path"] for book in json.loads((fs.crosspoint / "recent.json").read_text())["books"]]
+
+
+def home_percent(cache: Path) -> float | None:
+    path = cache / "progress_percent.bin"
+    if not path.exists():
+        return None
+    magic, _, basis_points = EPUB_PERCENT.unpack_from(path.read_bytes())
+    return basis_points / 100 if magic == EPUB_PERCENT_MAGIC else None
+
+
+def scenario_home_sync_marks_finished_elsewhere() -> None:
+    """A book of the reader's history, downloaded from the catalog, that another device read
+    to the end is marked finished by the BookOrbit Home's share of the sleep sync, as if read
+    to the end here: Home shows it at 100%, and it stays in the history unless Clear Finished
+    Books from History is on. Marked unfinished here afterwards, it stays so while the server
+    still lists it as read; read again elsewhere, its earlier finish is forgotten, and the
+    next one applies again."""
+    manifest, library = load_seed()
+    book = library[FRESH_BOOK["finished_elsewhere"]]
+    server = sim_device(manifest)
+    book_id = next(item["id"] for item in server.catalog_manifest()
+                   for f in item["files"] if f["fileHash"] == book["hash"])
+    peer = peer_device(manifest)
+
+    def peer_reads_to(fraction: float, statuses: set[str]) -> None:
+        peer.put_progress(book["hash"], "/body/DocFragment[2]/body/p[1]/text().0", fraction)
+        items = server.catalog_page(ids=book_id, format="epub")["items"]
+        status = items[0]["readStatus"] if items else None
+        assert status in statuses, f"the server lists book {book_id} as {status!r}, expected one of {statuses}"
+
+    # Whatever earlier runs left, the peer reads it again, then to the end.
+    peer_reads_to(0.5, {"reading", "rereading"})
+    peer_reads_to(1.0, {"read"})
+
+    seeded = manifest["progress"][2]
+    with sd_card(manifest) as fs:
+        fs.enable_sync_on_sleep()
+        fs.update_settings(uiTheme=UI_THEME_BOOKORBIT)
+        open_path = fs.open_book(seeded, progress=(4, 0, 1))
+        sim_path = f"/books/{Path(book['file']).name}"
+        host = fs.place(LIBRARY / book["file"], sim_path)
+        write_progress_bin(fs.progress_file(sim_path), 4, 0, 10)
+        fs.write_download_index([(book_id, sim_path, host.stat().st_size)], version=2)
+        write_recent_books(fs, [(open_path, seeded), (sim_path, book)])
+        cache = fs.epub_cache_dir(sim_path)
+        marker = cache / "finished_elsewhere.bin"
+        marked = f"Read to the end elsewhere, marked finished: {sim_path}"
+
+        # 1. Finished here, shown at 100%, still in the history (the setting is off).
+        output = sleep_sync(fs)
+        assert marked in output, "the book read to the end elsewhere was not marked finished"
+        assert marker.exists(), "no record of the applied finish"
+        assert home_percent(cache) == 100.0, f"Home shows the book at {home_percent(cache)}%"
+        assert sim_path in recent_paths(fs), "the book left the history with the setting off"
+
+        # 2. Marked unfinished here (its stats gone): the sync leaves it so.
+        stats = list(cache.glob("stats_v*"))
+        assert stats, f"marking it finished saved no stats: {sorted(p.name for p in cache.iterdir())}"
+        for path in stats:
+            path.unlink()
+        output = sleep_sync(fs)
+        assert f"Finish already applied, left unfinished: {sim_path}" in output, \
+            "the sync did not leave the book marked unfinished here"
+        assert marked not in output, "the sync finished the book again"
+
+        # 3. Read again elsewhere: the earlier finish is forgotten.
+        peer_reads_to(0.5, {"rereading", "reading"})
+        output = sleep_sync(fs)
+        assert f"Read again, earlier finish forgotten: {sim_path}" in output, "the marker was not cleared"
+        assert not marker.exists(), "the marker outlived the book being read again"
+
+        # 4. Finished again, with Clear Finished Books from History on: it leaves the history.
+        peer_reads_to(1.0, {"read"})
+        fs.update_settings(removeReadBooksFromRecents=1)
+        output = sleep_sync(fs)
+        assert marked in output, "the second finish was not applied"
+        assert sim_path not in recent_paths(fs), "the finished book stayed in the history"

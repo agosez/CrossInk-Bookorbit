@@ -9,6 +9,10 @@ on; for everything inherited from upstream, see the
 
 Based on CrossInk v2.0.0.
 
+### Added
+
+- With the BookOrbit Home theme, a book from the BookOrbit catalog that you finished on another device is now marked finished on the reader at its next sync (Sync on Sleep, the Home's BookOrbit tile or **BookOrbit Sync**), as if you had finished it there: Home shows it at 100%, and **Clear Finished Books from History** and **Move Finished Books to Read Folder** apply to it. It counts toward the finished books of the device you read it on, not the reader's. The books checked are those of the reader's history that it does not count as finished yet; one you then mark unfinished on the reader stays unfinished until you finish it again ([#122](https://github.com/agosez/CrossInk-Bookorbit/issues/122)).
+
 ### Changed
 
 - With the BookOrbit Home theme, **BookOrbit Sync** and the Home's BookOrbit tile now run the same sync, the one Sync on Sleep already runs: first the open book (position, reading stats, highlights and bookmarks), then the Home's statistics and shelves and the scan for books copied to the card, on a single connection. Until now BookOrbit Sync left the Home as it was, and the tile left the book alone. The tile still brings you back to Home, and BookOrbit Sync to the book; without an open book, BookOrbit Sync now refreshes the Home instead of opening its settings, which stay in **Settings**. With the other themes, BookOrbit Sync still syncs the book alone.

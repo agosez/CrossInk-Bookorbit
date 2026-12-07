@@ -615,6 +615,29 @@ bool BookOrbitDownloadIndex::bookIdForPath(const std::string& path, int64_t& out
   return found;
 }
 
+void BookOrbitDownloadIndex::bookIdsForPaths(const std::string* paths, const size_t n, int64_t* outBookIds) {
+  if (paths == nullptr || outBookIds == nullptr || n == 0) return;
+  std::fill_n(outBookIds, n, 0);
+  Reader in;
+  if (in.open() != Reader::State::Open) return;
+  // Runtime-sized, as in findPaths(): neither stack nor static storage fits.
+  auto hashes = makeUniqueNoThrow<uint32_t[]>(n);
+  if (!hashes) {
+    LOG_ERR("BODI", "Out of memory looking up %u paths", static_cast<unsigned>(n));
+    return;
+  }
+  for (size_t i = 0; i < n; i++) hashes[i] = pathHashOf(paths[i]);
+  uint32_t index = 0;
+  Record record{};
+  std::string scratch;
+  // The last record of a path wins, as in bookIdForPath().
+  while (in.next(index, record)) {
+    for (size_t i = 0; i < n; i++) {
+      if (in.pathIs(record, paths[i], hashes[i], scratch)) outBookIds[i] = record.bookId;
+    }
+  }
+}
+
 void BookOrbitDownloadIndex::relocate(const std::string& oldPath, const std::string& newPath) {
   Reader in;
   if (in.open() != Reader::State::Open) return;

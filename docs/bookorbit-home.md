@@ -271,6 +271,13 @@ back to Home, and BookOrbit Sync to the book. Reading on
 the device counts straight away. Once a sync has sent it to BookOrbit, the next refresh shows
 the server's own numbers.
 
+The same sync marks as finished the books of your history, downloaded from the catalog,
+that BookOrbit lists as read: books you finished on another device. Each is treated as if
+you had finished it on the reader: Home shows it at 100%, and **Clear Finished Books from
+History** and **Move Finished Books to Read Folder** apply to it. It counts toward the
+finished books of the device you read it on, not the reader's. A book you then mark
+unfinished on the reader stays unfinished until you finish it again, on any device.
+
 Covers drawn at a new size are prepared when you save a page, without the network. A
 cover the reader has not fetched yet comes with the next sync.
 

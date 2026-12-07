@@ -235,6 +235,9 @@ std::string booksUrl(const BookOrbitBookQuery& query, const int page, const int 
   if (!query.libraryId.empty()) {
     url += "&libraryId=" + urlEncode(query.libraryId);
   }
+  if (!query.ids.empty()) {
+    url += "&ids=" + urlEncode(query.ids);
+  }
   return url;
 }
 
@@ -279,6 +282,33 @@ int BookOrbitCatalogClient::fetchBookTotal(const BookOrbitBookQuery& query) {
     return -1;
   }
   return doc["total"] | -1;
+}
+
+bool BookOrbitCatalogClient::fetchReadStatuses(const int64_t* bookIds, const size_t count,
+                                               void (*found)(size_t index, const char* status, void* context),
+                                               void* context) {
+  if (!BOOKORBIT_STORE.hasCredentials() || bookIds == nullptr || count == 0 || found == nullptr) return false;
+  BookOrbitBookQuery query;
+  for (size_t i = 0; i < count; i++) {
+    if (!query.ids.empty()) query.ids += ',';
+    query.ids += std::to_string(bookIds[i]);
+  }
+  JsonDocument filter;
+  bookOrbitSetFilter(filter, R"({"items":[{"id":true,"readStatus":true}]})");
+  JsonDocument doc;
+  if (!fetchJson(booksUrl(query, 1, static_cast<int>(count)), filter, doc)) {
+    LOG_ERR("BookOrbit", "Read statuses unavailable for %u books", static_cast<unsigned>(count));
+    return false;
+  }
+  // A server without the ids filter lists its first books instead: only the ids asked for
+  // are passed on.
+  for (JsonObjectConst item : doc["items"].as<JsonArrayConst>()) {
+    const int64_t id = item["id"] | 0;
+    for (size_t i = 0; i < count; i++) {
+      if (bookIds[i] == id) found(i, item["readStatus"] | "", context);
+    }
+  }
+  return true;
 }
 
 BookOrbitBookQuery BookOrbitCatalogClient::sectionBookQuery(const std::string& sectionId) {

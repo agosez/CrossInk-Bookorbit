@@ -291,7 +291,11 @@ bool toggleBookStatsTracking(const std::string& fullPath, bool& enabled) {
   return false;
 }
 
-bool toggleBookCompleted(const std::string& fullPath, const std::string& displayName, bool& completed) {
+namespace {
+enum class CompletionChange : uint8_t { Toggle, FinishedElsewhere };
+
+bool changeBookCompleted(const std::string& fullPath, const std::string& displayName, const CompletionChange change,
+                         bool& completed) {
   const bool isEpub = FsHelpers::hasEpubExtension(fullPath);
   const bool isXtc = FsHelpers::hasXtcExtension(fullPath);
   if (!isEpub && !isXtc) {
@@ -313,9 +317,16 @@ bool toggleBookCompleted(const std::string& fullPath, const std::string& display
   }
 
   BookReadingStats stats = BookReadingStats::load(cachePath);
+  const bool elsewhere = change == CompletionChange::FinishedElsewhere;
+  if (elsewhere && stats.isCompleted) {
+    completed = true;
+    return true;
+  }
   completed = !stats.isCompleted;
   stats.isCompleted = completed;
-  const bool trackStats = BookStatsTracking::isEnabled(cachePath);
+  // A book finished on another device is that device's to date and to count: synced stats
+  // add every device's count up.
+  const bool trackStats = !elsewhere && BookStatsTracking::isEnabled(cachePath);
   if (completed && trackStats && !stats.finishedDateManual) {
     ReadingStatsDateTime now;
     if (getCurrentLocalReadingStatsDateTime(now)) {
@@ -327,6 +338,9 @@ bool toggleBookCompleted(const std::string& fullPath, const std::string& display
     LOG_ERR("BookActions", "Could not save completion for: %s", fullPath.c_str());
     return false;
   }
+  // Home lists a recent book at its cached percentage, and the other device read to the
+  // end. The position stays where this device left it: opening the book offers the server's.
+  if (elsewhere && isEpub) RecentBookProgress::saveCachedEpubPercent(cachePath, 100.0f);
   SyncPending::mark(fullPath, SyncPending::STATS_BIT);
   BookSyncFile::onFinishedChanged(fullPath, completed);
   if (trackStats) {
@@ -371,6 +385,16 @@ bool toggleBookCompleted(const std::string& fullPath, const std::string& display
   }
 
   return true;
+}
+}  // namespace
+
+bool toggleBookCompleted(const std::string& fullPath, const std::string& displayName, bool& completed) {
+  return changeBookCompleted(fullPath, displayName, CompletionChange::Toggle, completed);
+}
+
+bool markBookFinishedElsewhere(const std::string& fullPath, const std::string& displayName) {
+  bool completed = true;
+  return changeBookCompleted(fullPath, displayName, CompletionChange::FinishedElsewhere, completed);
 }
 
 void drawToast(const GfxRenderer& renderer, const char* msg, const char* detail) {
