@@ -51,6 +51,22 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   bool sendMetadata = true;      // Send document metadata with progress sync
   KOReaderSyncBehavior syncBehavior = KOReaderSyncBehavior::SMART;
 
+ public:
+  // An account used in place of the saved one until reboot, and never saved: a server
+  // that speaks the plain KOSync protocol under its own base URL (see setAccountOverride).
+  struct AccountOverride {
+    std::string username;
+    std::string password;
+    std::string baseUrl;  // normalized: scheme, no trailing slash
+    std::array<HttpHeader, 2> headers;
+  };
+
+ private:
+  bool overrideActive = false;
+  AccountOverride accountOverride;
+  // What uploads learned about the override's server, kept in memory with it.
+  SyncServerSupport overrideSupport = SyncServerSupport::UNSUPPORTED;
+
   // Private constructor for singleton
   KOReaderCredentialStore() = default;
   ~KOReaderCredentialStore() = default;
@@ -66,12 +82,19 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   void setCredentials(const std::string& user, const std::string& pass);
   const std::string& getUsername() const {
     ensureLoaded();
-    return username;
+    return overrideActive ? accountOverride.username : username;
   }
   const std::string& getPassword() const {
     ensureLoaded();
-    return password;
+    return overrideActive ? accountOverride.password : password;
   }
+
+  // Every request then goes to `account` with the plain KOSync protocol: no CrossPoint
+  // extensions (rich positions, stats, clippings, change feed) and binary document
+  // matching. The getters answer for it; the saved settings stay as they are, and
+  // saveToFile() keeps writing them, never the override.
+  void setAccountOverride(AccountOverride account);
+  bool hasAccountOverride() const { return overrideActive; }
 
   // Get MD5 hash of password for API authentication
   std::string getMd5Password() const;
@@ -95,21 +118,21 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   void setServerType(KOReaderServerType type);
   KOReaderServerType getServerType() const {
     ensureLoaded();
-    return serverType;
+    return overrideActive ? KOReaderServerType::KOSYNC : serverType;
   }
   bool supportsRichProgress() const { return getServerType() != KOReaderServerType::KOSYNC; }
   bool supportsExtendedMetadata() const { return getServerType() == KOReaderServerType::OTHER; }
   bool setCustomHeader(size_t index, const std::string& name, const std::string& value);
   const std::array<HttpHeader, 2>& getCustomHeaders() const {
     ensureLoaded();
-    return customHeaders;
+    return overrideActive ? accountOverride.headers : customHeaders;
   }
 
   // Document matching method
   void setMatchMethod(DocumentMatchMethod method);
   DocumentMatchMethod getMatchMethod() const {
     ensureLoaded();
-    return matchMethod;
+    return overrideActive ? DocumentMatchMethod::BINARY : matchMethod;
   }
 
   // Send metadata setting

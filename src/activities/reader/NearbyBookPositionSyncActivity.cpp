@@ -330,6 +330,13 @@ bool NearbyBookPositionSyncActivity::mapPeerPosition() {
       setError(tr(STR_SYNC_REOPTIMIZE_REQUIRED));
       return false;
     }
+    // The peer's raw chapter: only meaningful when this copy has that chapter.
+    if (peerPosition_.spineIndex >= epub_->getSpineItemsCount()) {
+      LOG_ERR(LOG_TAG, "Peer chapter %u is outside this copy (%d chapters)",
+              static_cast<unsigned>(peerPosition_.spineIndex), epub_->getSpineItemsCount());
+      setError(tr(STR_SYNC_REOPTIMIZE_REQUIRED));
+      return false;
+    }
     peerCrossPoint_.spineIndex = peerPosition_.spineIndex;
     peerCrossPoint_.pageNumber = peerPosition_.pageNumber;
     peerCrossPoint_.totalPages = std::max<uint16_t>(1, peerPosition_.totalPages);
@@ -1118,6 +1125,13 @@ bool NearbyBookPositionSyncActivity::mapPeerPosition() {
       setError(tr(STR_SYNC_REOPTIMIZE_REQUIRED));
       return false;
     }
+    // The peer's raw chapter: only meaningful when this copy has that chapter.
+    if (peerPosition_.spineIndex >= epub_->getSpineItemsCount()) {
+      LOG_ERR(LOG_TAG, "Peer chapter %u is outside this copy (%d chapters)",
+              static_cast<unsigned>(peerPosition_.spineIndex), epub_->getSpineItemsCount());
+      setError(tr(STR_SYNC_REOPTIMIZE_REQUIRED));
+      return false;
+    }
     peerCrossPoint_.spineIndex = peerPosition_.spineIndex;
     peerCrossPoint_.pageNumber = peerPosition_.pageNumber;
     peerCrossPoint_.totalPages = std::max<uint16_t>(1, peerPosition_.totalPages);
@@ -1169,6 +1183,13 @@ bool NearbyBookPositionSyncActivity::applyPeerPosition() {
     return false;
   }
 
+  if (peerCrossPoint_.spineIndex < 0 || peerCrossPoint_.spineIndex >= epub_->getSpineItemsCount()) {
+    // Never save a chapter this copy lacks: the reader would open it at End of Book.
+    LOG_ERR(LOG_TAG, "Refusing to save peer chapter %d outside this copy (%d chapters)", peerCrossPoint_.spineIndex,
+            epub_->getSpineItemsCount());
+    setError(tr(STR_SYNC_FAILED_MSG));
+    return false;
+  }
   const int pageCount = std::max(peerCrossPoint_.totalPages, peerCrossPoint_.pageNumber + 1);
   if (!EpubReaderUtils::saveProgress(*epub_, peerCrossPoint_.spineIndex, peerCrossPoint_.pageNumber, pageCount)) {
     setError(tr(STR_SAVE_PROGRESS_FAILED));

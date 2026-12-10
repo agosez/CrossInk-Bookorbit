@@ -18,7 +18,8 @@ namespace ReadingSyncUpload {
 // Only saved, mappable EPUB positions qualify. Never invent progress for an unread book.
 // localUnavailable distinguishes missing/stale pagination from mapping or I/O failure.
 bool prepareProgress(const std::string& path, KOReaderProgress& progress, bool* localUnavailable = nullptr);
-bool stageProgress(const std::string& path);
+// localUnavailable as for prepareProgress: nothing to stage, which is no failure.
+bool stageProgress(const std::string& path, bool* localUnavailable = nullptr);
 bool loadPreparedProgress(const std::string& path, KOReaderProgress& progress,
                           PreparedProgress::Saved* saved = nullptr);
 struct ExtrasResult {
@@ -48,6 +49,11 @@ bool canSyncClippings();
 // without the Sync Server screens (CROSSINK_APP_CAP_KOREADER_SYNC), so nothing can sign in
 // there: only an account saved before that, which still works, gets these entries.
 bool syncEntriesOffered();
+// With a BookOrbit account saved, the Sync Server client (Sync Books, Sync Folder, Sync Book)
+// uses it for this boot, against BookOrbit's KOReader sync endpoint, instead of the account
+// saved for a Sync Server (which this fork's builds can no longer edit). Nothing is saved.
+// Cheap to call again; every entry to that client calls it first.
+void useBookOrbitAccount();
 ExtrasResult extras(const std::string& path, const std::string& document, bool (*cancel)(void*) = nullptr,
                     void* context = nullptr);
 // Shared result wording for every sync screen: "Not supported" on a progress-only

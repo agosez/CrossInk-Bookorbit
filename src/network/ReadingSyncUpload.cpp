@@ -1,5 +1,6 @@
 #include "ReadingSyncUpload.h"
 
+#include <BookOrbitCredentialStore.h>
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <I18n.h>
@@ -35,11 +36,25 @@ bool ReadingSyncUpload::prepareProgress(const std::string& path, KOReaderProgres
   }
   EpubReaderUtils::Progress saved;
   const bool loaded = EpubReaderUtils::loadProgress(*epub, saved);
-  if (loaded && !epub->load(true, true, Epub::XLocationLoadMode::Immediate, true)) return false;
+  if (loaded && !epub->load(true, true, Epub::XLocationLoadMode::Immediate, true)) {
+    LOG_ERR("ReadingSync", "Cannot load EPUB for saved progress: %s", path.c_str());
+    return false;
+  }
   if (!loaded || saved.spineIndex < 0 || saved.spineIndex >= epub->getSpineItemsCount() || !saved.hasPageCount ||
       saved.pageCount < 1 || saved.pageNumber < 0 || saved.pageNumber >= saved.pageCount) {
     if (localUnavailable) *localUnavailable = true;
-    LOG_DBG("ReadingSync", "Skipping book without usable saved progress: %s", path.c_str());
+    // Diagnostic: the merged position and the two homes loadProgress() merges.
+    LOG_ERR("ReadingSync", "Unusable saved position: loaded=%d spine=%d/%d page=%d/%d hasPageCount=%d: %s",
+            loaded ? 1 : 0, saved.spineIndex, epub->getSpineItemsCount(), saved.pageNumber, saved.pageCount,
+            saved.hasPageCount ? 1 : 0, path.c_str());
+    const std::string homes[] = {epub->getCachePath(), BookContentId::bookStateDirName(epub->getPath())};
+    for (const auto& home : homes) {
+      if (home.empty()) continue;
+      EpubReaderUtils::Progress copy;
+      const bool found = EpubReaderUtils::loadProgressPath(home + "/progress.bin", copy, "ReadingSync");
+      LOG_ERR("ReadingSync", "  copy %s/progress.bin: found=%d spine=%d page=%d/%d hasPageCount=%d", home.c_str(),
+              found ? 1 : 0, copy.spineIndex, copy.pageNumber, copy.pageCount, copy.hasPageCount ? 1 : 0);
+    }
     return false;
   }
   CrossPointPosition position{saved.spineIndex, saved.pageNumber, saved.pageCount};
@@ -51,11 +66,18 @@ bool ReadingSyncUpload::prepareProgress(const std::string& path, KOReaderProgres
                                  method == DocumentMatchMethod::FILENAME ? PositionCoordinateSpace::SourceDocument
                                                                          : PositionCoordinateSpace::CurrentDocument);
   if (!mapped.valid || mapped.xpath.empty() || !std::isfinite(mapped.percentage) || mapped.percentage < 0 ||
-      mapped.percentage > 1)
+      mapped.percentage > 1) {
+    LOG_ERR("ReadingSync", "Cannot map saved position (spine=%d page=%d/%d valid=%d xpath=%u pct=%f): %s",
+            saved.spineIndex, saved.pageNumber, saved.pageCount, mapped.valid ? 1 : 0,
+            static_cast<unsigned>(mapped.xpath.size()), static_cast<double>(mapped.percentage), path.c_str());
     return false;
+  }
   progress = {};
   progress.document = BookSyncFile::documentId(path);
-  if (progress.document.empty()) return false;
+  if (progress.document.empty()) {
+    LOG_ERR("ReadingSync", "Cannot compute the document id: %s", path.c_str());
+    return false;
+  }
   progress.progress = mapped.xpath;
   progress.percentage = mapped.percentage;
   progress.device = SETTINGS.getEffectiveDeviceName();
@@ -91,11 +113,11 @@ bool savedPosition(const std::string& path, PreparedProgress::Saved& out) {
   return true;
 }
 }  // namespace
-bool ReadingSyncUpload::stageProgress(const std::string& path) {
+bool ReadingSyncUpload::stageProgress(const std::string& path, bool* localUnavailable) {
   KOReaderProgress progress;
   PreparedProgress::Saved saved;
   // Preparation may migrate an old cache directory, so read its fingerprint afterward.
-  return prepareProgress(path, progress) && savedPosition(path, saved) &&
+  return prepareProgress(path, progress, localUnavailable) && savedPosition(path, saved) &&
          PreparedProgress::write(path, saved, progress);
 }
 bool ReadingSyncUpload::loadPreparedProgress(const std::string& path, KOReaderProgress& progress,
@@ -260,7 +282,25 @@ bool ReadingSyncUpload::syncEntriesOffered() {
 #if CROSSINK_APP_CAP_KOREADER_SYNC
   return true;
 #else
+  useBookOrbitAccount();
   return KOREADER_STORE.hasCredentials();
+#endif
+}
+
+void ReadingSyncUpload::useBookOrbitAccount() {
+#if !CROSSINK_APP_CAP_KOREADER_SYNC
+  if (KOREADER_STORE.hasAccountOverride() || !BOOKORBIT_STORE.hasCredentials()) return;
+  KOReaderCredentialStore::AccountOverride account;
+  account.username = BOOKORBIT_STORE.getUsername();
+  account.password = BOOKORBIT_STORE.getPassword();
+  // Already normalized, with BookOrbit's /api/v1/koreader prefix appended.
+  account.baseUrl = BOOKORBIT_STORE.getBaseUrl();
+  if (BOOKORBIT_STORE.sendsCfAccessToken()) {
+    account.headers[0] = {"CF-Access-Client-Id", BOOKORBIT_STORE.getCfClientId()};
+    account.headers[1] = {"CF-Access-Client-Secret", BOOKORBIT_STORE.getCfClientSecret()};
+  }
+  LOG_INF("SYNC", "Sync Server requests use the BookOrbit account: %s", account.baseUrl.c_str());
+  KOREADER_STORE.setAccountOverride(std::move(account));
 #endif
 }
 

@@ -5,6 +5,23 @@ records only its own additions. Each release states the CrossInk version it is b
 on; for everything inherited from upstream, see the
 [CrossInk changelog](https://github.com/uxjulia/CrossInk/blob/main/CHANGELOG.md).
 
+## [Unreleased]
+
+Based on CrossInk v2.0.0.
+
+### Added
+
+- **File Transfer > Sync Books** (and Sync Folder) now syncs bookmarks with BookOrbit for every book, both ways, when a BookOrbit account is set up. The summary shows how many books' bookmarks changed.
+
+### Changed
+
+- **Sync Books**, **Sync Folder** and **Sync Book** use your BookOrbit account, against BookOrbit's KOReader sync endpoint, instead of a Sync Server account saved before this fork removed its screens. That old account could not be edited on the device and failed every book with "Sync endpoint not found" once pointed at BookOrbit. It stays on the SD card, unused, and these actions now appear as soon as a BookOrbit account is set up.
+- **Sync Books** gives a book you have never opened on this device the position you reached on another device, instead of skipping it. Nothing is uploaded for such a book.
+
+### Fixed
+
+- A book whose saved place points past its last chapter (a place kept from another copy of the book, with more chapters) no longer opens at End of Book or fails every **Sync Books**. The reader opens it from the start, and **Sync Books** and **Sync Folder** give it the place you reached on another device, or skip it when the server has none. **Nearby** sync no longer saves a chapter that this copy of the book does not have.
+
 ## [v2.0.0+bookorbit.2] - 2026-12-01
 
 Based on CrossInk v2.0.0.
