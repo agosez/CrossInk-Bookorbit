@@ -242,6 +242,8 @@ void StatsUploadActivity::start() {
   }
   preparationOwned = true;
   preparationUnavailableKeys.clear();
+  preparationFailedKeys.clear();
+  preparedBooks = 0;
   SyncScope known;
   preparationPendingOnly = KOREADER_STORE.getServerSupport() == SyncServerSupport::SUPPORTED &&
                            SyncState::findPreparedCovering(scopePath(), known);
@@ -312,8 +314,10 @@ void StatsUploadActivity::prepareNext() {
         preparationUnavailableKeys.push_back(preparationKey(book));
       } else {
         LOG_ERR("SyncPrep", "Preparation failed: %s", book.c_str());
+        preparationFailedKeys.push_back(preparationKey(book));
       }
     }
+    ++preparedBooks;
   }
   requestUpdate(true);
 }
@@ -1592,8 +1596,25 @@ bool StatsUploadActivity::hasPreparationKey(const std::vector<uint32_t>& keys, c
   return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
+bool StatsUploadActivity::preparationFailed(const std::string& bookPath) const {
+  return hasPreparationKey(preparationFailedKeys, bookPath);
+}
+
 void StatsUploadActivity::syncEpub(std::string&& bookPath, const KOReaderProgressChange* remote) {
   setCurrentBook(bookPath);
+  if (!remote && preparationFailed(bookPath)) {
+    // It already failed with the most heap this sync will have; with WiFi up it would
+    // reload the whole EPUB with about half of that and fail the same way. Its stats
+    // and clippings need no EPUB, so they still go; its progress waits for a later sync.
+    LOG_INF("StatsSync", "Not retrying a book that failed preparation: %s", bookPath.c_str());
+    if (!uploadBookExtras(bookPath)) {
+      failBook(bookPath, extrasFailedParts | SyncPending::PROGRESS_BIT, extrasFailureReason);
+    } else {
+      failBook(bookPath, SyncPending::PROGRESS_BIT, tr(STR_SYNC_FAILED_MSG));
+    }
+    requestUpdate();
+    return;
+  }
   if (remote) {
     // The pull map can predate an external SD edit. Check the current book (including aliases)
     // before supplying a remote position to the child activity.
@@ -1852,7 +1873,7 @@ void StatsUploadActivity::render(RenderLock&&) {
       state == State::Failed || (state == State::Done && (failed || statsFailed || clippingsFailed || bookmarksFailed ||
                                                           StatsUploadClient::failed(globalResult)));
   const char* text =
-      state == State::Preparing ? tr(STR_LOADING)
+      state == State::Preparing ? tr(STR_SYNC_PREPARING_BOOKS)
       : asking                  ? confirmText
       : state == State::Ready || state == State::Preparing || state == State::Uploading || state == State::SyncingBook
           ? workingText
@@ -1886,6 +1907,13 @@ void StatsUploadActivity::render(RenderLock&&) {
   }
   if (state == State::Ready && autoStart) {
     // About to connect; there are no results to show yet.
+  } else if (state == State::Preparing) {
+    // Offline, before WiFi: no book is synced yet, so the sync counts would sit at 0.
+    char prepared[96];
+    snprintf(prepared, sizeof(prepared), tr(STR_SYNC_PREPARED_FORMAT), static_cast<unsigned>(preparedBooks),
+             static_cast<unsigned>(preparationFailedKeys.size()));
+    UITheme::drawCenteredWrappedText(renderer, area, UI_10_FONT_ID, detailY, prepared, 2, true, EpdFontFamily::REGULAR,
+                                     4);
   } else if (asking) {
     if (scope == Scope::Folder) {
       detailY += UITheme::drawCenteredWrappedText(renderer, area, UI_10_FONT_ID, detailY, path.c_str(), 3, true,

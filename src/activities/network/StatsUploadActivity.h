@@ -211,6 +211,12 @@ class StatsUploadActivity final : public Activity {
   bool preparationPendingOnly = false;
   bool preparationOwned = false;
   static uint32_t preparationKey(const std::string& bookPath);
+  // Books whose progress could not be prepared before WiFi (load, memory or saved
+  // position), as 32-bit path hashes. Retrying them online only reloads the EPUB with
+  // half the free heap and fails again, so the walk records them as failed instead.
+  std::vector<uint32_t> preparationFailedKeys;
+  uint32_t preparedBooks = 0;  // shown while preparing; nothing is synced before WiFi
+  bool preparationFailed(const std::string& bookPath) const;
   // Books preparation found with no usable saved position (one past the end of the book, say).
   // The push sends them through the per-book sync instead of failing them.
   std::vector<uint32_t> preparationUnavailableKeys;
