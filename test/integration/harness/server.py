@@ -183,10 +183,8 @@ def reset_sim_bookmarks(manifest: dict, book_hash: str) -> None:
 
 
 @contextlib.contextmanager
-def server_with_failing_progress():
-    """A local stand-in for the server, yielding its URL: it forwards every request to the
-    real one except those for reading progress, which it answers with a 500. The server
-    is up, its dashboard answers, and a book's sync fails."""
+def server_rewriting_requests(rewrite):
+    """Forward to the real server using the path returned by rewrite, or inject a 500 for None."""
     upstream = BASE_URL.rstrip("/")
     dropped = {"host", "connection", "accept-encoding", "content-length", "transfer-encoding"}
 
@@ -199,11 +197,12 @@ def server_with_failing_progress():
         def forward(self) -> None:
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else None
-            if "/syncs/progress" in self.path:
+            path = rewrite(self.path)
+            if path is None:
                 status, headers, data = 500, {"Content-Type": "application/json"}, b'{"message":"injected"}'
             else:
                 request = urllib.request.Request(
-                    upstream + self.path, data=body, method=self.command,
+                    upstream + path, data=body, method=self.command,
                     headers={k: v for k, v in self.headers.items() if k.lower() not in dropped})
                 try:
                     with urllib.request.urlopen(request, timeout=30) as response:
@@ -228,6 +227,10 @@ def server_with_failing_progress():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def server_with_failing_progress():
+    return server_rewriting_requests(lambda path: None if "/syncs/progress" in path else path)
 
 
 # server_cutting_downloads() faults, besides a cut after N body bytes (an int).

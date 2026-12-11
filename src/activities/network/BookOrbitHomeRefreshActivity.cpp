@@ -242,6 +242,14 @@ void BookOrbitHomeRefreshActivity::runRefresh() {
 }
 
 void BookOrbitHomeRefreshActivity::loop() {
+  if (needsNetworkBoot && scanPending) {
+    scanPending = false;
+    if (!silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH, payload)) {
+      failedAt = millis();
+      showStep(State::Failed);
+    }
+    return;
+  }
   if (scanPending) {
     scanPending = false;
     connect();

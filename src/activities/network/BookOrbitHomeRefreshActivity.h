@@ -18,8 +18,9 @@
  */
 class BookOrbitHomeRefreshActivity final : public Activity, private BookOrbitCollections::Reporter {
  public:
-  BookOrbitHomeRefreshActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, uint32_t payload = 0)
-      : Activity("BookOrbitHomeRefresh", renderer, mappedInput), payload(payload) {}
+  BookOrbitHomeRefreshActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, uint32_t payload = 0,
+                               bool needsNetworkBoot = false)
+      : Activity("BookOrbitHomeRefresh", renderer, mappedInput), payload(payload), needsNetworkBoot(needsNetworkBoot) {}
 
   void onEnter() override;
   void loop() override;
@@ -50,6 +51,7 @@ class BookOrbitHomeRefreshActivity final : public Activity, private BookOrbitCol
   void reportProgress(size_t downloaded, size_t total, bool redraw) override;
   bool cancelRequested() override;
   const uint32_t payload;
+  const bool needsNetworkBoot;
   size_t transferDone = 0;
   size_t transferTotal = 0;
   bool cancelled = false;

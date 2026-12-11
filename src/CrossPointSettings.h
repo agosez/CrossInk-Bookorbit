@@ -302,6 +302,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     // v1.6.0+bookorbit.2 (CrossInk v1.6.1's LIBRARY), then 37 up to v1.6.1+bookorbit.5
     // (CrossInk v2.0.0's BACK_HOME).
     BOOKORBIT_SYNC = 41,
+    BOOKORBIT_COLLECTIONS = 42,
     SHORT_PWRBTN_COUNT
   };
 
@@ -350,6 +351,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     // v1.6.0+bookorbit.2, now CHORD_LIBRARY; 33 up to v1.6.1+bookorbit.5, now
     // CHORD_BACK_HOME).
     CHORD_BOOKORBIT_SYNC = 37,
+    CHORD_BOOKORBIT_COLLECTIONS = 38,
     POWER_CHORD_ACTION_COUNT
   };
 
@@ -452,6 +454,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     // v1.6.0+bookorbit.2, now LONG_MENU_LIBRARY; 25 up to v1.6.1+bookorbit.5, now
     // LONG_MENU_HOME_READER).
     LONG_MENU_BOOKORBIT_SYNC = 30,
+    LONG_MENU_BOOKORBIT_COLLECTIONS = 31,
     LONG_PRESS_MENU_ACTION_COUNT
   };
 
