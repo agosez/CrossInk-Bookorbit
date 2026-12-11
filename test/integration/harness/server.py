@@ -48,6 +48,7 @@ FRESH_BOOK = {
     "book_update_offer": 51,
     "bookmark_pull_same_chapter": 50,
     "bookmark_recover_lost": 52,
+    "library_sync_unread": 53,
 }
 
 
@@ -76,6 +77,15 @@ def verify_device(manifest: dict, tag: str) -> KosyncDevice:
     """A never-seen device id: the server offers it everything it has no sync
     state for, which makes it an honest view of what exists server-side."""
     return device(manifest, f"crossink-verify-{tag}-{int(time.time())}", auth=True)
+
+
+def indexed_downloads(fs, device: KosyncDevice, books: list[tuple[dict, str]]) -> list[tuple[int, str, int]]:
+    """Download index entries for these installed copies, using their real server book IDs."""
+    matches = request_json("POST", device.api("/plugin/match-check"), device._headers(),
+                           {"deviceId": device.device_id, "deviceModel": "CrossInk", "pluginVersion": "crossink-bo-1",
+                            "hashes": [b["hash"] for b, _ in books]}, ok=(200, 201))
+    ids = {m["hash"]: m["bookId"] for m in matches["matches"]}
+    return [(ids[b["hash"]], path, fs.path(path).stat().st_size) for b, path in books]
 
 
 def server_accepts_sidecar_state(dev: KosyncDevice) -> bool:
@@ -183,12 +193,14 @@ def reset_sim_bookmarks(manifest: dict, book_hash: str) -> None:
 
 
 @contextlib.contextmanager
-def server_with_failing_progress():
+def server_with_sync_failure(status_code: int = 500, after_books: int = 0, endpoint: str = "/syncs/progress"):
     """A local stand-in for the server, yielding its URL: it forwards every request to the
-    real one except those for reading progress, which it answers with a 500. The server
-    is up, its dashboard answers, and a book's sync fails."""
+    real one except requests to the specified endpoint after the first `after_books` document fetches.
+    The dashboard stays available and preceding books can finish their uploads."""
     upstream = BASE_URL.rstrip("/")
     dropped = {"host", "connection", "accept-encoding", "content-length", "transfer-encoding"}
+
+    reads = 0
 
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -199,8 +211,12 @@ def server_with_failing_progress():
         def forward(self) -> None:
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else None
-            if "/syncs/progress" in self.path:
-                status, headers, data = 500, {"Content-Type": "application/json"}, b'{"message":"injected"}'
+            nonlocal reads
+            progress = "/syncs/progress" in self.path
+            if progress and self.command == "GET":
+                reads += 1
+            if endpoint in self.path and (not after_books or reads > after_books):
+                status, headers, data = status_code, {"Content-Type": "application/json"}, b'{"message":"injected"}'
             else:
                 request = urllib.request.Request(
                     upstream + self.path, data=body, method=self.command,

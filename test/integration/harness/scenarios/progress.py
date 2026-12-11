@@ -3,11 +3,17 @@ syncs from behind the sleep screen and leaves to the user what it cannot settle 
 
 from __future__ import annotations
 
+import json
+import struct
 import time
 
-from formats import read_progress_bin, write_progress_bin
-from server import device, load_seed, open_in_web_reader, peer_device, web_session
-from sim import LIBRARY, SIM_DEVICE_ID, run_simulator, sd_card, sleep_sync, sync
+from formats import (local_highlight, read_boa_store, read_bob_store, read_progress_bin, write_download_index,
+                     write_progress_bin)
+from kosync import BASE_URL
+from scenarios.bookmarks import add_peer_bookmarks
+from server import (FRESH_BOOK, bookmark_adds, device, indexed_downloads, load_seed, open_in_web_reader, peer_device,
+                    reset_sim_bookmarks, server_with_sync_failure, sim_device, web_session)
+from sim import LIBRARY, POWER_PRESS, SIM_DEVICE_ID, run_simulator, sd_card, sleep_sync, sync
 
 
 def scenario_sync_progress_pull() -> None:
@@ -19,9 +25,12 @@ def scenario_sync_progress_pull() -> None:
 
     with sd_card(manifest) as fs:
         # Local progress: the very beginning, clearly behind the seeded 40%.
+        other = manifest["progress"][1]
+        fs.place(LIBRARY / other["file"], "/books/other.epub")
         sim_path = fs.open_book(seeded)
         # A first sync of a book has no history, so Smart sync shows the Apply/Upload choice.
-        sync(fs, "apply")
+        output = sync(fs, "apply")
+        assert "Library sync finished:" not in output and f"/syncs/progress/{other['hash']}" not in output
 
         for home, progress in (("path-keyed", read_progress_bin(fs.progress_file(sim_path))),
                                ("content-keyed",
@@ -220,3 +229,148 @@ def scenario_sleep_sync_cancel() -> None:
         cancelled_at = output.index("Sleep sync cancelled")
         assert "Wake route: PowerButton" in output[cancelled_at:], "the cancel did not boot as a power-button wake"
         assert "Sleep sync over" not in output, "a sleep sync ran to its end despite the press"
+
+
+def scenario_sync_all_books() -> None:
+    """Sync All exchanges indexed EPUBs including a nested sideload, skips a recognized but unindexed EPUB,
+    and preserves unread and conflicting positions."""
+    manifest, books = load_seed()
+    unread = books[FRESH_BOOK["library_sync_unread"]]
+    conflict = manifest["progress"][9]
+    # More than the 16 bookmarks that fit beside TLS in one exchange.
+    bookmarks = [f"/body/DocFragment[{spine}]/body/p[{p}]/text().0" for spine in (2, 3) for p in range(2, 11)]
+    push, pull = manifest["progress"][7:9]
+    peer = peer_device(manifest)
+    for book in (push, pull, conflict):
+        peer.put_progress(book["hash"], book["progress"], book["percentage"])
+    reset_sim_bookmarks(manifest, conflict["hash"])
+    now = int(time.time())
+    add_peer_bookmarks(manifest, conflict["hash"], bookmarks, now)
+    offered = {b["pos"] for b in bookmark_adds(sim_device(manifest), conflict["hash"])}
+    assert len(offered) > 16, "setup: the server must offer more than one page"
+    with sd_card(manifest) as fs:
+        fs.update_bookorbit(syncBehavior=0)  # The batch always uses Smart Sync.
+        fs.update_settings(shortPwrBtn=43)  # BookOrbit: Sync All
+        push_path = "/books/nested/sideload.epub"
+        fs.place(LIBRARY / push["file"], push_path)
+        loose = manifest["progress"][6]
+        fs.place(LIBRARY / loose["file"], "/Read/loose.epub")
+        write_progress_bin(fs.progress_file(push_path), 4, 0, 1)
+        fs.write_sync_marker(push["hash"], now + 3600)
+        fs.write_local_highlights(push, push_path, [local_highlight("Library sync highlight", 4242, now)])
+        queue = fs.state_dir(push["hash"]) / "bookorbit_stats.bin"
+        queue.write_bytes(b"BOQ1" + struct.pack("<IIHHHBB", now - 60, 30, 5000, 10000, 0, 0, 0))
+        loose_queue = fs.state_dir(loose["hash"]) / "bookorbit_stats.bin"
+        loose_queue.parent.mkdir(exist_ok=True)
+        pending = queue.read_bytes()
+        loose_queue.write_bytes(pending)
+        pull_path = fs.open_book(pull, progress=(0, 0, 1))
+        fs.write_sync_marker(pull["hash"], 1)
+        fs.place(LIBRARY / unread["file"], "/Read/unread.epub")
+        conflict_path = "/Read/conflict.epub"
+        fs.place(LIBRARY / conflict["file"], conflict_path)
+        write_progress_bin(fs.progress_file(conflict_path), 4, 0, 1)
+        paths = [(push, push_path), (pull, pull_path), (unread, "/Read/unread.epub"), (conflict, conflict_path)]
+        entries = indexed_downloads(fs, peer, paths)
+        # An outdated index entry points at a different, same-size EPUB. Both books are on the server.
+        replacement_path = "/books/replaced.epub"
+        replacement = fs.place(LIBRARY / manifest["progress"][5]["file"], replacement_path)
+        loose_id = indexed_downloads(fs, peer, [(loose, "/Read/loose.epub")])[0][0]
+        entries.append((loose_id, replacement_path, replacement.stat().st_size))
+        fs.write_download_index(entries, version=2)
+        fs.set_open_book("")
+        output = run_simulator(fs, POWER_PRESS, choice="skip", timeout_s=40,
+                               after_reboot_script="12000:QUIT")
+        assert output.count("Getting progress:") == 5, "unexpected book or conflict review"
+        assert f"Pausing library sync for {conflict['title']} (" in output
+        assert f"Library sync: {conflict['title']} needs attention" in output
+        assert sum("Getting progress:" in line and conflict["hash"] in line for line in output.splitlines()) == 2
+        assert loose_queue.read_bytes() == pending, "consumed an unindexed book's queued reading data"
+        assert "Library sync finished: 3 synced, 2 skipped, 0 failed" in output
+        assert json.loads((fs.crosspoint / "state.json").read_text())["openEpubPath"] == ""
+        assert not peer.get_progress(unread["hash"]).get("progress"), "invented a position for an unread book"
+        assert peer.get_progress(conflict["hash"]).get("device_id") == manifest["peer_device_id"]
+        assert read_progress_bin(fs.progress_file(conflict_path))["spine"] == 4
+        _, records = read_bob_store(fs.bookmark_sync_store(conflict["hash"]))
+        assert offered <= {r["pos"] for r in records}, "some conflict bookmarks stayed on the server"
+        assert read_boa_store(fs.annotation_store(push["hash"]))[0] >= now, "highlight upload unacknowledged"
+        assert not queue.exists() and "Uploaded 1 reading-session events" in output
+        assert peer.get_progress(push["hash"]).get("device_id") == SIM_DEVICE_ID, "nested EPUB did not upload"
+        position = read_progress_bin(fs.state_dir(pull["hash"]) / "progress.bin")
+        assert position and position["spine"] > 0, f"remote progress did not land: {position}"
+        assert not (fs.crosspoint / "bookorbit_home.bin").exists()
+
+
+def scenario_sync_all_books_retry() -> None:
+    """Reject credentials on the second document. The first upload survives, pending
+    books keep their positions. A bookmark failure on retry still lets progress upload."""
+    manifest, _ = load_seed()
+    books = manifest["progress"][7:10]
+    peer = peer_device(manifest)
+    with sd_card(manifest) as fs:
+        paths = []
+        for book in books:
+            peer.put_progress(book["hash"], book["progress"], book["percentage"])
+            path = fs.open_book(book, progress=(4, 0, 1))
+            paths.append((book, path))
+            fs.write_sync_marker(book["hash"], int(time.time()) + 3600)
+        entries = indexed_downloads(fs, peer, paths)
+        fs.update_settings(shortPwrBtn=43)  # BOOKORBIT_SYNC_ALL
+
+        def sync_at(url: str) -> str:
+            fs.update_bookorbit(serverUrl=url)
+            write_download_index(fs.download_index, url, entries, version=2)
+            return run_simulator(fs, POWER_PRESS, choice="none", timeout_s=30, after_reboot_script="8000:QUIT")
+
+        with server_with_sync_failure(500, endpoint="/plugin/match-check") as url:
+            output = sync_at(url)
+        assert "Library sync finished: 0 synced, 0 skipped, 0 failed" in output
+        assert "Match check failed" in output and "Getting progress:" not in output
+
+        with server_with_sync_failure(401, after_books=1) as url:
+            output = sync_at(url)
+        assert "Library sync finished: 1 synced, 0 skipped, 1 failed" in output
+        assert sum(peer.get_progress(b["hash"]).get("device_id") == SIM_DEVICE_ID for b in books) == 1
+        assert output.count("Getting progress:") == 2, "continued after credentials failed"
+
+        with server_with_sync_failure(500, endpoint="/plugin/bookmarks/exchange") as url:
+            output = sync_at(url)
+        assert "Library sync finished: 0 synced, 0 skipped, 3 failed" in output
+        assert "Silent restart (target=home)" not in output[output.index("Library sync finished:"):], \
+            "review closed with unread issues"
+        assert all(peer.get_progress(b["hash"]).get("device_id") == SIM_DEVICE_ID for b in books), \
+            "a failed bookmark exchange blocked an independent progress upload"
+
+        output = sync_at(BASE_URL)
+        assert "Library sync finished: 3 synced, 0 skipped, 0 failed" in output
+        assert "Silent restart (target=home)" in output[output.index("Library sync finished:"):]
+        assert all(peer.get_progress(b["hash"]).get("device_id") == SIM_DEVICE_ID for b in books)
+
+
+def scenario_sync_all_position_choices() -> None:
+    """Resolve or skip a conflict before Sync All finishes. Skip preserves both positions."""
+    manifest, _ = load_seed()
+    conflict = manifest["progress"][9]
+    peer = peer_device(manifest)
+    for choice in ("apply", "upload", "skip"):
+        peer.put_progress(conflict["hash"], conflict["progress"], conflict["percentage"])
+        with sd_card(manifest) as fs:
+            fs.update_settings(shortPwrBtn=43)
+            path = fs.open_book(conflict, progress=(4, 0, 1))
+            fs.write_download_index(indexed_downloads(fs, peer, [(conflict, path)]), version=2)
+            fs.set_open_book("")
+            # Local is ahead, so Upload is selected. Down selects the third row, Skip.
+            physical_skip = choice == "skip"
+            output = run_simulator(fs, POWER_PRESS, choice="none" if physical_skip else choice, timeout_s=30,
+                                   after_reboot_script=("4000:DOWN:120;5000:CONFIRM:120;8000:QUIT" if physical_skip else "8000:QUIT"))
+            if physical_skip:
+                assert "Library sync finished: 0 synced, 1 skipped, 0 failed" in output
+                assert peer.get_progress(conflict["hash"])["device_id"] == manifest["peer_device_id"]
+                assert read_progress_bin(fs.progress_file(path))["spine"] == 4
+            else:
+                assert output.index(f"Simulator scripted choice: {choice}") < output.index("Library sync finished:")
+                assert "Library sync finished: 1 synced, 0 skipped, 0 failed" in output
+                if choice == "upload":
+                    assert peer.get_progress(conflict["hash"])["device_id"] == SIM_DEVICE_ID
+                else:
+                    assert read_progress_bin(fs.progress_file(path))["spine"] != 4
