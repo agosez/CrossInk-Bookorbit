@@ -803,6 +803,21 @@ bool handleGlobalPowerButtonAction(const CrossPointSettings::SHORT_PWRBTN action
         return false;
       }
       return startGlobalSyncProgress();
+    case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_SYNC_ALL: {
+      if (!BOOKORBIT_STORE.hasCredentials()) {
+        activityManager.pushActivity(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInputManager));
+        return true;
+      }
+      // Replace the stack first so an open reader checkpoints its session and closes its files.
+      auto sync = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager,
+                                                                  BOOKORBIT_HOME_REFRESH_PAYLOAD_SYNC_ALL, true);
+      if (!sync) {
+        LOG_ERR("BookOrbit", "Cannot allocate BookOrbit sync activity");
+        return false;
+      }
+      activityManager.replaceActivity(std::move(sync));
+      return true;
+    }
     case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_SYNC:
       if (activityManager.canSnapshotForSleepOverlay()) {
         return false;
@@ -936,6 +951,8 @@ CrossPointSettings::SHORT_PWRBTN chordPowerAction(const ButtonShortcutController
       return Power::SELECT_CHAPTER;
     case Chord::RotateFlip:
       return Power::ROTATE_FLIP;
+    case Chord::BookOrbitSyncAll:
+      return Power::BOOKORBIT_SYNC_ALL;
     case Chord::BookOrbitSync:
       return Power::BOOKORBIT_SYNC;
     case Chord::FileTransfer:
@@ -2182,7 +2199,7 @@ void setup() {
         if ((snapshotPayload & BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT) != 0) {
           library::restoreLibraryIndexAfterSleep();
         }
-        auto refresh = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager);
+        auto refresh = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager, snapshotPayload);
         if (refresh) {
           activityManager.replaceActivity(std::move(refresh));
           launched = true;

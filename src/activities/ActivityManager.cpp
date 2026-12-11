@@ -179,7 +179,11 @@ bool openFrontlightPanel(Activity& activity, GfxRenderer& renderer, MappedInputM
   activity.onFrontlightPanelOpened();
   activity.startActivityForResult(std::move(panel), [&activity](const ActivityResult& result) {
     const auto* panelResult = std::get_if<FrontlightPanelResult>(&result.data);
-    if (panelResult) activity.handleFrontlightPanelResult(*panelResult);
+    if (!panelResult) return;
+    if (panelResult->action == FrontlightPanelAction::BookOrbitSyncAll)
+      dispatchShortcutAction(CrossPointSettings::BOOKORBIT_SYNC_ALL);
+    else
+      activity.handleFrontlightPanelResult(*panelResult);
   });
   return true;
 }

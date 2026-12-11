@@ -1953,6 +1953,9 @@ void EpubReaderDrawerActivity::activateRow(const RowId row) {
     case RowId::SyncProgress:
       action = EpubReaderMenuAction::SYNC;
       break;
+    case RowId::BookOrbitSyncAll:
+      action = EpubReaderMenuAction::BOOKORBIT_SYNC_ALL;
+      break;
     case RowId::BookOrbitSync:
       action = EpubReaderMenuAction::BOOKORBIT_SYNC;
       break;
@@ -3306,7 +3309,9 @@ const char* EpubReaderDrawerActivity::rowLabel(const RowId row) const {
     case RowId::SyncProgress:
       return tr(STR_SYNC_BOOK);
     case RowId::BookOrbitSync:
-      return tr(STR_BOOKORBIT_SYNC);
+      return tr(STR_BOOKORBIT_SYNC_ACTION);
+    case RowId::BookOrbitSyncAll:
+      return tr(STR_BOOKORBIT_SYNC_ALL);
     case RowId::NearbyPositionSync:
       return tr(STR_NEARBY_POSITION_SYNC);
     case RowId::SendNearbyBook:
@@ -3497,6 +3502,7 @@ bool EpubReaderDrawerActivity::rowShowsNavigationCaret(const RowId row) const {
     case RowId::DeleteStats:
     case RowId::SyncProgress:
     case RowId::BookOrbitSync:
+    case RowId::BookOrbitSyncAll:
     case RowId::NearbyPositionSync:
     case RowId::SendNearbyBook:
       return false;

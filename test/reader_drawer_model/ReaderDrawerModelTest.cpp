@@ -212,6 +212,11 @@ TEST(ReaderDrawerModel, ButtonDevicesRestoreStatsAndTransfersInTheirTabs) {
   const auto& fullLocation = fullCatalog[static_cast<size_t>(ReaderDrawerTab::Location)];
   EXPECT_EQ(fullLocation.count, 10);
   EXPECT_EQ(fullLocation.items[5], ReaderDrawerCatalogItem::SyncProgress);
+
+  available.hasBookOrbitSync = true;
+  const auto withBookOrbit = makeReaderDrawerCatalog(available)[static_cast<size_t>(ReaderDrawerTab::Location)];
+  EXPECT_EQ(withBookOrbit.items[5], ReaderDrawerCatalogItem::BookOrbitSync);
+  EXPECT_EQ(withBookOrbit.items[6], ReaderDrawerCatalogItem::BookOrbitSyncAll);
 }
 
 TEST(ReaderDrawerModel, ChangeMaskSeparatesPreviewRelayoutAndOrientation) {
