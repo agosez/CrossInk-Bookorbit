@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "BookOrbitChangeJournal.h"
+#include "BookOrbitCollections.h"
 #include "BookOrbitCredentialStore.h"
 #include "BookOrbitDownloadIndex.h"
 #include "BookOrbitRemotePosition.h"
@@ -228,6 +229,8 @@ bool BookOrbitSyncEngine::exchangeReadingData() {
   exchangesDone = BookOrbitStatsQueue::queuedCount(BookContentId::bookStateDir(epubPath)) == 0 &&
                   (copyRefused || (highlightsExchanged && bookmarks.finished()));
 
+  BookOrbitCollections::acknowledgeMarks(epubPath, documentHash, highlightsExchanged && highlights.localChangesSent(),
+                                         bookmarks.localChangesSent());
   showExchangeSummaries();
   if (woken()) return false;
   // While the session is open: the offer at the end of the sync needs the book to download.
@@ -290,7 +293,7 @@ void BookOrbitSyncEngine::resolveUpdateBook() {
     char libraryVersion[BookOrbitSyncClient::LIBRARY_VERSION_SIZE] = {};
     BookOrbitSyncClient::matchCheck(
         SETTINGS.getEffectiveDeviceName(), &query, 1,
-        [](const char*, const int64_t matchedBookId, int64_t, void* context) {
+        [](const char*, const int64_t matchedBookId, int64_t, bool, void* context) {
           *static_cast<int64_t*>(context) = matchedBookId;
         },
         &bookId, libraryVersion);

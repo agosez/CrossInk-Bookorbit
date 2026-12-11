@@ -45,6 +45,8 @@ class BookOrbitBookmarkSync {
   // be held by the caller.
   void drainIncoming(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer, BookOrbitSyncReporter& reporter);
 
+  // The exchange went through and no bookmark waits to go up.
+  bool localChangesSent() const { return exchanged && !moreToSend; }
   uint16_t sent() const { return bookmarksSent; }
   uint16_t added() const { return bookmarksAdded; }
   uint16_t removed() const { return bookmarksRemoved; }

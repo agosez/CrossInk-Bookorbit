@@ -48,6 +48,8 @@ class PersistableStoreBase {
   mutable bool loadAttempted_ = false;
 
  public:
+  static constexpr size_t MAX_STORE_BYTES = 50000;
+
   // Public so non-store JSON files (e.g. per-book bookmarks) can reuse them
   // instead of instantiating serializeJson/deserializeJson in their own TU —
   // that per-TU duplication is exactly what this class exists to prevent.

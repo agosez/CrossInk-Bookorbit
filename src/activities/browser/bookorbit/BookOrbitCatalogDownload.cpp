@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <FilePublication.h>
 #include <HalStorage.h>
+#include <KOReaderDocumentId.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -152,7 +153,7 @@ bool makeFolders(const std::string& path) {
 }
 
 HttpDownloader::DownloadError transfer(const int64_t bookId, const int64_t fileId, const std::string& variant,
-                                       const std::string& finalPath, Reporter& reporter) {
+                                       const std::string& finalPath, Reporter& reporter, const ExpectedCopy* expected) {
   // The heap the TLS session starts from: what tells a fragmented session from a
   // clean download boot in a field log. The version says which build wrote that log.
   LOG_INF("BookOrbit", "Downloading file %lld -> %s (free=%u maxAlloc=%u, firmware %s)", static_cast<long long>(fileId),
@@ -201,6 +202,22 @@ HttpDownloader::DownloadError transfer(const int64_t bookId, const int64_t fileI
     size_t size = 0;
     return zip.getInflatedFileSize("META-INF/container.xml", &size) && size > 0;
   };
+
+  // Collection sync checked this destination before the transfer. Check again at
+  // publication so another file appearing there cannot be overwritten.
+  struct Publication {
+    const std::string& path;
+    const ExpectedCopy* expected;
+  } publication{finalPath, expected};
+  if (expected) {
+    downloadOptions.validationContext = &publication;
+    downloadOptions.validateWithContext = [](const std::string& staged, void* context) {
+      const auto& p = *static_cast<const Publication*>(context);
+      if (*p.expected->deliveryHash && KOReaderDocumentId::calculate(staged) != p.expected->deliveryHash) return false;
+      return *p.expected->localHash ? KOReaderDocumentId::calculate(p.path) == p.expected->localHash
+                                    : !Storage.exists(p.path.c_str());
+    };
+  }
 
   std::string stagedPath;
   if (!FilePublication::stagePath(finalPath, STAGED_DOWNLOAD_KIND, stagedPath)) stagedPath.clear();
