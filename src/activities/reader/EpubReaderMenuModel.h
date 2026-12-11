@@ -36,6 +36,7 @@ enum class EpubReaderMenuAction : uint8_t {
   SET_BOOK_DICTIONARY,
   STATUS_BAR_SETTINGS,
   RESET_BOOK_READER_SETTINGS,
+  BOOKORBIT_SYNC_ALL,
 };
 
 enum class ReaderDrawerTab : uint8_t { Font = 0, Layout = 1, More = 2, Location = 3, Settings = 4, Count };
@@ -159,6 +160,7 @@ enum class ReaderDrawerCatalogItem : uint8_t {
   SendNearbyBook,
   BookWordHoldAction,
   BookOrbitSync,  // this fork's provider, alongside upstream's KOReader SyncProgress
+  BookOrbitSyncAll,
 };
 
 struct ReaderDrawerAvailability {
@@ -237,7 +239,10 @@ constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailabi
   location.add(ReaderDrawerCatalogItem::SaveClipping);
   if (available.hasClippings) location.add(ReaderDrawerCatalogItem::ViewClippings);
   if (available.buttonDevice) {
-    if (available.hasBookOrbitSync) location.add(ReaderDrawerCatalogItem::BookOrbitSync);
+    if (available.hasBookOrbitSync) {
+      location.add(ReaderDrawerCatalogItem::BookOrbitSync);
+      location.add(ReaderDrawerCatalogItem::BookOrbitSyncAll);
+    }
     if (available.hasKOReaderSync) location.add(ReaderDrawerCatalogItem::SyncProgress);
     location.add(ReaderDrawerCatalogItem::NearbyPositionSync);
     location.add(ReaderDrawerCatalogItem::SendNearbyBook);

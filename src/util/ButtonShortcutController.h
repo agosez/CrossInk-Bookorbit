@@ -46,6 +46,7 @@ class ButtonShortcutController {
     RotateFlip = 35,
     TogglePageTurnGestures = 36,
     BookOrbitSync = 37,
+    BookOrbitSyncAll = 39,
   };
 
   enum class Event : uint8_t { None, QuickLockChanged, Screenshot, PageTurn, ConfiguredAction, TouchscreenEscapeHatch };

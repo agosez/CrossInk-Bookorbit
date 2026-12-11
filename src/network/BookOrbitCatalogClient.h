@@ -31,6 +31,7 @@ struct BookOrbitCatalogFile {
   // EPUB. Naming it in the download takes the server's delivery route, which serves byte
   // ranges under a strong ETag (BookOrbit 3.4.0+). Empty on servers that predate the field.
   std::string downloadVariant;
+  std::string fileHash;  // Hash of the delivered EPUB, when available.
 };
 
 /** One entry in a BookOrbit book listing. */

@@ -88,7 +88,7 @@ The device then presents the token with every BookOrbit request, as the `CF-Acce
 
 ## Syncing reading progress
 
-Open a book, then **Menu → Bookmarks tab → BookOrbit Sync**. The device compares the position stored on the server with your local one — chapter, page, percentage and the device name that last uploaded — and offers two choices:
+Open a book, then **Menu → Bookmarks tab → BookOrbit: Sync**. The device compares the position stored on the server with your local one — chapter, page, percentage and the device name that last uploaded — and offers two choices:
 
 - **Apply remote progress** — jump to the position from your other reader.
 - **Upload local progress** — publish your current position to the server.
@@ -113,7 +113,9 @@ BookOrbit identifies books by the binary partial-MD5 hash of the EPUB file (the 
 
 ### Syncing without opening the menu
 
-**Settings → Controls** lets you bind _BookOrbit Sync_ to the power button (short or long press) or to a long press on Menu or Back. The action also works outside the reader: it syncs the book you last had open, or opens the BookOrbit settings if no account is configured yet.
+**Settings → Controls** lets you bind _BookOrbit: Sync_ to the power button (short or long press) or to a long press on Menu or Back. The action also works outside the reader: it syncs the book you last had open, or opens the BookOrbit settings if no account is configured yet.
+
+Choose **BookOrbit: Sync All** in the reader drawer or assign it to a shortcut to sync reading data for catalog downloads and sideloaded EPUBs the device has already linked. Refresh BookOrbit Home to discover a newly sideloaded book.
 
 ### Syncing when the device goes to sleep
 
@@ -208,7 +210,7 @@ The friction points of leaving the option off:
   internally exact — a session never appears to last longer or shorter than it did.
 - **It gets worse with each sleep, not with time.** Three runs without a sync means three
   blocks stacked onto the same anchor, not a gradual smear.
-- **The cheap mitigation is a button.** Bind _BookOrbit Sync_ to the power button under
+- **The cheap mitigation is a button.** Bind _BookOrbit: Sync_ to the power button under
   **Settings → Controls** and press it when you put the book down; one sync per run is all
   the accuracy needs. It is also what drains the queue, so it costs nothing extra.
   **Sync on Sleep** does the same every time the device sleeps, with no button to press.

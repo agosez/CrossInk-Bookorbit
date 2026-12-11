@@ -459,7 +459,7 @@ void KOReaderSyncActivity::performSync() {
 
   {
     RenderLock lock(*this);
-    statusMessage = tr(STR_FETCH_PROGRESS);
+    statusMessage = tr(STR_SYNCING_PROGRESS);
   }
   if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
     LOG_ERR("KOSync", "Fetch progress screen could not be rendered synchronously; aborting sync");
@@ -620,7 +620,7 @@ void KOReaderSyncActivity::performUpload() {
   {
     RenderLock lock(*this);
     state = UPLOADING;
-    statusMessage = tr(STR_UPLOAD_PROGRESS);
+    statusMessage = tr(STR_SYNCING_PROGRESS);
   }
   if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
     LOG_ERR("KOSync", "Upload progress screen could not be rendered synchronously; aborting upload");

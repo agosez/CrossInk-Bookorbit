@@ -648,27 +648,10 @@ bool startGlobalBookOrbitSync(const bool networkBootReady, const uint32_t payloa
 
   epub->setupCacheDir();
 
-  int spineIndex = 0;
-  int pageNumber = 0;
-  int totalPagesInSpine = 1;
-  EpubReaderUtils::Progress progress;
-  if (EpubReaderUtils::loadProgress(*epub, progress, "MAIN")) {
-    spineIndex = progress.spineIndex;
-    pageNumber = progress.pageNumber;
-    if (progress.hasPageCount) {
-      totalPagesInSpine = std::max(1, progress.pageCount);
-    }
-  }
-
-  if (spineIndex < 0 || spineIndex >= epub->getSpineItemsCount()) {
-    spineIndex = 0;
-  }
-
-  CrossPointPosition localPos = {spineIndex, pageNumber, totalPagesInSpine};
-  if (progress.hasVisibleTextOffset) {
-    localPos.visibleTextOffset = progress.visibleTextOffset;
-    localPos.hasVisibleTextOffset = true;
-  }
+  EpubReaderUtils::Progress progress{};
+  EpubReaderUtils::loadProgress(*epub, progress, "MAIN");
+  auto localPos = BookOrbitBookSync::localPosition(progress);
+  if (localPos.spineIndex < 0 || localPos.spineIndex >= epub->getSpineItemsCount()) localPos.spineIndex = 0;
   std::optional<uint16_t> paragraphIndex;
   if ((payload & BOOKORBIT_SYNC_PAYLOAD_HAS_PARAGRAPH) != 0) {
     paragraphIndex = static_cast<uint16_t>(payload & 0xFFFFu);
@@ -676,7 +659,7 @@ bool startGlobalBookOrbitSync(const bool networkBootReady, const uint32_t payloa
     localPos.hasParagraphIndex = true;
   }
   KOReaderPosition localKoPos = ProgressMapper::toKOReader(epub, localPos);
-  const int tocIdx = epub->getTocIndexForSpineIndex(spineIndex);
+  const int tocIdx = epub->getTocIndexForSpineIndex(localPos.spineIndex);
   std::string localChapterName = (tocIdx >= 0) ? epub->getTocItem(tocIdx).title : "";
 
   // One-based in the payload; 0 means the sync ran without a reader orientation
@@ -688,8 +671,9 @@ bool startGlobalBookOrbitSync(const bool networkBootReady, const uint32_t payloa
                                         : CrossPointSettings::ORIENTATION_COUNT;
 
   auto syncActivity = makeUniqueNoThrow<BookOrbitSyncActivity>(
-      renderer, mappedInputManager, epubPath, spineIndex, pageNumber, totalPagesInSpine, std::move(localKoPos),
-      std::move(localChapterName), paragraphIndex, networkBootReady, readerOrientation, sleepSync);
+      renderer, mappedInputManager, epubPath, localPos.spineIndex, localPos.pageNumber, localPos.totalPages,
+      std::move(localKoPos), std::move(localChapterName), paragraphIndex, networkBootReady, readerOrientation,
+      sleepSync);
   if (!syncActivity) {
     LOG_ERR("MAIN", "OOM: BookOrbit sync activity (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
     return false;
@@ -819,6 +803,21 @@ bool handleGlobalPowerButtonAction(const CrossPointSettings::SHORT_PWRBTN action
         return false;
       }
       return startGlobalSyncProgress();
+    case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_SYNC_ALL: {
+      if (!BOOKORBIT_STORE.hasCredentials()) {
+        activityManager.pushActivity(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInputManager));
+        return true;
+      }
+      // Replace the stack first so an open reader checkpoints its session and closes its files.
+      auto sync = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager,
+                                                                  BOOKORBIT_HOME_REFRESH_PAYLOAD_SYNC_ALL, true);
+      if (!sync) {
+        LOG_ERR("BookOrbit", "Cannot allocate BookOrbit sync activity");
+        return false;
+      }
+      activityManager.replaceActivity(std::move(sync));
+      return true;
+    }
     case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_SYNC:
       if (activityManager.canSnapshotForSleepOverlay()) {
         return false;
@@ -952,6 +951,8 @@ CrossPointSettings::SHORT_PWRBTN chordPowerAction(const ButtonShortcutController
       return Power::SELECT_CHAPTER;
     case Chord::RotateFlip:
       return Power::ROTATE_FLIP;
+    case Chord::BookOrbitSyncAll:
+      return Power::BOOKORBIT_SYNC_ALL;
     case Chord::BookOrbitSync:
       return Power::BOOKORBIT_SYNC;
     case Chord::FileTransfer:
@@ -2198,7 +2199,7 @@ void setup() {
         if ((snapshotPayload & BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT) != 0) {
           library::restoreLibraryIndexAfterSleep();
         }
-        auto refresh = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager);
+        auto refresh = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager, snapshotPayload);
         if (refresh) {
           activityManager.replaceActivity(std::move(refresh));
           launched = true;

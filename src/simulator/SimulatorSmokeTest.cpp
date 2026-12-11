@@ -5304,14 +5304,16 @@ class SimulatorSmokeTest {
                   CrossPointSettings::CHORD_QUICK_ACTIONS) == chordSetting->enumRawValues.end()) {
       fail("Quick Actions is missing from the Power + Up chord setting");
     }
-    // The counts are one past upstream's: this fork's BookOrbit Sync sits after its last action.
+    // BookOrbit actions follow upstream's persisted action IDs.
     if (CrossPointSettings::HOME_READER != 36 || CrossPointSettings::SELECT_CHAPTER != 38 ||
-        CrossPointSettings::SHORT_PWRBTN_COUNT != 42 || CrossPointSettings::CHORD_HOME_READER != 32 ||
-        CrossPointSettings::CHORD_SELECT_CHAPTER != 34 || CrossPointSettings::POWER_CHORD_ACTION_COUNT != 38) {
+        CrossPointSettings::BOOKORBIT_SYNC_ALL != 43 || CrossPointSettings::SHORT_PWRBTN_COUNT != 44 ||
+        CrossPointSettings::CHORD_HOME_READER != 32 || CrossPointSettings::CHORD_SELECT_CHAPTER != 34 ||
+        CrossPointSettings::POWER_CHORD_ACTION_COUNT != 40 || CrossPointSettings::LONG_PRESS_MENU_ACTION_COUNT != 33) {
       fail("Home/Reader changed persisted shortcut IDs or counts");
     }
     if (CrossPointSettings::BOOKORBIT_SYNC != 41 || CrossPointSettings::CHORD_BOOKORBIT_SYNC != 37 ||
-        CrossPointSettings::LONG_MENU_BOOKORBIT_SYNC != 30) {
+        CrossPointSettings::LONG_MENU_BOOKORBIT_SYNC != 30 || CrossPointSettings::CHORD_BOOKORBIT_SYNC_ALL != 39 ||
+        CrossPointSettings::LONG_MENU_BOOKORBIT_SYNC_ALL != 32) {
       fail("BookOrbit Sync changed persisted shortcut IDs without a migration");
     }
     if (QuickActions::actionLabel(CrossPointSettings::HOME_READER) != StrId::STR_HOME_READER) {
@@ -5338,7 +5340,8 @@ class SimulatorSmokeTest {
         !containsShortcut(allSettings, "powerChordAction", ShortcutOptionCatalog::ButtonChord)) {
       fail("Home/Reader shortcut availability or settings mapping mismatch");
     }
-    for (const auto action : {CrossPointSettings::BACK_HOME, CrossPointSettings::HOME_READER}) {
+    for (const auto action :
+         {CrossPointSettings::BACK_HOME, CrossPointSettings::HOME_READER, CrossPointSettings::BOOKORBIT_SYNC_ALL}) {
       if (!QuickActions::isQuickActionSlotActionAvailable(action)) fail("Navigation missing from Quick Actions");
       for (const char* key : {"shortPwrBtn", "longPwrBtn"}) {
         if (!containsShortcut(allSettings, key, ShortcutOptionCatalog::PowerButton, action))
@@ -5370,7 +5373,8 @@ class SimulatorSmokeTest {
       fail("Navigation changed persisted IDs");
     JsonDocument savedNavigationSettings;
     SETTINGS.toJson(savedNavigationSettings);
-    for (const auto action : {CrossPointSettings::BACK_HOME, CrossPointSettings::HOME_READER}) {
+    for (const auto action :
+         {CrossPointSettings::BACK_HOME, CrossPointSettings::HOME_READER, CrossPointSettings::BOOKORBIT_SYNC_ALL}) {
       const auto chord = shortcutRawValue(ShortcutOptionCatalog::ButtonChord, action);
       const auto longPress = shortcutRawValue(ShortcutOptionCatalog::LongPress, action);
       SETTINGS.shortPwrBtn = action;
@@ -12353,11 +12357,11 @@ class SimulatorSmokeTest {
           {ScriptActionType::CheckFrontlightSync, MappedInputManager::Button::Back, nullptr, 0, 1, 0});
       inputScript.push_back(press(MappedInputManager::Button::Confirm));
       inputScript.push_back(release(MappedInputManager::Button::Confirm));
-      inputScript.push_back(render("Unavailable transfer action cannot activate", 4));
-      inputScript.push_back(assertActivity("FrontlightPanel"));
+      inputScript.push_back(render("Library sync without an open book opens account settings", 4));
+      inputScript.push_back(assertActivity("BookOrbitSettings"));
       inputScript.push_back(press(MappedInputManager::Button::Back));
       inputScript.push_back(release(MappedInputManager::Button::Back));
-      inputScript.push_back(render("File Browser restored after unavailable transfer", 4));
+      inputScript.push_back(render("File Browser restored after library sync setup", 4));
       inputScript.push_back(assertActivity("FileBrowser"));
       inputScript.push_back(
           {ScriptActionType::PrepareFrontlightSync, MappedInputManager::Button::Back, nullptr, 0, 0, 0});
@@ -12436,12 +12440,18 @@ class SimulatorSmokeTest {
         auto* panel = dynamic_cast<FrontlightPanelActivity*>(activityManager.simulatorCurrentActivity());
         if (!panel) fail("Expected frontlight sync menu");
         const bool unavailable = action.x != 0;
-        for (int index = 0; index < 3; ++index) {
-          if (panel->simulatorSyncOptionDisabled(index) != unavailable)
+#if CROSSINK_APP_CAP_KOREADER_SYNC
+        constexpr int count = 5;
+#else
+        constexpr int count = 4;
+#endif
+        for (int index = 0; index < count; ++index) {
+          const bool requiresBook = index != 1;
+          if (panel->simulatorSyncOptionDisabled(index) != (requiresBook && unavailable))
             fail("Unexpected transfer availability outside reader");
           const auto row = panel->simulatorSyncOptionRect(index);
           // Sample inside the row background, away from its centered label and rounded corners.
-          if (unavailable || index > 0) {
+          if (index != (unavailable ? 1 : 0)) {
             for (int offset = 0; offset < 8; ++offset)
               if (renderer.isPixelBlack(row.x + row.width / 2 + offset, row.y + 4))
                 fail("Unselected sync option is highlighted");

@@ -51,8 +51,8 @@ bool findOnDevice(int64_t bookId, const std::string& title, const std::string& a
 // outPaths[i] is where books[i] is, or empty. outPaths holds books.size() strings.
 void findOnDevice(const std::vector<BookOrbitCatalogBook>& books, std::string* outPaths);
 
-// The book's EPUB file among its formats; false when it has none.
-bool findEpubFile(const BookOrbitBookDetail& detail, BookOrbitCatalogFile& outFile);
+// The requested EPUB, or the first downloadable EPUB when no file ID was given.
+const BookOrbitCatalogFile* findEpubFile(const BookOrbitBookDetail& detail, int64_t fileId = 0);
 
 /**
  * The full SD path a catalog book downloads to: the configured download folder ("" = SD
@@ -75,6 +75,14 @@ bool isAlreadyAt(const std::string& path, const BookOrbitCatalogFile& file);
 // ("Sprawl/<book>.epub"), every folder it asks for. False, logged, when the card refuses.
 bool makeFolders(const std::string& path);
 
+// Optional checks on the staged download and destination before publication.
+// The destination must still match the linked copy. Some deliveries have no catalog hash.
+struct ExpectedCopy {
+  const std::string& path;
+  const std::string& localHash;
+  const std::string& deliveryHash;
+};
+
 /**
  * Downloads the file to finalPath, staged in the private transfer directory and only put in
  * place once it opens as an EPUB. variant is the file's downloadVariant: with it, an attempt
@@ -87,6 +95,7 @@ bool makeFolders(const std::string& path);
  * book's at most, as starting another drops them. A cancel or a full card removes them.
  */
 HttpDownloader::DownloadError transfer(int64_t bookId, int64_t fileId, const std::string& variant,
-                                       const std::string& finalPath, Reporter& reporter);
+                                       const std::string& finalPath, Reporter& reporter,
+                                       ExpectedCopy* expected = nullptr);
 
 }  // namespace BookOrbitCatalogDownload

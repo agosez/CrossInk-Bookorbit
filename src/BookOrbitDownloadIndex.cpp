@@ -584,10 +584,11 @@ bool BookOrbitDownloadIndex::hasPath(const std::string& path) {
   return claimed;
 }
 
-void BookOrbitDownloadIndex::forEachExisting(void (*visit)(int64_t, const std::string&, void*), void* context) {
-  if (visit == nullptr) return;
+bool BookOrbitDownloadIndex::forEachExisting(bool (*visit)(int64_t, const std::string&, void*), void* context) {
+  if (visit == nullptr) return false;
   Reader in;
-  if (in.open() != Reader::State::Open) return;
+  const auto state = in.open();
+  if (state != Reader::State::Open) return state != Reader::State::Failed;
   uint32_t index = 0;
   Record record{};
   std::string path;  // reused: one allocation for the whole listing, not per entry
@@ -595,8 +596,9 @@ void BookOrbitDownloadIndex::forEachExisting(void (*visit)(int64_t, const std::s
     if (!in.readPath(record, path)) break;
     const uint32_t size = fileSizeOf(path);
     if (size == 0 || size != record.fileSize) continue;
-    visit(record.bookId, path, context);
+    if (!visit(record.bookId, path, context)) return false;
   }
+  return !in.failed();
 }
 
 bool BookOrbitDownloadIndex::bookIdForPath(const std::string& path, int64_t& outBookId) {

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "BookOrbitBookmarks.h"
+#include "BookOrbitExchangeResult.h"
 
 class Epub;
 class GfxRenderer;
@@ -26,23 +27,23 @@ class BookOrbitBookmarkSync {
       : epubPath(epubPath), documentHash(documentHash) {}
 
   // Copies the batch to upload and builds the key set, before the exchange.
-  void prepare(bool serverAcceptsSidecar);
+  bool prepare(bool serverAcceptsSidecar, bool firstRound);
   // Uploads the batch and brings the server's changes down.
-  void exchange();
+  BookOrbitExchangeResult exchange();
 
   bool hasIncoming() const { return !incomingBookmarks.empty(); }
   // Streams each received bookmark's chapter to place it, in the lent framebuffer (see
   // placeReceivedBookmark): no RenderLock may be held by the caller.
-  void applyIncoming(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer);
+  bool applyIncoming(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer);
 
   uint16_t sent() const { return bookmarksSent; }
   uint16_t added() const { return bookmarksAdded; }
   uint16_t removed() const { return bookmarksRemoved; }
+  bool hasMore() const { return moreBookmarks; }
   bool changedAnything() const { return bookmarksSent > 0 || bookmarksAdded > 0 || bookmarksRemoved > 0; }
-  // See BookOrbitHighlightSync::documentIncompatible().
-  bool documentIncompatible() const { return incompatibleDocument; }
 
  private:
+  bool moreBookmarks = false;
   const std::string& epubPath;
   const std::string& documentHash;
 
@@ -60,7 +61,6 @@ class BookOrbitBookmarkSync {
   uint16_t bookmarksSent = 0;
   uint16_t bookmarksAdded = 0;
   uint16_t bookmarksRemoved = 0;
-  bool incompatibleDocument = false;
   // Their exchange still builds its key set as JSON nodes, and above this the set and its
   // JSON stop fitting beside a TLS session, so it is not sent and the server is told the set
   // is incomplete instead of being left to infer deletions. The highlight key set is written

@@ -570,7 +570,7 @@ bool BookOrbitCatalogClient::fetchBookDetail(const int64_t bookId, BookOrbitBook
   JsonDocument filter;
   bookOrbitSetFilter(filter,
                      R"({"id":true,"title":true,"authors":true,"files":[{"id":true,"format":true,"sizeBytes":true,)"
-                     R"("devicePath":true,"downloadVariant":true}]})");
+                     R"("devicePath":true,"downloadVariant":true,"fileHash":true}]})");
   JsonDocument doc;
   if (!fetchJson(url, filter, doc)) return false;
 
@@ -587,6 +587,7 @@ bool BookOrbitCatalogClient::fetchBookDetail(const int64_t bookId, BookOrbitBook
     entry.id = file["id"] | 0;
     entry.format = std::string(file["format"] | "");
     entry.sizeBytes = file["sizeBytes"] | 0;
+    entry.fileHash = file["fileHash"] | "";
     entry.devicePath = std::string(file["devicePath"] | "");
     // The download request carries it as is: only the values the server's query accepts.
     const std::string_view variant = file["downloadVariant"] | "";

@@ -444,6 +444,8 @@ inline uint8_t shortcutRawValue(const ShortcutOptionCatalog catalog, const Cross
           return Chord::CHORD_QUICK_LOCK;
         case Action::BOOKORBIT_SYNC:
           return Chord::CHORD_BOOKORBIT_SYNC;
+        case Action::BOOKORBIT_SYNC_ALL:
+          return Chord::CHORD_BOOKORBIT_SYNC_ALL;
         case Action::HOME_READER:
           return Chord::CHORD_HOME_READER;
         case Action::BACK_HOME:
@@ -506,6 +508,8 @@ inline uint8_t shortcutRawValue(const ShortcutOptionCatalog catalog, const Cross
           return LongPress::LONG_MENU_QUICK_LOCK;
         case Action::BOOKORBIT_SYNC:
           return LongPress::LONG_MENU_BOOKORBIT_SYNC;
+        case Action::BOOKORBIT_SYNC_ALL:
+          return LongPress::LONG_MENU_BOOKORBIT_SYNC_ALL;
         case Action::LIBRARY:
           return LongPress::LONG_MENU_LIBRARY;
         case Action::HOME_READER:

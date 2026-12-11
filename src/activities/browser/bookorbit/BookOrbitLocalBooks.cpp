@@ -93,8 +93,9 @@ bool walk(Scratch& scratch, const Visit visit, void* context) {
       [](int64_t, const std::string& path, void* data) {
         auto& in = *static_cast<Indexed*>(data);
         const std::string_view parent = parentOf(path);
-        if (!in.ok || parent == "/" || parent == READ_FOLDER || parent == in.folder) return;
+        if (parent == "/" || parent == READ_FOLDER || parent == in.folder) return true;
         if (FsHelpers::hasEpubExtension(path)) in.ok = in.visit(path, in.context);
+        return in.ok;
       },
       &indexed);
   if (!indexed.ok) return false;

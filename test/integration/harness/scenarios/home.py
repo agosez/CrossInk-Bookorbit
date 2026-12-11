@@ -10,9 +10,9 @@ import urllib.error
 import urllib.request
 
 from formats import listings_by_key
-from server import load_seed, server_with_failing_progress, sim_device, want_to_read_epubs
-from sim import (BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, UI_THEME_BOOKORBIT, SimFs, file_transfer_portal, run_simulator,
-                 sd_card, sleep_sync)
+from server import load_seed, server_with_sync_failure, sim_device, want_to_read_epubs
+from sim import (BOOKORBIT_SYNC_FAILED, HOME_TILE_SYNC, LIBRARY, UI_THEME_BOOKORBIT, SimFs, file_transfer_portal,
+                 run_simulator, sd_card, sleep_sync)
 
 # /.crosspoint/bookorbit_home.bin, BookOrbitHomeSnapshot.
 # BookOrbitHomeBook: int32 id, uint32 coverVersion, uint8 progress, bool hasCover, char[46].
@@ -195,8 +195,12 @@ def scenario_home_theme_refresh() -> None:
     manifest, _ = load_seed()
     with sd_card(manifest) as fs:
         fs.write_settings(uiTheme=UI_THEME_BOOKORBIT)
+        # An existing SD card can still carry the retired tile preference.
+        fs.update_bookorbit(syncAllBooks=True)
+        fs.place(LIBRARY / manifest["progress"][0]["file"], "/Read/linked.epub")
         assert home_snapshot_header(fs) is None
-        run_simulator(fs, input_script=HOME_TILE_SYNC, choice="none", timeout_s=14)
+        output = run_simulator(fs, input_script=HOME_TILE_SYNC, choice="none", timeout_s=14)
+        assert "Getting progress:" not in output and "Library sync finished:" not in output
         assert home_snapshot_header(fs) is not None, "the tile wrote no Home snapshot"
         covers = fs.crosspoint / "bookorbit_home"
         decoded = {path.name for path in covers.glob("*.bmp")}
@@ -609,7 +613,7 @@ def scenario_sleep_sync_failure_keeps_home() -> None:
     The server's progress endpoint fails while its dashboard still answers."""
     manifest, _ = load_seed()
 
-    with sd_card(manifest) as fs, server_with_failing_progress() as url:
+    with sd_card(manifest) as fs, server_with_sync_failure() as url:
         fs.enable_sync_on_sleep()
         fs.update_bookorbit(serverUrl=url)
         fs.update_settings(uiTheme=UI_THEME_BOOKORBIT)

@@ -15,8 +15,8 @@ from pathlib import Path
 from formats import (local_highlight, read_boa_store, read_bob_store, read_clipping_store, write_bob_store,
                      write_bookmark_store)
 from kosync import partial_md5
-from server import FRESH_BOOK, annotation_adds, load_seed, rewrite_book_file, verify_device
-from sim import LIBRARY, POWER_PRESS, run_simulator, sd_card, sync
+from server import FRESH_BOOK, admin_book, annotation_adds, indexed_downloads, load_seed, peer_device, rewrite_book_file, verify_device
+from sim import LIBRARY, POWER_PRESS, SIM_DEVICE_ID, run_simulator, sd_card, sync
 
 
 def rewritten_on_server(manifest: dict, book: dict, tag: str) -> bool:
@@ -183,3 +183,43 @@ def scenario_book_update_offer() -> None:
 
     texts = {a["text"] for a in annotation_adds(verify_device(manifest, "updoffer2"), new_hash)}
     assert text in texts, f"the highlight was not sent after the update: {texts}"
+
+
+def scenario_sync_all_update_and_skip() -> None:
+    """Update the first of two outdated copies, then skip the remaining copy after matching resumes."""
+    manifest, books = load_seed()
+    book = books[FRESH_BOOK["book_update_offer"]]
+    if not rewritten_on_server(manifest, book, "batchupdate"):
+        return
+    other = books[FRESH_BOOK["outdated_copy"]]
+    if not rewritten_on_server(manifest, other, "batchskip"):
+        return
+    # Seed a different remote position on the current edition, even on repeated runs.
+    peer = peer_device(manifest)
+    _, book_id = admin_book(manifest, book)
+    epub = next(f for f in peer.catalog_book_detail(book_id)["files"] if f["format"] == "epub")
+    if epub.get("fileHash"):
+        peer.put_progress(epub["fileHash"], "/body/DocFragment[2]/body", 0.1)
+    with sd_card(manifest) as fs:
+        fs.update_settings(shortPwrBtn=43)
+        first = fs.open_book(book, progress=(4, 0, 1))
+        second = fs.open_book(other, progress=(4, 0, 1))
+        fs.write_download_index(indexed_downloads(fs, peer, [(book, first), (other, second)]), version=2)
+        fs.set_open_book("")
+        output = run_simulator(fs, POWER_PRESS, choice="upload", timeout_s=35,
+                               after_reboot_script="6000:CONFIRM:120;10000:DOWN:120")
+        new_hash = partial_md5(fs.path(first))
+        assert new_hash != book["hash"], "the first copy was not updated"
+        assert partial_md5(fs.path(second)) == other["hash"], "the skipped copy was replaced"
+        assert any("Getting progress:" in line and new_hash in line for line in output.splitlines())
+        progress = peer.get_progress(new_hash)
+        assert progress.get("device_id") == SIM_DEVICE_ID and float(progress["percentage"]) > 0.5, progress
+        first_prompt = output.index("Pausing library sync for")
+        download = output.index("Downloading file", first_prompt)
+        second_prompt = output.index("Pausing library sync for", download)
+        # Only the remaining copy is matched when the update gives control back to Sync All.
+        assert re.search(r"Match check response: 2\d\d \(1 hashes\)", output[download:second_prompt])
+        assert output.index("needs attention", second_prompt) < output.index("Library sync finished:")
+        assert "Library sync finished: 1 synced, 1 skipped, 0 failed" in output, output[-3500:]
+        assert "Silent restart (target=home)" in output[output.index("Library sync finished:"):]
+        assert not (fs.crosspoint / "bookorbit_sync_issues.tmp").exists(), "final summary left the review file behind"

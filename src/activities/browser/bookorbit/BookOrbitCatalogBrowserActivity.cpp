@@ -1202,8 +1202,8 @@ void BookOrbitCatalogBrowserActivity::downloadBook(const int64_t bookId, const s
     return;
   }
 
-  BookOrbitCatalogFile epubFile;
-  if (!BookOrbitCatalogDownload::findEpubFile(detail, epubFile)) {
+  const auto* epubFile = BookOrbitCatalogDownload::findEpubFile(detail);
+  if (!epubFile) {
     state = BrowserState::ERROR;
     errorMessage = tr(STR_NO_EPUB_FORMAT);
     requestUpdate();
@@ -1216,11 +1216,11 @@ void BookOrbitCatalogBrowserActivity::downloadBook(const int64_t bookId, const s
   // BookOrbitCatalogDownload::transfer), so a failure or a cancel never costs the user
   // the copy they had, and a new book never sits half-written under its own name.
   const std::string finalPath =
-      replacePath.empty() ? BookOrbitCatalogDownload::destination(detail, epubFile) : replacePath;
+      replacePath.empty() ? BookOrbitCatalogDownload::destination(detail, *epubFile) : replacePath;
   // A copy already at that path opens instead of downloading again (on the X3/X4, a
   // restart too), and the index records it for the next listings. A different size
   // downloads, and the update replaces it.
-  if (openExisting && BookOrbitCatalogDownload::isAlreadyAt(finalPath, epubFile)) {
+  if (openExisting && BookOrbitCatalogDownload::isAlreadyAt(finalPath, *epubFile)) {
     LOG_INF("BookOrbit", "Book %lld is already at %s, opening it", static_cast<long long>(bookId), finalPath.c_str());
     BookOrbitDownloadIndex::record(bookId, finalPath);
     openLocalBook(finalPath);
@@ -1233,8 +1233,8 @@ void BookOrbitCatalogBrowserActivity::downloadBook(const int64_t bookId, const s
     return;
   }
 
-  if (restartForDownload(bookId, epubFile, title, finalPath)) return;
-  transferBook(bookId, epubFile.id, epubFile.downloadVariant, finalPath);
+  if (restartForDownload(bookId, *epubFile, title, finalPath)) return;
+  transferBook(bookId, epubFile->id, epubFile->downloadVariant, finalPath);
 }
 
 bool BookOrbitCatalogBrowserActivity::restartForDownload(const int64_t bookId, const BookOrbitCatalogFile& file,

@@ -66,12 +66,12 @@ static void readString(FsFile& file, std::string& s) {
   file.read(&s[0], len);
 }
 
-static bool tryReadString(FsFile& file, std::string& s) {
+static bool tryReadString(FsFile& file, std::string& s, size_t maxLength = std::string::npos) {
   uint32_t len = 0;
   if (!tryReadPod(file, len)) {
     return false;
   }
-  if (static_cast<size_t>(len) > s.max_size() || len > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+  if (len > maxLength || len > s.max_size() || len > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
     return false;
   }
   s.resize(len);

@@ -2,6 +2,7 @@
 
 #include <GfxRenderer.h>
 
+
 #ifdef SIMULATOR
 #include <cstdlib>
 #include <cstring>
@@ -14,15 +15,12 @@
 #include <WiFi.h>
 
 #include <algorithm>
-#include <cassert>
-#include <ctime>
 
 #include "BookOrbitCredentialStore.h"
 #include "BookOrbitDeviceScan.h"
 #include "BookOrbitDownloadIndex.h"
 #include "BookOrbitHomeStore.h"
 #include "BookOrbitRemotePosition.h"
-#include "BookOrbitStatsUpload.h"
 #include "BookOrbitSyncMarkerFile.h"
 #include "BookOrbitSyncScreens.h"
 #include "CrossPointSettings.h"
@@ -34,10 +32,10 @@
 #include "activities/ActivityManager.h"
 #include "activities/browser/bookorbit/BookOrbitCatalogLink.h"
 #include "activities/browser/bookorbit/BookOrbitCatalogListCache.h"
-#include "activities/home/RecentBookProgress.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/reader/EpubReaderUtils.h"
 #include "activities/reader/ReaderUtils.h"
+#include "components/ProgressSyncComparison.h"
 #include "components/TouchActionButtons.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
@@ -76,20 +74,6 @@ void endSimulatorScenarioIfRequested(const int state) {
 }
 #endif
 }  // namespace
-
-void BookOrbitSyncActivity::ensureEpubLoaded() {
-  if (!epub) {
-    LOG_DBG("BookOrbit", "Loading epub for progress mapping (heap: %u)", (unsigned)ESP.getFreeHeap());
-    epub = std::make_shared<Epub>(epubPath, "/.crosspoint");
-    epub->setupCacheDir();
-    if (!epub->load(false, true)) {
-      LOG_ERR("BookOrbit", "Failed to load epub for progress mapping");
-      epub.reset();
-      return;
-    }
-    LOG_DBG("BookOrbit", "Epub loaded (heap: %u)", (unsigned)ESP.getFreeHeap());
-  }
-}
 
 bool BookOrbitSyncActivity::smartSyncEnabled() const {
   return BOOKORBIT_STORE.getSyncBehavior() == BookOrbitSyncBehavior::SMART;
@@ -153,37 +137,58 @@ bool BookOrbitSyncActivity::wakeRequested() const { return sleepSync && sleepSyn
 
 void BookOrbitSyncActivity::saveProgressAndReturn(const CrossPointPosition& position) {
   syncSession.reset();  // applying remote progress is local work; free the TLS session first
-  assert(epub);
-  const int pageCount = std::max(position.totalPages, position.pageNumber + 1);
-  if (pageCount != position.totalPages) {
-    LOG_DBG("BookOrbit", "Adjusted remote page count before save: page=%d count=%d -> %d", position.pageNumber,
-            position.totalPages, pageCount);
-  }
-  // Persist the content coordinate too, as KOReaderSyncActivity does. The page number alone
-  // is a fraction of an *estimated* chapter total; the reader can only rescale it once the
-  // chapter is fully laid out, and with incremental indexing it opens the chapter before
-  // that, so the raw page was shown as-is and landed behind whenever the estimate ran short.
-  // The offset resolves as soon as the build reaches it, whatever the final page count.
-  // (The mapper streams raw XHTML and cannot skip CSS-hidden subtrees the way layout does;
-  // that skews the offset and the page fraction alike, so it is no reason to prefer one.)
-  const std::optional<uint32_t> visibleTextOffset =
-      position.hasVisibleTextOffset ? std::optional<uint32_t>(position.visibleTextOffset) : std::nullopt;
-  if (!EpubReaderUtils::saveProgress(*epub, position.spineIndex, position.pageNumber, pageCount, visibleTextOffset)) {
+  if (!saveRemote(position, remoteProgress.timestamp)) {
     fail(tr(STR_SAVE_PROGRESS_FAILED));
     return;
   }
-  RecentBookProgress::saveCachedEpubPercent(*epub, position.spineIndex, position.pageNumber, pageCount);
-  // Manual applies record the marker too, so the history smart sync reads is
-  // already there the day the option gets switched on.
-  BookOrbitSyncMarkerFile::write(BookContentId::bookStateDir(epubPath), remoteProgress.timestamp,
-                                 {position.spineIndex, position.pageNumber, pageCount});
-  returnToReader();
+  if (batchReview)
+    finishReview(true);
+  else
+    returnToReader();
+}
+
+void BookOrbitSyncActivity::finishReview(bool success) {
+  ProgressSyncResult result;
+  result.success = success;
+  result.skipped = !success && state == SHOWING_RESULT;
+  setResult(std::move(result));
+  finish();
+}
+
+void BookOrbitSyncActivity::loadReviewPositions() {
+  syncSession = makeUniqueNoThrow<BookOrbitSyncClient::Session>();
+  if (!syncSession || BookOrbitSyncClient::getProgress(documentHash, remoteProgress) != BookOrbitSyncClient::OK ||
+      (remoteProgress.progress.empty() && remoteProgress.timestamp == 0 && remoteProgress.percentage == 0)) {
+    LOG_ERR("BookOrbit", "Could not fetch positions for batch review");
+    fail(tr(STR_SYNC_FAILED_MSG));
+    return;
+  }
+  ensureEpubLoaded();
+  EpubReaderUtils::Progress saved{};
+  if (!epub || !EpubReaderUtils::loadProgress(*epub, saved, "BookOrbit") || saved.spineIndex < 0 ||
+      saved.spineIndex >= epub->getSpineItemsCount()) {
+    LOG_ERR("BookOrbit", "Cannot load the local reading position for review");
+    fail(tr(STR_SYNC_FAILED_MSG));
+    return;
+  }
+  const auto pos = localPosition(saved);
+  currentSpineIndex = pos.spineIndex;
+  currentPage = pos.pageNumber;
+  totalPagesInSpine = pos.totalPages;
+  localProgress = ProgressMapper::toKOReader(epub, pos);
+  const int toc = epub->getTocIndexForSpineIndex(currentSpineIndex);
+  if (toc >= 0) localChapterName = epub->getTocItem(toc).title;
+  resolveRemoteProgress();
 }
 
 void BookOrbitSyncActivity::returnToReader() {
   // The sleep sync has no reader to go back to: runSleepSync() closes the session and
   // puts the device back to sleep once the attempt unwinds. It never offers an update: the
   // next manual sync does.
+  if (batchReview) {
+    finishReview(false);
+    return;
+  }
   if (sleepSync) return;
   if (offerBookUpdate()) return;
 #ifdef SIMULATOR
@@ -199,21 +204,16 @@ void BookOrbitSyncActivity::resolveUpdateBook() {
   if (bookId == 0) {
     // Not a catalog download (copied to the card, or the index lost it): the server still
     // resolves this copy's older hash to its book. A bare hash stays out of Books to Review.
-    const BookOrbitSyncClient::MatchQuery query{documentHash.c_str(), nullptr, nullptr};
-    char libraryVersion[BookOrbitSyncClient::LIBRARY_VERSION_SIZE] = {};
-    BookOrbitSyncClient::matchCheck(
-        SETTINGS.getEffectiveDeviceName(), &query, 1,
-        [](const char*, const int64_t matchedBookId, int64_t, void* context) {
-          *static_cast<int64_t*>(context) = matchedBookId;
-        },
-        &bookId, libraryVersion);
+    BookOrbitSyncClient::FileMatch match;
+    BookOrbitSyncClient::matchFile(SETTINGS.getEffectiveDeviceName(), documentHash, match);
+    bookId = match.bookId;
   }
   updateBookId = bookId;
   LOG_INF("BookOrbit", "This copy differs from the library file (book %lld)", static_cast<long long>(updateBookId));
 }
 
 bool BookOrbitSyncActivity::offerBookUpdate() {
-  if (updateOffered || !documentIncompatible()) return false;
+  if (updateOffered || !outdatedCopy) return false;
   updateOffered = true;
   syncSession.reset();  // nothing more goes over it; the update restarts into the catalog
   {
@@ -265,7 +265,7 @@ void BookOrbitSyncActivity::handleUpdateOfferInput(const bool backRequested) {
   if (canUpdate && mappedInput.hasTouch()) {
     const auto& metrics = UITheme::getInstance().getMetrics();
     const Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-    const auto actions = BookOrbitSyncScreens::noRemoteProgressActionLayout(screen, metrics);
+    const auto actions = ProgressSyncComparison::actionLayout(renderer, screen, metrics, true);
     int touchedOption = -1;
     const auto touch = mappedInput.rowTouch(touchedOption, actions.buttons[0].y,
                                             TouchActionButtons::kDefaultHeight + TouchActionButtons::kDefaultGap,
@@ -399,7 +399,7 @@ void BookOrbitSyncActivity::performSync() {
 
   {
     RenderLock lock(*this);
-    statusMessage = tr(STR_FETCH_PROGRESS);
+    statusMessage = tr(STR_SYNCING_PROGRESS);
   }
   if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
     LOG_ERR("BookOrbit", "Fetch progress screen could not be rendered synchronously; aborting sync");
@@ -427,7 +427,11 @@ void BookOrbitSyncActivity::performSync() {
   // connectivity are good: the queued reading-session stats and the highlight and
   // bookmark exchanges all follow on the same session.
   if (result == BookOrbitSyncClient::OK || result == BookOrbitSyncClient::NOT_FOUND) {
-    if (!exchangeReadingData()) return;
+    outdatedCopy = exchangeData(renderer, *this).match == BookOrbitMatch::Outdated;
+    if (stopIfWoken()) return;
+    showExchangeSummaries();
+    if (stopIfWoken()) return;
+    if (!sleepSync && outdatedCopy) resolveUpdateBook();
   }
 
   if (result == BookOrbitSyncClient::NOT_FOUND) {
@@ -439,7 +443,6 @@ void BookOrbitSyncActivity::performSync() {
     {
       RenderLock lock(*this);
       state = NO_REMOTE_PROGRESS;
-      hasRemoteProgress = false;
     }
     requestUpdate(true);
     return;
@@ -452,58 +455,6 @@ void BookOrbitSyncActivity::performSync() {
   }
 
   resolveRemoteProgress();
-}
-
-bool BookOrbitSyncActivity::exchangeReadingData() {
-  const size_t statsAccepted = BookOrbitStatsUpload::uploadQueued(epubPath, documentHash, *this);
-  if (stopIfWoken()) return false;
-
-  setStatus(tr(STR_SYNCING_HIGHLIGHTS));
-
-  const bool serverAcceptsSidecar = BookOrbitSyncClient::acceptsSidecarState();
-  highlights.prepare(serverAcceptsSidecar);
-  bookmarks.prepare(serverAcceptsSidecar);
-  // The server's changes come down first, then this device's go up. Applied before the
-  // returns in performSync(), not after: they leave early for a book the server holds no
-  // progress for, and the highlights it just sent would leave with them.
-  if (highlights.exchangeKeys()) {
-    if (highlights.hasIncoming()) {
-      ensureEpubLoaded();
-      if (epub) {
-        highlights.drainIncoming(*epub, *this);
-        // Released for the uploads, which never ran beside it; ensureEpubLoaded() brings it
-        // back for the bookmarks and the progress.
-        epub.reset();
-      } else {
-        LOG_ERR("BookOrbit", "Cannot place server highlights without the epub; they stay pending");
-        highlights.discardIncoming();
-      }
-    }
-    // What the server sent is acknowledged only once applied, so stopping before that leaves
-    // it to be offered again.
-    if (stopIfWoken()) return false;
-    highlights.sendBacklog(*this);
-  }
-  if (stopIfWoken()) return false;
-  setStatus(tr(STR_SYNCING_BOOKMARKS));
-  bookmarks.exchange();
-  if (stopIfWoken()) return false;
-  if (bookmarks.hasIncoming()) {
-    ensureEpubLoaded();
-    if (epub) {
-      bookmarks.applyIncoming(epub, renderer);
-    } else {
-      LOG_ERR("BookOrbit", "Cannot place server bookmarks without the epub; they stay pending");
-    }
-  }
-
-  showExchangeSummaries();
-  if (stopIfWoken()) return false;
-  // While the session is open: the offer at the end of the sync needs the book to download.
-  if (!sleepSync && documentIncompatible()) resolveUpdateBook();
-
-  recordSweep(statsAccepted);
-  return !stopIfWoken();
 }
 
 void BookOrbitSyncActivity::showExchangeSummaries() {
@@ -545,29 +496,7 @@ void BookOrbitSyncActivity::showExchangeSummaries() {
   }
 }
 
-void BookOrbitSyncActivity::recordSweep(const size_t statsAccepted) {
-  // Recorded before any progress push: the push is what triggers the server's session
-  // estimation, and a sweep already on file is what suppresses it (and retires the
-  // duplicate estimates earlier syncs may have left). A failure never fails the sync —
-  // the next sync records another one, and the server's sweep window spans many syncs.
-  const auto sweepResult =
-      BookOrbitSyncClient::completeSweep(SETTINGS.getEffectiveDeviceName(), highlights.documentUnmatched() ? 0 : 1,
-                                         static_cast<uint32_t>(statsAccepted), highlights.sent());
-  if (sweepResult != BookOrbitSyncClient::OK) {
-    const int httpCode = BookOrbitSyncClient::lastHttpCode;
-    if (httpCode == 404 || httpCode == 405 || httpCode == 501) {
-      // This BookOrbit server predates the sweeps endpoint; it does not estimate
-      // sessions from sync pushes either, so there is nothing to suppress.
-      LOG_INF("BookOrbit", "Server has no sweeps endpoint (http=%d); skipping sweep record", httpCode);
-    } else {
-      LOG_ERR("BookOrbit", "Sweep record failed (result=%d, http=%d); server may estimate duplicate sessions",
-              static_cast<int>(sweepResult), httpCode);
-    }
-  }
-}
-
 void BookOrbitSyncActivity::resolveRemoteProgress() {
-  hasRemoteProgress = true;
   ensureEpubLoaded();
   if (!epub) {
     syncSession.reset();
@@ -582,7 +511,11 @@ void BookOrbitSyncActivity::resolveRemoteProgress() {
   const BookOrbitSmartSync::Position remote{remotePosition.spineIndex, remotePosition.pageNumber,
                                             remotePosition.totalPages};
 
-  if ((smartSyncEnabled() || sleepSync) && decideAutomatically(local, remote)) return;
+  if (batchReview && !remotePosition.valid) {
+    fail(tr(STR_SYNC_FAILED_MSG));
+    return;
+  }
+  if (!batchReview && (smartSyncEnabled() || sleepSync) && decideAutomatically(local, remote)) return;
 
   if (sleepSync) {
     // Nobody is there to answer the choice screen; the next manual sync asks it.
@@ -645,7 +578,7 @@ void BookOrbitSyncActivity::performUpload() {
   {
     RenderLock lock(*this);
     state = UPLOADING;
-    statusMessage = tr(STR_UPLOAD_PROGRESS);
+    statusMessage = tr(STR_SYNCING_PROGRESS);
   }
   if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
     LOG_ERR("BookOrbit", "Upload progress screen could not be rendered synchronously; aborting upload");
@@ -660,19 +593,12 @@ void BookOrbitSyncActivity::performUpload() {
     LOG_DBG("BookOrbit", "Released epub before upload (heap: %u)", (unsigned)ESP.getFreeHeap());
   }
 
-  KOReaderProgress progress;
-  progress.document = documentHash;
-  progress.progress = localProgress.xpath;
-  progress.percentage = localProgress.percentage;
-  progress.device = SETTINGS.getEffectiveDeviceName();
-  progress.timestamp = time(nullptr);  // NTP was synced in onWifiSelectionComplete(); BookOrbit uses this to break ties
-
   if (stopIfWoken()) return;
-  const auto result = BookOrbitSyncClient::updateProgress(progress);
+  const auto result = uploadLocal(localProgress, {currentSpineIndex, currentPage, totalPagesInSpine});
 
   syncSession.reset();
   // The sleep sync refreshes Home on this connection next; runSleepSync() closes it.
-  if (!sleepSync) SavedWifiConnect::disconnect();
+  if (!sleepSync && !batchReview) SavedWifiConnect::disconnect();
 
   if (result != BookOrbitSyncClient::OK) {
     {
@@ -684,8 +610,10 @@ void BookOrbitSyncActivity::performUpload() {
     return;
   }
 
-  BookOrbitSyncMarkerFile::write(BookContentId::bookStateDir(epubPath), progress.timestamp,
-                                 {currentSpineIndex, currentPage, totalPagesInSpine});
+  if (batchReview) {
+    finishReview(true);
+    return;
+  }
   {
     RenderLock lock(*this);
     state = UPLOAD_COMPLETE;
@@ -718,6 +646,11 @@ void BookOrbitSyncActivity::onEnter() {
   if (mappedInput.hasTouchHardware()) {
     mappedInput.setReaderTouchscreenOverride(true);
     touchOverrideActive = true;
+  }
+
+  if (batchReview) {
+    lockInitialConfirmRelease = mappedInput.isPressed(MappedInputManager::Button::Confirm);
+    return;
   }
 
   bool hasReaderOrientation = readerOrientation < CrossPointSettings::ORIENTATION_COUNT;
@@ -810,10 +743,11 @@ void BookOrbitSyncActivity::render(RenderLock&&) {
   // On touch devices the title band carries the way back: the result screen's
   // choices are the only other tap targets, and the rest have none at all.
   const Rect header = headerBandRect();
+  const char* heading = batchReview ? reviewTitle.c_str() : tr(STR_BOOKORBIT_SYNC_ACTION);
   if (mappedInput.hasTouchHardware()) {
-    TouchHeaderBackButton::draw(renderer, header, tr(STR_BOOKORBIT_SYNC), /*readerContext=*/true);
+    TouchHeaderBackButton::draw(renderer, header, heading, /*readerContext=*/true);
   } else {
-    GUI.drawHeader(renderer, header, tr(STR_BOOKORBIT_SYNC));
+    GUI.drawHeader(renderer, header, heading);
   }
 
   const int top = screen.y + screen.height / 2 - 40;
@@ -837,7 +771,7 @@ void BookOrbitSyncActivity::render(RenderLock&&) {
       UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, top, tr(STR_NO_REMOTE_MSG), true, EpdFontFamily::BOLD);
       UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, top + 40, tr(STR_UPLOAD_PROMPT));
       if (mappedInput.hasTouch()) {
-        const auto actions = BookOrbitSyncScreens::noRemoteProgressActionLayout(screen, metrics);
+        const auto actions = ProgressSyncComparison::actionLayout(renderer, screen, metrics, true);
         const char* actionLabels[] = {tr(STR_UPLOAD), tr(STR_CANCEL)};
         TouchActionButtons::draw(renderer, actions, actionLabels, 0, -1, UI_10_FONT_ID);
       }
@@ -889,12 +823,19 @@ void BookOrbitSyncActivity::renderResult(const Rect& screen, const ThemeMetrics&
 
   // remoteLocalPercent, not the server's raw percentage: the raw value comes from the
   // sender's engine and is not comparable with the local card drawn beside it.
-  const BookOrbitSyncScreens::ProgressCard remote{tr(STR_SYNC_REMOTE_TITLE), remoteProgress.device.c_str(),
-                                                  remotePageStr, remoteChapter.c_str(), remoteLocalPercent};
-  const BookOrbitSyncScreens::ProgressCard local{tr(STR_STATS_THIS_DEVICE_SCREEN), nullptr, localPageStr,
-                                                 localChapter.c_str(), localProgress.percentage};
-  BookOrbitSyncScreens::drawResult(renderer, screen, metrics, top, remote, local, selectedOption,
-                                   mappedInput.hasTouchHardware());
+  const auto remoteTenths = ProgressSyncComparison::displayedTenths(remoteLocalPercent);
+  const auto localTenths = ProgressSyncComparison::displayedTenths(localProgress.percentage);
+  const ProgressSyncComparison::Card remote{tr(STR_SYNC_REMOTE_TITLE), remoteProgress.device.c_str(), remotePageStr,
+                                            remoteChapter.c_str(), remoteLocalPercent, remoteTenths > localTenths};
+  const ProgressSyncComparison::Card local{tr(STR_STATS_THIS_DEVICE_SCREEN), nullptr, localPageStr,
+                                           localChapter.c_str(), localProgress.percentage, localTenths > remoteTenths};
+  renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_PROGRESS_FOUND), true, EpdFontFamily::BOLD);
+  const int cardsTop = top + renderer.getLineHeight(UI_10_FONT_ID) + metrics.verticalSpacing;
+  ProgressSyncComparison::drawCards(renderer, screen, metrics, cardsTop, remote, local);
+  const auto actions = ProgressSyncComparison::actionLayout(renderer, screen, metrics, mappedInput.hasTouchHardware(),
+                                                           batchReview ? 3 : 2);
+  const char* labels[] = {tr(STR_APPLY_REMOTE), tr(STR_UPLOAD_LOCAL), tr(STR_SKIP_BOOK)};
+  TouchActionButtons::draw(renderer, actions, labels, selectedOption, selectedOption, UI_10_FONT_ID);
   drawHints(tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
 }
 
@@ -904,6 +845,10 @@ void BookOrbitSyncActivity::loop() {
     return;
   }
 
+  if (batchReview && state == WIFI_SELECTION) {
+    loadReviewPositions();
+    return;
+  }
   if (consumeInitialConfirmRelease()) {
     return;
   }
@@ -940,19 +885,26 @@ void BookOrbitSyncActivity::loop() {
   }
 }
 
+void BookOrbitSyncActivity::choosePosition() {
+  if (selectedOption == 0)
+    saveProgressAndReturn(remotePosition);
+  else if (selectedOption == 1)
+    performUpload();
+  else
+    finishReview(false);
+}
+
 void BookOrbitSyncActivity::handleResultInput(const bool backRequested) {
 #ifdef SIMULATOR
   // Integration-test hook: synthetic input cannot be scheduled across the
   // silent network reboot (the simulator only promotes after-wake input
   // scripts on deep-sleep wakes), so the harness answers the choice screen
   // through the environment instead.
-  if (const char* choice = std::getenv("CROSSINK_SIM_BOOKORBIT_CHOICE")) {
+  if (const char* choice = std::getenv("CROSSINK_SIM_BOOKORBIT_CHOICE");
+      choice && (!batchReview || std::strcmp(choice, "none") != 0)) {
     LOG_INF("BookOrbit", "Simulator scripted choice: %s", choice);
-    if (std::strcmp(choice, "upload") == 0) {
-      performUpload();
-    } else {
-      saveProgressAndReturn(remotePosition);
-    }
+    selectedOption = batchReview && std::strcmp(choice, "skip") == 0 ? 2 : std::strcmp(choice, "upload") == 0 ? 1 : 0;
+    choosePosition();
     return;
   }
 #endif
@@ -962,45 +914,34 @@ void BookOrbitSyncActivity::handleResultInput(const bool backRequested) {
   if (mappedInput.hasTouchHardware()) {
     const auto& metrics = UITheme::getInstance().getMetrics();
     const Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-    const auto actions = BookOrbitSyncScreens::resultActionLayout(screen, metrics, true);
-    const Rect& first = actions.buttons[0];
-    int touchedOption = -1;
-    const auto touch = mappedInput.rowTouch(touchedOption, first.y, actions.buttons[1].y - first.y, actions.count,
-                                            first.x, first.x + first.width, first.height);
-    if (touch == MappedInputManager::RowTouch::Down) {
-      if (selectedOption != touchedOption) {
-        selectedOption = touchedOption;
-        requestUpdate();
+    const auto actions = ProgressSyncComparison::actionLayout(renderer, screen, metrics, true, batchReview ? 3 : 2);
+    int x, y;
+    const bool tapped = mappedInput.wasScreenTapped(x, y);
+    if (tapped || mappedInput.wasScreenTouchDown(x, y)) {
+      const int option = TouchActionButtons::indexAt(actions, x, y);
+      if (option >= 0) {
+        selectedOption = option;
+        if (tapped) choosePosition();
+        else requestUpdate();
+        return;
       }
-      return;
-    }
-    if (touch == MappedInputManager::RowTouch::Tap) {
-      selectedOption = touchedOption;
-      if (selectedOption == 0) {
-        saveProgressAndReturn(remotePosition);
-      } else {
-        performUpload();
-      }
-      return;
     }
   }
 
+  const int options = batchReview ? 3 : 2;
   if (mappedInput.wasReleased(MappedInputManager::Button::Up) ||
       mappedInput.wasReleased(MappedInputManager::Button::Left)) {
-    selectedOption = (selectedOption + 1) % 2;
+    selectedOption = (selectedOption + options - 1) % options;
     requestUpdate();
   } else if (mappedInput.wasReleased(MappedInputManager::Button::Down) ||
              mappedInput.wasReleased(MappedInputManager::Button::Right)) {
-    selectedOption = (selectedOption + 1) % 2;
+    selectedOption = (selectedOption + 1) % options;
     requestUpdate();
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    if (selectedOption == 0) {
-      saveProgressAndReturn(remotePosition);
-    } else if (selectedOption == 1) {
-      performUpload();
-    }
+    choosePosition();
+    return;
   }
 
   if (backRequested) {
@@ -1020,7 +961,7 @@ void BookOrbitSyncActivity::handleNoRemoteProgressInput(const bool backRequested
   if (mappedInput.hasTouch()) {
     const auto& metrics = UITheme::getInstance().getMetrics();
     const Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-    const auto actions = BookOrbitSyncScreens::noRemoteProgressActionLayout(screen, metrics);
+    const auto actions = ProgressSyncComparison::actionLayout(renderer, screen, metrics, true);
     int touchedOption = -1;
     const auto touch = mappedInput.rowTouch(touchedOption, actions.buttons[0].y,
                                             TouchActionButtons::kDefaultHeight + TouchActionButtons::kDefaultGap,
