@@ -29,17 +29,24 @@ constexpr uint8_t STATUS_BAR_TEXT_PADDING = 3;
 // (upstream: 0) so the first text line never touches the bar's clock.
 constexpr int8_t TOP_STATUS_BAR_TEXT_PADDING = 4;
 
-inline bool isNavigationLongPressAction(const uint8_t action) {
-  return action == CrossPointSettings::LONG_MENU_HOME_READER || action == CrossPointSettings::LONG_MENU_BACK_HOME ||
-         action == CrossPointSettings::LONG_MENU_TOGGLE_PAGE_TURN_GESTURES;
+inline CrossPointSettings::SHORT_PWRBTN globalLongPressAction(const uint8_t action) {
+  switch (action) {
+    case CrossPointSettings::LONG_MENU_HOME_READER:
+      return CrossPointSettings::HOME_READER;
+    case CrossPointSettings::LONG_MENU_BACK_HOME:
+      return CrossPointSettings::BACK_HOME;
+    case CrossPointSettings::LONG_MENU_TOGGLE_PAGE_TURN_GESTURES:
+      return CrossPointSettings::TOGGLE_PAGE_TURN_GESTURES;
+    case CrossPointSettings::LONG_MENU_BOOKORBIT_COLLECTIONS:
+      return CrossPointSettings::BOOKORBIT_COLLECTIONS;
+    default:
+      return CrossPointSettings::IGNORE;
+  }
 }
 
-inline bool dispatchNavigationLongPressAction(const uint8_t action) {
-  if (action == CrossPointSettings::LONG_MENU_TOGGLE_PAGE_TURN_GESTURES)
-    return dispatchShortcutAction(CrossPointSettings::TOGGLE_PAGE_TURN_GESTURES);
-  if (!isNavigationLongPressAction(action)) return false;
-  return dispatchShortcutAction(action == CrossPointSettings::LONG_MENU_HOME_READER ? CrossPointSettings::HOME_READER
-                                                                                    : CrossPointSettings::BACK_HOME);
+inline bool dispatchGlobalLongPressAction(const uint8_t action) {
+  const auto shortcut = globalLongPressAction(action);
+  return shortcut != CrossPointSettings::IGNORE && dispatchShortcutAction(shortcut);
 }
 
 inline bool isRtlBookLanguage(std::string_view tag) {

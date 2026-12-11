@@ -38,6 +38,7 @@ SIM_DEVICE_ID = "crossink-" + SIM_MAC.hex()
 
 SHORT_PWRBTN_SLEEP = 1  # CrossPointSettings::SHORT_PWRBTN::SLEEP
 SHORT_PWRBTN_BOOKORBIT_SYNC = 41  # CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_SYNC
+SHORT_PWRBTN_BOOKORBIT_COLLECTIONS = 42
 # The numbering those values follow (BOOKORBIT_SHORTCUT_IDS_CURRENT). CrossInk v2.0.0 renumbered
 # the actions: 37, BookOrbit Sync on v1.6.1, is Back Home there, which never starts a sync.
 BOOKORBIT_SHORTCUT_IDS = 3

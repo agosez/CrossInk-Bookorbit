@@ -98,6 +98,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #endif
 
 #include "AppVersion.h"
+#include "BookOrbitCollections.h"
 #include "BookOrbitCredentialStore.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
@@ -732,7 +733,19 @@ static bool startBookOrbitHomeRefresh(const uint32_t payload) {
 
 // The collection sync, live (a shortcut) or in its network boot. A shortcut replaces the stack
 // before the restart, so that an open reader saves its session and closes its files first.
+// Without a selection yet, that boot opens the picker instead.
 static bool startBookOrbitCollectionSync(const bool networkBootReady, const uint32_t payload) {
+  if (networkBootReady && !BookOrbitCollections::configured()) {
+    auto picker = makeUniqueNoThrow<BookOrbitSettingsActivity>(
+        renderer, mappedInputManager, BookOrbitSettingsActivity::Page::Collections, /*networkBoot=*/true);
+    if (!picker) {
+      LOG_ERR("MAIN", "OOM: BookOrbit collection picker (free=%u maxAlloc=%u)", ESP.getFreeHeap(),
+              ESP.getMaxAllocHeap());
+      return false;
+    }
+    activityManager.replaceActivity(std::move(picker));
+    return true;
+  }
   auto sync = makeUniqueNoThrow<BookOrbitCollectionSyncActivity>(
       renderer, mappedInputManager, networkBootReady,
       (payload & BOOKORBIT_COLLECTION_SYNC_PAYLOAD_RETURN_TO_READER) != 0);
@@ -865,6 +878,14 @@ bool handleGlobalPowerButtonAction(const CrossPointSettings::SHORT_PWRBTN action
         return false;
       }
       return startGlobalSyncProgress();
+    case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_COLLECTIONS:
+      if (!BOOKORBIT_STORE.hasCredentials()) {
+        activityManager.pushActivity(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInputManager));
+        return true;
+      }
+      return startBookOrbitCollectionSync(
+          /*networkBootReady=*/false,
+          activityManager.isReaderActivity() ? BOOKORBIT_COLLECTION_SYNC_PAYLOAD_RETURN_TO_READER : 0);
     case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_SYNC:
       if (activityManager.canSnapshotForSleepOverlay()) {
         return false;
@@ -998,6 +1019,8 @@ CrossPointSettings::SHORT_PWRBTN chordPowerAction(const ButtonShortcutController
       return Power::SELECT_CHAPTER;
     case Chord::RotateFlip:
       return Power::ROTATE_FLIP;
+    case Chord::BookOrbitCollections:
+      return Power::BOOKORBIT_COLLECTIONS;
     case Chord::BookOrbitSync:
       return Power::BOOKORBIT_SYNC;
     case Chord::FileTransfer:

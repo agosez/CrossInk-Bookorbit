@@ -338,7 +338,7 @@ void XtcReaderActivity::loop() {
   }
 
   if ((longPressMenuAction == CrossPointSettings::LONG_MENU_LIBRARY ||
-       ReaderUtils::isNavigationLongPressAction(longPressMenuAction) ||
+       ReaderUtils::globalLongPressAction(longPressMenuAction) != CrossPointSettings::IGNORE ||
        longPressMenuAction == CrossPointSettings::LONG_MENU_SELECT_CHAPTER) &&
       mappedInput.getHeldTime() >= LONG_PRESS_MENU_MS &&
       (mappedInput.isPressed(MappedInputManager::Button::Confirm) ||
@@ -347,7 +347,7 @@ void XtcReaderActivity::loop() {
     mappedInput.suppressNextConfirmRelease();
     if (longPressMenuAction == CrossPointSettings::LONG_MENU_SELECT_CHAPTER)
       openChapterSelection();
-    else if (!ReaderUtils::dispatchNavigationLongPressAction(longPressMenuAction))
+    else if (!ReaderUtils::dispatchGlobalLongPressAction(longPressMenuAction))
       activityManager.goToLibrary();
     return;
   }
@@ -1143,6 +1143,7 @@ bool XtcReaderActivity::supportsQuickAction(const CrossPointSettings::SHORT_PWRB
     case CrossPointSettings::SHORT_PWRBTN::CREATE_HOTSPOT:
     case CrossPointSettings::SHORT_PWRBTN::FILE_BROWSER:
     case CrossPointSettings::SHORT_PWRBTN::LIBRARY:
+    case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_COLLECTIONS:
     case CrossPointSettings::SHORT_PWRBTN::TOGGLE_FRONTLIGHT:
     case CrossPointSettings::SHORT_PWRBTN::TOGGLE_PAGE_TURN_GESTURES:
     case CrossPointSettings::SHORT_PWRBTN::TOGGLE_TOUCHSCREEN:
@@ -1201,6 +1202,7 @@ bool XtcReaderActivity::executeReaderShortcutAction(const CrossPointSettings::SH
     case CrossPointSettings::SHORT_PWRBTN::TOGGLE_HOME_BUTTON_IN_READER:
       toggleHomeButtonInReader();
       return true;
+    case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_COLLECTIONS:
     case CrossPointSettings::SHORT_PWRBTN::TOGGLE_FRONTLIGHT:
     case CrossPointSettings::SHORT_PWRBTN::TOGGLE_PAGE_TURN_GESTURES:
     case CrossPointSettings::SHORT_PWRBTN::TOGGLE_TOUCHSCREEN:
@@ -1211,7 +1213,7 @@ bool XtcReaderActivity::executeReaderShortcutAction(const CrossPointSettings::SH
 }
 
 bool XtcReaderActivity::executeLongPressBackAction() {
-  if (ReaderUtils::dispatchNavigationLongPressAction(SETTINGS.longPressBackAction)) return true;
+  if (ReaderUtils::dispatchGlobalLongPressAction(SETTINGS.longPressBackAction)) return true;
   switch (static_cast<CrossPointSettings::LONG_PRESS_MENU_ACTION>(SETTINGS.longPressBackAction)) {
     case CrossPointSettings::LONG_PRESS_MENU_ACTION::LONG_MENU_SLEEP:
       enterDeepSleep();
