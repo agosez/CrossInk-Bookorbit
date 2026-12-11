@@ -1232,3 +1232,7 @@ STR_TWO_TONE_TEXT_AA: "Сглаживание текста двумя оттен
 STR_RULED_LINES: "Линовка"
 STR_WORD_HOLD_ACTION: "Удержание текста"
 STR_ASK: "Спрашивать"
+STR_BOOKORBIT_SYNC_COLLECTIONS: "BookOrbit: Sync Collections"
+STR_COLLECTION_SYNC_RESULT_FORMAT: "%u downloaded · %u removed · %u deferred"
+STR_COLLECTION_SYNC_PROTECTED: "Kept for reading or pending sync"
+STR_COLLECTION_DELETE_ON_REMOVAL: "Удалять при исключении"

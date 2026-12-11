@@ -13,9 +13,11 @@
 
 #include "BookOrbitHomeStore.h"
 #include "CrossPointSettings.h"
+#include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
+#include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
 #include "components/themes/bookorbit/BookOrbitHomeCovers.h"
 #include "fontIds.h"
@@ -27,6 +29,27 @@ constexpr unsigned long SUMMARY_MESSAGE_MS = 2500;
 // Each repaint is an e-ink refresh the scan waits for: a few seconds apart.
 constexpr unsigned long SCAN_REPAINT_MS = 2000;
 constexpr int PROGRESS_BAR_HEIGHT = 16;
+
+using Result = BookOrbitCollections::Result;
+const char* collectionResultText(Result result) {
+  switch (result) {
+    case Result::Failed:
+      return tr(STR_SYNC_FAILED_MSG);
+    case Result::Cancelled:
+      return tr(STR_NEARBY_TRANSFER_CANCELLED);
+    case Result::Full:
+      return tr(STR_SD_CARD_FULL);
+    case Result::Conflict:
+      return tr(STR_NEARBY_TRANSFER_REPLACE_FAILED);
+    case Result::Protected:
+      return tr(STR_COLLECTION_SYNC_PROTECTED);
+    case Result::Unavailable:
+      return tr(STR_UNAVAILABLE);
+    case Result::Complete:
+      return "";
+  }
+  return "";
+}
 }  // namespace
 
 void BookOrbitHomeRefreshActivity::onEnter() {
@@ -40,7 +63,7 @@ void BookOrbitHomeRefreshActivity::connect() {
   // The BookOrbit theme's sync also recognises books copied to the card; its offline half
   // (the Library index, the hashes) runs before Wi-Fi takes its share of the heap.
   const BookOrbitDeviceScan::Progress progress{this, &BookOrbitHomeRefreshActivity::onScanProgress};
-  BookOrbitDeviceScan::prepare(nullptr, &progress);
+  if (!(payload & BOOKORBIT_COLLECTIONS_ONLY)) BookOrbitDeviceScan::prepare(nullptr, &progress);
   // Shown again if the Wi-Fi screen hands back before the refresh starts.
   state = State::Connecting;
   startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
@@ -88,8 +111,94 @@ void BookOrbitHomeRefreshActivity::setScanSummary(const BookOrbitDeviceScan::Sum
   }
 }
 
+bool BookOrbitHomeRefreshActivity::cancelRequested() {
+  if (!cancelled) {
+    mappedInput.update();
+    cancelled = mappedInput.isPressed(MappedInputManager::Button::Back) ||
+                mappedInput.wasReleased(MappedInputManager::Button::Back) ||
+                TouchHeaderBackButton::wasTapped(mappedInput, renderer);
+  }
+  return cancelled;
+}
+
+void BookOrbitHomeRefreshActivity::reportProgress(size_t downloaded, size_t total, bool redraw) {
+  if (!redraw) return;
+  {
+    RenderLock lock(*this);
+    transferDone = downloaded;
+    transferTotal = total;
+  }
+  requestUpdate(true);
+}
+
+void BookOrbitHomeRefreshActivity::collectionProgress(const char* source, const size_t number, const size_t total,
+                                                     const BookOrbitCollections::Action action, const char* title,
+                                                     const BookOrbitCollections::BookPosition book) {
+  using Action = BookOrbitCollections::Action;
+  // Keep a slow check visible without refreshing e-ink for every already-current book.
+  if (action == Action::Checking && collectionAction == action && number == sourceNumber && *title &&
+      !collectionDetail.empty() && millis() - collectionPaintedAt < SCAN_REPAINT_MS) return;
+
+  {
+    RenderLock lock(*this);
+    char count[32];
+    if (number) {
+      snprintf(count, sizeof(count), " (%u/%u)", static_cast<unsigned>(number), static_cast<unsigned>(total));
+      collectionHeading = source;
+      collectionHeading += count;
+    } else {
+      collectionHeading = tr(STR_BOOKORBIT_SYNC_COLLECTIONS);
+    }
+    collectionDetail.clear();
+    if (book.current) {
+      // Keep the counter ahead of long titles so it stays visible when the text wraps.
+      snprintf(count, sizeof(count), " %u/%u · ", static_cast<unsigned>(book.current),
+               static_cast<unsigned>(book.total));
+      collectionDetail = tr(STR_BOOK);
+      collectionDetail += count;
+    }
+    if (action != Action::Checking) {
+      collectionDetail += action == Action::Downloading ? tr(STR_DOWNLOADING)
+                          : action == Action::Updating  ? tr(STR_UPDATING)
+                                                        : tr(STR_DELETE);
+      collectionDetail += " · ";
+    }
+    collectionDetail += *title ? title : tr(STR_CHECKING_FOR_UPDATES);
+    collectionAction = action;
+    sourceNumber = *title ? number : 0;
+    transferDone = transferTotal = 0;
+  }
+  LOG_DBG("Collections", "%s %s", collectionHeading.c_str(), collectionDetail.c_str());
+  showStep(State::Collections);
+  collectionPaintedAt = millis();
+}
+
+void BookOrbitHomeRefreshActivity::runCollections() {
+  showStep(State::Collections);
+  const auto summary = BookOrbitCollections::run(*this);
+  char line[96];
+  snprintf(line, sizeof(line), tr(STR_COLLECTION_SYNC_RESULT_FORMAT), summary.downloaded, summary.removed,
+           summary.deferred);
+  const char* reason = collectionResultText(summary.result);
+  const bool upToDate = summary.result == Result::Complete && summary.sourcesChecked && !summary.downloaded &&
+                        !summary.removed && !summary.deferred;
+  const char* status = upToDate ? tr(STR_ALREADY_SYNCED) : line;
+  LOG_INF("Collections", "%s %s %s", status, reason, summary.sourceName.c_str());
+  RenderLock lock(*this);
+  summaryLines[0] = status;
+  summaryLines[1] = reason;
+  if (!summary.sourceName.empty()) summaryLines[1] += " " + summary.sourceName;
+}
+
 void BookOrbitHomeRefreshActivity::runRefresh() {
   sdFontSystem.releaseForNetwork(renderer);
+  if (payload & BOOKORBIT_COLLECTIONS_ONLY) {
+    runCollections();
+    SavedWifiConnect::disconnect();
+    showStep(State::ScanSummary);
+    summaryAt = millis();
+    return;
+  }
   showStep(State::Refreshing);
 
   // The snapshot's age and the reading days depend on the date. WifiSelectionActivity has
@@ -180,6 +289,11 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
           break;
       }
       break;
+    case State::Collections:
+      status = collectionHeading.empty() ? tr(STR_CHECKING_FOR_UPDATES) : collectionHeading.c_str();
+      done = transferDone;
+      total = transferTotal;
+      break;
     case State::Refreshing:
       status = tr(STR_HOME_FETCHING_STATS);
       break;
@@ -188,7 +302,7 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
       showSummary = true;
       break;
     case State::ScanSummary:
-      status = tr(STR_BOOKORBIT_SCAN_DONE);
+      status = (payload & BOOKORBIT_COLLECTIONS_ONLY) ? tr(STR_BOOKORBIT_SYNC_COLLECTIONS) : tr(STR_BOOKORBIT_SCAN_DONE);
       showSummary = true;
       break;
     case State::Failed:
@@ -205,10 +319,25 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
   const int gap = metrics.verticalSpacing;
   const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
   renderer.clearScreen();
-  GUI.drawHeader(renderer, Rect{screen.x, screen.y + metrics.topPadding, screen.width, metrics.headerHeight},
-                 tr(STR_BOOKORBIT_SYNC));
+  if (state == State::Collections && mappedInput.hasTouchHardware()) {
+    TouchHeaderBackButton::draw(renderer, TouchHeaderBackButton::headerRect(renderer, mappedInput),
+                                tr(STR_BOOKORBIT_SYNC_COLLECTIONS), false);
+  } else
+    GUI.drawHeader(renderer, Rect{screen.x, screen.y + metrics.topPadding, screen.width, metrics.headerHeight},
+                   state == State::Collections ? tr(STR_BOOKORBIT_SYNC_COLLECTIONS) : tr(STR_BOOKORBIT_SYNC));
   int y = screen.y + screen.height / 2 - 40;
-  y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, status, 3, true, EpdFontFamily::BOLD) + gap;
+  if (state == State::Collections) {
+    // Reserve the title and detail lines so each book's byte bar stays in the same place.
+    UITheme::drawCenteredWrappedTextAtCenter(renderer, text, UI_10_FONT_ID, y, status, 3, true, EpdFontFamily::BOLD);
+    y += 2 * lineHeight + gap;
+    constexpr int detailLines = 2;
+    if (!collectionDetail.empty()) {
+      UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, collectionDetail.c_str(), detailLines);
+    }
+    y += detailLines * lineHeight + gap;
+  } else {
+    y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, status, 3, true, EpdFontFamily::BOLD) + gap;
+  }
   if (total > 0) {
     snprintf(line, sizeof(line), "%u / %u", static_cast<unsigned>(done), static_cast<unsigned>(total));
     UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, y, line);

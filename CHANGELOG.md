@@ -5,6 +5,12 @@ records only its own additions. Each release states the CrossInk version it is b
 on; for everything inherited from upstream, see the
 [CrossInk changelog](https://github.com/uxjulia/CrossInk/blob/main/CHANGELOG.md).
 
+## [Unreleased]
+
+### Fixed
+
+- Collection sync recognizes synced highlights and bookmarks even after the book drops out of the recent download index, so those marks no longer keep the book on the card after it leaves the selected collections.
+
 ## [v2.0.0+bookorbit.2] - 2026-12-01
 
 Based on CrossInk v2.0.0.

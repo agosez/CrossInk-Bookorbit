@@ -1232,3 +1232,7 @@ STR_TWO_TONE_TEXT_AA: "Згладжванне тэксту двума адцен
 STR_RULED_LINES: "Лінейкі пад Тэкстам"
 STR_WORD_HOLD_ACTION: "Утрыманне тэксту"
 STR_ASK: "Пытаць"
+STR_BOOKORBIT_SYNC_COLLECTIONS: "BookOrbit: Сінхранізаваць калекцыі"
+STR_COLLECTION_SYNC_RESULT_FORMAT: "%u downloaded · %u removed · %u deferred"
+STR_COLLECTION_SYNC_PROTECTED: "Kept for reading or pending sync"
+STR_COLLECTION_DELETE_ON_REMOVAL: "Выдаляць пры выключэнні"

@@ -2198,7 +2198,7 @@ void setup() {
         if ((snapshotPayload & BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT) != 0) {
           library::restoreLibraryIndexAfterSleep();
         }
-        auto refresh = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager);
+        auto refresh = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager, snapshotPayload);
         if (refresh) {
           activityManager.replaceActivity(std::move(refresh));
           launched = true;
@@ -2210,7 +2210,10 @@ void setup() {
       }
       case NetworkBootTarget::BOOKORBIT_HOME_SHELVES: {
         auto shelves = makeUniqueNoThrow<BookOrbitSettingsActivity>(
-            renderer, mappedInputManager, BookOrbitSettingsActivity::Page::Home, /*networkBoot=*/true);
+            renderer, mappedInputManager,
+            snapshotPayload == BOOKORBIT_SHELVES_PICK_COLLECTIONS ? BookOrbitSettingsActivity::Page::Collections
+                                                                  : BookOrbitSettingsActivity::Page::Home,
+            true);
         if (shelves) {
           activityManager.replaceActivity(std::move(shelves));
           launched = true;

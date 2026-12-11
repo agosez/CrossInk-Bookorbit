@@ -66,6 +66,9 @@ constexpr uint32_t BOOKORBIT_SLEEP_SYNC_PAYLOAD_LIBRARY_CURRENT = 1u << 2;
 // would otherwise rebuild a Library index that still matches the card.
 constexpr uint32_t BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT = 1u << 0;
 
+constexpr uint32_t BOOKORBIT_COLLECTIONS_ONLY = 1u << 2;
+constexpr uint32_t BOOKORBIT_SHELVES_PICK_COLLECTIONS = 1u;
+
 constexpr bool isNetworkBootTargetValue(const uint32_t value) {
   switch (static_cast<NetworkBootTarget>(value)) {
     case NetworkBootTarget::OTA:

@@ -5,7 +5,9 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 
+#include "BookOrbitCollections.h"
 #include "activities/Activity.h"
 #include "util/ButtonNavigator.h"
 
@@ -24,7 +26,7 @@ class BookOrbitSettingsActivity final : public Activity {
   // (NetworkBootTarget::BOOKORBIT_HOME_SHELVES), which opens the Home page alone with
   // networkBoot set: it fetches first, turns Wi-Fi off, and leaving restarts to Home. One
   // class for both pages keeps the C3 from paying for a second list screen.
-  enum class Page : uint8_t { Main, Home };
+  enum class Page : uint8_t { Main, Home, Collections };
 
   explicit BookOrbitSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, Page page = Page::Main,
                                      bool networkBoot = false);
@@ -63,6 +65,19 @@ class BookOrbitSettingsActivity final : public Activity {
   void handleHomeSelection();
   void fetchShelfOptions();
   void leaveHome();
+  void selectCollectionRow();
+  enum class SourcePage { Root, Collections, SmartScopes };
+  SourcePage sourcePage = SourcePage::Root;
+  // Holds the saved sources until a single fetch supplies both checklists.
+  BookOrbitCollections::Sources collectionOptions;
+  std::unique_ptr<uint16_t[]> selectedRows;
+  size_t selectedSourceCount = 0;
+  size_t firstScope = 0;
+  bool deleteOnRemoval = true;
+  size_t sourceOffset() const;
+  void connectForOptions();
+  void setSourcePage(SourcePage next);  // Caller holds RenderLock.
+  bool pickerReady = false;
 
   const Page page;
   const bool networkBoot;
