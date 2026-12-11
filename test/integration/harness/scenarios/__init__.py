@@ -9,7 +9,8 @@ from __future__ import annotations
 import importlib
 from typing import Callable
 
-AREAS = ("progress", "library_sync", "highlights", "bookmarks", "home", "catalog", "local_books", "book_update")
+AREAS = ("progress", "library_sync", "highlights", "bookmarks", "home", "catalog", "local_books", "book_update",
+         "collections_sync")
 
 
 def collect() -> dict[str, tuple[str, Callable[[], None]]]:

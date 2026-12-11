@@ -6322,14 +6322,15 @@ class SimulatorSmokeTest {
                   CrossPointSettings::CHORD_QUICK_ACTIONS) == chordSetting->enumRawValues.end()) {
       fail("Quick Actions is missing from the Power + Up chord setting");
     }
-    // The counts are one past upstream's: this fork's BookOrbit Sync sits after its last action.
+    // The counts are two past upstream's: this fork's BookOrbit actions sit after its last one.
     if (CrossPointSettings::HOME_READER != 36 || CrossPointSettings::SELECT_CHAPTER != 38 ||
-        CrossPointSettings::SHORT_PWRBTN_COUNT != 42 || CrossPointSettings::CHORD_HOME_READER != 32 ||
-        CrossPointSettings::CHORD_SELECT_CHAPTER != 34 || CrossPointSettings::POWER_CHORD_ACTION_COUNT != 38) {
+        CrossPointSettings::SHORT_PWRBTN_COUNT != 43 || CrossPointSettings::BOOKORBIT_COLLECTIONS != 42 || CrossPointSettings::CHORD_HOME_READER != 32 ||
+        CrossPointSettings::CHORD_SELECT_CHAPTER != 34 || CrossPointSettings::POWER_CHORD_ACTION_COUNT != 39) {
       fail("Home/Reader changed persisted shortcut IDs or counts");
     }
     if (CrossPointSettings::BOOKORBIT_SYNC != 41 || CrossPointSettings::CHORD_BOOKORBIT_SYNC != 37 ||
-        CrossPointSettings::LONG_MENU_BOOKORBIT_SYNC != 30) {
+        CrossPointSettings::LONG_MENU_BOOKORBIT_SYNC != 30 || CrossPointSettings::CHORD_BOOKORBIT_COLLECTIONS != 38 ||
+        CrossPointSettings::LONG_MENU_BOOKORBIT_COLLECTIONS != 31) {
       fail("BookOrbit Sync changed persisted shortcut IDs without a migration");
     }
     if (QuickActions::actionLabel(CrossPointSettings::HOME_READER) != StrId::STR_HOME_READER) {
@@ -6356,7 +6357,8 @@ class SimulatorSmokeTest {
         !containsShortcut(allSettings, "powerChordAction", ShortcutOptionCatalog::ButtonChord)) {
       fail("Home/Reader shortcut availability or settings mapping mismatch");
     }
-    for (const auto action : {CrossPointSettings::BACK_HOME, CrossPointSettings::HOME_READER}) {
+    for (const auto action :
+         {CrossPointSettings::BACK_HOME, CrossPointSettings::HOME_READER, CrossPointSettings::BOOKORBIT_COLLECTIONS}) {
       if (!QuickActions::isQuickActionSlotActionAvailable(action)) fail("Navigation missing from Quick Actions");
       for (const char* key : {"shortPwrBtn", "longPwrBtn"}) {
         if (!containsShortcut(allSettings, key, ShortcutOptionCatalog::PowerButton, action))
@@ -6388,7 +6390,8 @@ class SimulatorSmokeTest {
       fail("Navigation changed persisted IDs");
     JsonDocument savedNavigationSettings;
     SETTINGS.toJson(savedNavigationSettings);
-    for (const auto action : {CrossPointSettings::BACK_HOME, CrossPointSettings::HOME_READER}) {
+    for (const auto action :
+         {CrossPointSettings::BACK_HOME, CrossPointSettings::HOME_READER, CrossPointSettings::BOOKORBIT_COLLECTIONS}) {
       const auto chord = shortcutRawValue(ShortcutOptionCatalog::ButtonChord, action);
       const auto longPress = shortcutRawValue(ShortcutOptionCatalog::LongPress, action);
       SETTINGS.shortPwrBtn = action;
