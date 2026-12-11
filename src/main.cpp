@@ -118,6 +118,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "activities/boot_sleep/ImageFolderIndex.h"
 #include "activities/boot_sleep/SleepActivity.h"
 #include "activities/home/BookActions.h"
+#include "activities/network/BookOrbitCollectionSyncActivity.h"
 #include "activities/network/BookOrbitHomeRefreshActivity.h"
 #include "activities/reader/KOReaderSyncActivity.h"
 #include "activities/reader/ReaderUtils.h"
@@ -727,6 +728,20 @@ static bool startBookOrbitHomeRefresh(const uint32_t payload) {
   }
   return startBookOrbitHomeSync(std::move(bookSync), BookOrbitHomeRefreshActivity::Landing::Home,
                                 syncing && BOOKORBIT_STORE.getSyncAllBooks());
+}
+
+// The collection sync, live (a shortcut) or in its network boot. A shortcut replaces the stack
+// before the restart, so that an open reader saves its session and closes its files first.
+static bool startBookOrbitCollectionSync(const bool networkBootReady, const uint32_t payload) {
+  auto sync = makeUniqueNoThrow<BookOrbitCollectionSyncActivity>(
+      renderer, mappedInputManager, networkBootReady,
+      (payload & BOOKORBIT_COLLECTION_SYNC_PAYLOAD_RETURN_TO_READER) != 0);
+  if (!sync) {
+    LOG_ERR("MAIN", "OOM: BookOrbit collection sync (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+    return false;
+  }
+  activityManager.replaceActivity(std::move(sync));
+  return true;
 }
 
 CrossPointSettings::SHORT_PWRBTN getPowerButtonAction() {
@@ -2451,7 +2466,10 @@ void setup() {
         break;
       case NetworkBootTarget::BOOKORBIT_HOME_SHELVES: {
         auto shelves = makeUniqueNoThrow<BookOrbitSettingsActivity>(
-            renderer, mappedInputManager, BookOrbitSettingsActivity::Page::Home, /*networkBoot=*/true);
+            renderer, mappedInputManager,
+            (snapshotPayload & BOOKORBIT_HOME_SHELVES_PAYLOAD_PICK_COLLECTIONS) != 0 ? BookOrbitSettingsActivity::Page::Collections
+                                                                  : BookOrbitSettingsActivity::Page::Home,
+            /*networkBoot=*/true);
         if (shelves) {
           activityManager.replaceActivity(std::move(shelves));
           launched = true;
@@ -2461,6 +2479,9 @@ void setup() {
         }
         break;
       }
+      case NetworkBootTarget::BOOKORBIT_COLLECTION_SYNC:
+        launched = startBookOrbitCollectionSync(/*networkBootReady=*/true, snapshotPayload);
+        break;
       case NetworkBootTarget::KOREADER_AUTH: {
 #if CROSSINK_APP_CAP_KOREADER_SYNC
         const auto mode =

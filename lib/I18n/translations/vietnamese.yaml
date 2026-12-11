@@ -1260,3 +1260,7 @@ STR_SYNC_LOCAL_POSITION_UNAVAILABLE: "Không đọc được vị trí đã lưu
 STR_SYNC_REMOTE_POSITION_UNAVAILABLE: "Không tìm thấy vị trí đồng bộ trong EPUB này. Kiểm tra xem hai thiết bị có cùng ấn bản không."
 STR_SYNC_SD_ERROR: "Không truy cập được dữ liệu đồng bộ trên thẻ SD. Kiểm tra thẻ rồi thử lại."
 STR_SYNC_COULD_NOT_START: "Không chuẩn bị được màn hình đồng bộ. Hãy thử lại."
+STR_BOOKORBIT_SYNC_COLLECTIONS: "BookOrbit: Đồng bộ bộ sưu tập"
+STR_COLLECTION_SYNC_RESULT_FORMAT: "Đã tải %u · đã xóa %u · hoãn %u"
+STR_COLLECTION_SYNC_PROTECTED: "Giữ lại để đọc hoặc đồng bộ"
+STR_COLLECTION_DELETE_ON_REMOVAL: "Xóa sách khi gỡ khỏi bộ sưu tập"
