@@ -837,11 +837,10 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::uploadPageStats(const std::strin
 #endif
 }
 
-BookOrbitSyncClient::Error BookOrbitSyncClient::matchCheck(const std::string& deviceModel, const MatchQuery* queries,
-                                                           const size_t count,
-                                                           void (*visit)(const char* hash, int64_t bookId,
-                                                                         int64_t bookFileId, void* context),
-                                                           void* context, char* outLibraryVersion) {
+BookOrbitSyncClient::Error BookOrbitSyncClient::matchCheck(
+    const std::string& deviceModel, const MatchQuery* queries, const size_t count,
+    void (*visit)(const char* hash, int64_t bookId, int64_t bookFileId, bool positionCompatible, void* context),
+    void* context, char* outLibraryVersion) {
   outLibraryVersion[0] = '\0';
   lastHttpCode = 0;
   lastTransportError = 0;
@@ -912,7 +911,9 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::matchCheck(const std::string& de
   if (httpCode < 200 || httpCode >= 300) return SERVER_ERROR;
 
   JsonDocument filter;
-  bookOrbitSetFilter(filter, R"({"matches":[{"hash":true,"bookId":true,"bookFileId":true}],"libraryVersion":true})");
+  bookOrbitSetFilter(
+      filter,
+      R"({"matches":[{"hash":true,"bookId":true,"bookFileId":true,"positionCompatible":true}],"libraryVersion":true})");
   JsonDocument doc;
   if (deserializeJson(doc, response, DeserializationOption::Filter(filter)) != DeserializationError::Ok) {
     LOG_ERR("BookOrbit", "Failed to parse match check response");
@@ -922,7 +923,8 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::matchCheck(const std::string& de
     const char* hash = match["hash"] | "";
     const int64_t bookId = match["bookId"] | static_cast<int64_t>(0);
     const int64_t bookFileId = match["bookFileId"] | static_cast<int64_t>(0);
-    if (bookId != 0 && hash[0] != '\0' && visit != nullptr) visit(hash, bookId, bookFileId, context);
+    if (bookId != 0 && hash[0] != '\0' && visit != nullptr)
+      visit(hash, bookId, bookFileId, match["positionCompatible"] | true, context);
   }
   snprintf(outLibraryVersion, LIBRARY_VERSION_SIZE, "%s", doc["libraryVersion"] | "");
   return OK;

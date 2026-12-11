@@ -13,7 +13,9 @@
 #include <cstdio>
 #include <cstring>
 
+#include "BookOrbitCollectionPage.h"
 #include "BookOrbitCredentialStore.h"
+#include "BookOrbitHomeShelfSource.h"
 #include "BookOrbitHomeStore.h"
 #include "BookOrbitJsonFilter.h"
 #include "BookOrbitSyncClient.h"
@@ -23,6 +25,12 @@
 bool BookOrbitCatalogClient::lastFetchBadResponse = false;
 
 namespace {
+void readCatalogDelivery(JsonObjectConst file, BookOrbitCatalogFile& out) {
+  out.devicePath = file["devicePath"] | "";
+  out.contentVersion = file["contentVersion"] | "";
+  out.fileHash = file["fileHash"] | "";
+}
+
 // Classify a response body that failed to parse as JSON, for actionable logs.
 const char* classifyBody(const char* body, size_t len) {
   size_t i = 0;
@@ -521,7 +529,7 @@ bool BookOrbitCatalogClient::fetchBooks(const BookOrbitBookQuery& query, const i
 }
 
 bool BookOrbitCatalogClient::fetchSectionEntries(const std::string& sectionId, const int page,
-                                                 BookOrbitFacetPage& outPage) {
+                                                 BookOrbitFacetPage& outPage, const bool verifySection) {
   outPage = BookOrbitFacetPage{};
   if (!BOOKORBIT_STORE.hasCredentials()) return false;
 
@@ -531,11 +539,16 @@ bool BookOrbitCatalogClient::fetchSectionEntries(const std::string& sectionId, c
   }
 
   JsonDocument filter;
-  bookOrbitSetFilter(filter,
-                     R"({"page":true,"hasNext":true,"items":[{"id":true,"title":true,"count":true,"seriesId":true}]})");
+  bookOrbitSetFilter(
+      filter,
+      R"({"section":true,"page":true,"hasNext":true,"items":[{"id":true,"title":true,"count":true,"seriesId":true}]})");
   JsonDocument doc;
   if (!fetchJson(url, filter, doc)) return false;
 
+  if (verifySection &&
+      (doc["section"] != sectionId.c_str() || !doc["items"].is<JsonArray>() ||
+       (!doc["page"].isNull() && doc["page"] != page) || (!doc["hasNext"].isNull() && !doc["hasNext"].is<bool>())))
+    return false;
   outPage.page = doc["page"] | page;
   outPage.hasNext = doc["hasNext"] | false;
 
@@ -558,7 +571,7 @@ bool BookOrbitCatalogClient::fetchSectionEntries(const std::string& sectionId, c
   return true;
 }
 
-bool BookOrbitCatalogClient::fetchBookDetail(const int64_t bookId, BookOrbitBookDetail& outDetail) {
+bool BookOrbitCatalogClient::fetchBookDetail(const int64_t bookId, BookOrbitBookDetail& outDetail, const bool requireId) {
   outDetail = BookOrbitBookDetail{};
   if (!BOOKORBIT_STORE.hasCredentials()) return false;
 
@@ -570,11 +583,11 @@ bool BookOrbitCatalogClient::fetchBookDetail(const int64_t bookId, BookOrbitBook
   JsonDocument filter;
   bookOrbitSetFilter(filter,
                      R"({"id":true,"title":true,"authors":true,"files":[{"id":true,"format":true,"sizeBytes":true,)"
-                     R"("devicePath":true,"downloadVariant":true}]})");
+                     R"("devicePath":true,"downloadVariant":true,"fileHash":true,"contentVersion":true}]})");
   JsonDocument doc;
   if (!fetchJson(url, filter, doc)) return false;
 
-  outDetail.id = doc["id"] | bookId;
+  outDetail.id = doc["id"] | (requireId ? 0LL : bookId);
   outDetail.title = std::string(doc["title"] | "");
   JsonArrayConst authors = doc["authors"].as<JsonArrayConst>();
   if (!authors.isNull() && authors.size() > 0) {
@@ -587,8 +600,7 @@ bool BookOrbitCatalogClient::fetchBookDetail(const int64_t bookId, BookOrbitBook
     entry.id = file["id"] | 0;
     entry.format = std::string(file["format"] | "");
     entry.sizeBytes = file["sizeBytes"] | 0;
-    entry.devicePath = std::string(file["devicePath"] | "");
-    // The download request carries it as is: only the values the server's query accepts.
+    readCatalogDelivery(file, entry);
     const std::string_view variant = file["downloadVariant"] | "";
     if (variant == "original" || variant == "audioless_epub") entry.downloadVariant = variant;
     outDetail.files.push_back(std::move(entry));
@@ -615,4 +627,88 @@ HttpDownloader::DownloadError BookOrbitCatalogClient::downloadFile(const int64_t
   // credentials, and mbedTLS cannot complete the handshake on this hardware.
   options.transport = HttpDownloader::Transport::WOLFSSL;
   return HttpDownloader::downloadToFile(url, destPath, std::move(progress), cancelFlag, "", "", std::move(options));
+}
+
+bool BookOrbitCatalogClient::hasCollectionManifest(bool& supported) {
+  supported = false;
+  JsonDocument filter, doc;
+  filter["capabilities"] = true;
+  if (!fetchJson(BOOKORBIT_STORE.getBaseUrl() + "/plugin/version", filter, doc)) {
+    return HttpDownloader::lastHttpStatus == 404;
+  }
+  for (JsonVariantConst capability : doc["capabilities"].as<JsonArrayConst>()) {
+    if (capability == "catalogBulkManifest") supported = true;
+  }
+  return true;
+}
+
+bool BookOrbitCatalogClient::visitCollection(const BookOrbitHomeShelfSource& source, const bool manifest,
+                                            const int64_t onlyBook, CollectionVisitor visit, void* context) {
+  constexpr int size = 12;
+  const char* filterKey = source.kind == BookOrbitHomeShelfKind::COLLECTION ? "&collectionId=" : "&smartScopeId=";
+  const std::string params = filterKey + urlEncode(source.id) + (onlyBook ? "&ids=" + std::to_string(onlyBook) : "");
+  const std::string base = BOOKORBIT_STORE.getBaseUrl() + "/plugin/catalog/" + (manifest ? "manifest" : "books") +
+                           "?format=epub&size=" + std::to_string(size) + params;
+  std::string cursor, version;
+  int64_t lastId = 0;
+  BookOrbitCollectionPage sequence;
+  for (int page = 1;; ++page) {
+    JsonDocument filter, doc;
+    bookOrbitSetFilter(filter, R"({"page":true,"size":true,"total":true,"hasNext":true,"restartRequired":true,)"
+                               R"("nextCursor":true,"manifestVersion":true,"items":[{"id":true}]})");
+    if (manifest) {
+      auto item = filter["items"][0];
+      item["title"] = true;
+      item["authors"] = true;
+      auto file = item["files"][0];
+      for (const char* key : {"id", "format", "devicePath", "downloadVariant", "fileHash", "contentVersion"})
+        file[key] = true;
+    }
+    const auto url = base + (manifest ? std::string("&deviceId=") + BookOrbitSyncClient::deviceId() +
+                                            (cursor.empty() ? "" : "&cursor=" + urlEncode(cursor))
+                                      : "&page=" + std::to_string(page));
+    if (!fetchJson(url, filter, doc) || !doc["items"].is<JsonArray>()) return false;
+    const auto items = doc["items"].as<JsonArrayConst>();
+    if (manifest) {
+      if (!doc["hasNext"].is<bool>() || !doc["restartRequired"].is<bool>() || doc["restartRequired"].as<bool>() ||
+          !doc["manifestVersion"].is<const char*>() || items.size() > size)
+        return false;
+      const std::string nextVersion = doc["manifestVersion"].as<const char*>();
+      if (nextVersion.empty() || (page > 1 && version != nextVersion)) return false;
+      version = nextVersion;
+    } else if (!doc["page"].is<int>() || !doc["size"].is<int>() || !doc["total"].is<int>() ||
+               doc["size"].as<int>() > size || !sequence.accept(doc["page"], doc["size"], doc["total"], items.size()) ||
+               (!doc["hasNext"].isNull() &&
+                (!doc["hasNext"].is<bool>() || doc["hasNext"].as<bool>() == sequence.complete()))) {
+      return false;
+    }
+    for (JsonObjectConst item : items) {
+      BookOrbitBookDetail detail;
+      detail.id = item["id"] | 0LL;
+      if (detail.id <= 0 || (onlyBook && detail.id != onlyBook) || (manifest && detail.id <= lastId)) return false;
+      lastId = detail.id;
+      BookOrbitCatalogFile file;
+      if (manifest) {
+        detail.title = item["title"] | "";
+        detail.author = item["authors"][0] | "";
+        for (JsonObjectConst f : item["files"].as<JsonArrayConst>()) {
+          if (f["format"] != "epub") continue;
+          file.id = f["id"] | 0LL;
+          readCatalogDelivery(f, file);
+          file.downloadVariant = f["downloadVariant"] | "";
+          break;
+        }
+        if (file.id <= 0) return false;
+      }
+      if (!visit(detail, file, context)) return false;
+    }
+    if (!manifest) {
+      if (sequence.complete()) return true;
+    } else {
+      if (!doc["hasNext"].as<bool>()) return doc["nextCursor"].isNull();
+      const std::string next = doc["nextCursor"] | "";
+      if (items.size() == 0 || next.empty() || next == cursor) return false;
+      cursor = next;
+    }
+  }
 }

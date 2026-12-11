@@ -260,6 +260,7 @@ bool BookOrbitHighlightSync::exchangeKeys() {
     // The body holds the whole key set at once. Without it this sync still brings the server's
     // changes down and sends what is new; only deletions made here wait for a sync with room.
     LOG_ERR("BookOrbit", "No heap for a %u-key exchange; exchanging without the key set", (unsigned)keys.count);
+    pendingKeysComplete = false;
     const BookOrbitAnnotationKeys withoutKeys{nullptr, 0, false, pendingAnnotationSidecar};
     result = BookOrbitSyncClient::exchangeAnnotations(documentHash, SETTINGS.getEffectiveDeviceName(), withoutKeys,
                                                       nullptr, 0, unmatched, &incomingAnnotations, &morePending,

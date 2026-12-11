@@ -75,6 +75,13 @@ bool isAlreadyAt(const std::string& path, const BookOrbitCatalogFile& file);
 // ("Sprawl/<book>.epub"), every folder it asks for. False, logged, when the card refuses.
 bool makeFolders(const std::string& path);
 
+// Optional collection-sync checks, repeated on the staged download just before publication.
+// An empty local hash requires a vacant destination. Some deliveries have no catalog hash.
+struct ExpectedCopy {
+  const char* localHash;
+  const char* deliveryHash;
+};
+
 /**
  * Downloads the file to finalPath, staged in the private transfer directory and only put in
  * place once it opens as an EPUB. variant is the file's downloadVariant: with it, an attempt
@@ -87,6 +94,7 @@ bool makeFolders(const std::string& path);
  * book's at most, as starting another drops them. A cancel or a full card removes them.
  */
 HttpDownloader::DownloadError transfer(int64_t bookId, int64_t fileId, const std::string& variant,
-                                       const std::string& finalPath, Reporter& reporter);
+                                       const std::string& finalPath, Reporter& reporter,
+                                       const ExpectedCopy* expected = nullptr);
 
 }  // namespace BookOrbitCatalogDownload

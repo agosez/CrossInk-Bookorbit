@@ -48,6 +48,7 @@ class BookOrbitHighlightSync {
   // It knows the book, but only by an older hash of its file (positionIncompatible): it takes
   // none of this copy's highlights until the copy is the library's.
   bool documentIncompatible() const { return incompatibleDocument; }
+  bool localChangesSent() const { return pendingKeysComplete && annotationsSent == annotationsToSend; }
   uint16_t sent() const { return annotationsSent; }
   uint16_t added() const { return annotationsAdded; }
   uint16_t removed() const { return annotationsRemoved; }

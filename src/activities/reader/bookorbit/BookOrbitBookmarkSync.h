@@ -35,6 +35,7 @@ class BookOrbitBookmarkSync {
   // placeReceivedBookmark): no RenderLock may be held by the caller.
   void applyIncoming(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer);
 
+  bool localChangesSent() const { return allLocalChangesSent; }
   uint16_t sent() const { return bookmarksSent; }
   uint16_t added() const { return bookmarksAdded; }
   uint16_t removed() const { return bookmarksRemoved; }
@@ -54,6 +55,7 @@ class BookOrbitBookmarkSync {
   bool bookmarkStoreUnmarked = false;
   // See BookOrbitBookmarkStore::isFirstVersion(). The store moves on after this exchange; when it
   // has been through one before, this exchange first asks the server for every bookmark again.
+  bool allLocalChangesSent = false;
   bool firstVersionStore = false;
   bool recoveringReceived = false;
   std::vector<BookOrbitIncomingBookmark> incomingBookmarks;
