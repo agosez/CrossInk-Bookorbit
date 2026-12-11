@@ -134,7 +134,7 @@ bool collectAnnotationBatch(const std::vector<BookOrbitAnnotationRecord>& record
 }
 }  // namespace
 
-void BookOrbitHighlightSync::prepare(const bool serverAcceptsSidecar) {
+bool BookOrbitHighlightSync::prepare(const bool serverAcceptsSidecar) {
   pendingAnnotations.clear();
   pendingAnnotationWatermark = 0;
   annotationsToSend = 0;
@@ -154,7 +154,7 @@ void BookOrbitHighlightSync::prepare(const bool serverAcceptsSidecar) {
   // before returning: only the small batch stays resident beside the open TLS session.
   if (!CLIPPINGS.loadForBookOrbitSync(epubPath, 0)) {
     LOG_ERR("BookOrbit", "Could not read clippings; highlights will not sync");
-    return;
+    return false;
   }
   const size_t localClippingCount = CLIPPINGS.clippingCount();
 
@@ -221,14 +221,17 @@ void BookOrbitHighlightSync::prepare(const bool serverAcceptsSidecar) {
   const bool everyClippingHasAPosition = records.size() + orphansWithoutPosition >= localClippingCount;
   const bool keySetFits =
       ESP.getMaxAllocHeap() >= records.size() * sizeof(BookOrbitAnnotationKey) + KEY_SET_HEAP_MARGIN;
+  bool complete = true;
   if (!syncedHereBefore) {
     LOG_INF("BookOrbit", "No highlight sync history for this book; deletions will not propagate this sync");
   } else if (everyClippingHasAPosition && keySetFits) {
     pendingKeysComplete = BookOrbitKeySet::build(records, pendingAnnotationKeys);
+    complete = pendingKeysComplete;
   } else if (!everyClippingHasAPosition) {
     LOG_INF("BookOrbit", "%u of %u highlights carry a position; deletions will not propagate yet",
             (unsigned)records.size(), (unsigned)localClippingCount);
   } else {
+    complete = false;
     LOG_ERR("BookOrbit", "No heap for a key set of %u highlights (free=%u maxAlloc=%u); deletions will not propagate",
             (unsigned)records.size(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   }
@@ -243,9 +246,10 @@ void BookOrbitHighlightSync::prepare(const bool serverAcceptsSidecar) {
   LOG_INF("BookOrbit", "%u highlight(s) to send, %u key(s) (watermark=%lu, sidecar=%d)", (unsigned)annotationsToSend,
           (unsigned)pendingAnnotationKeys.size(), static_cast<unsigned long>(watermark),
           static_cast<int>(pendingAnnotationSidecar));
+  return complete;
 }
 
-bool BookOrbitHighlightSync::exchangeKeys() {
+BookOrbitExchangeResult BookOrbitHighlightSync::exchangeKeys() {
   // Deliberately not skipped when there is nothing to say. This request is the only thing that
   // brings the server's own highlight changes down, so skipping it would mean a device that has
   // said everything it has to say never hears anything back.
@@ -256,26 +260,27 @@ bool BookOrbitHighlightSync::exchangeKeys() {
   BookOrbitSyncClient::Error result = BookOrbitSyncClient::exchangeAnnotations(
       documentHash, SETTINGS.getEffectiveDeviceName(), keys, nullptr, 0, unmatched, &incomingAnnotations, &morePending,
       nullptr, &incomingOffered, &annotationsDeletedOnServer);
+  bool complete = true;
   if (result == BookOrbitSyncClient::LOW_MEMORY && keys.count > 0) {
     // The body holds the whole key set at once. Without it this sync still brings the server's
     // changes down and sends what is new; only deletions made here wait for a sync with room.
     LOG_ERR("BookOrbit", "No heap for a %u-key exchange; exchanging without the key set", (unsigned)keys.count);
+    complete = false;
     const BookOrbitAnnotationKeys withoutKeys{nullptr, 0, false, pendingAnnotationSidecar};
     result = BookOrbitSyncClient::exchangeAnnotations(documentHash, SETTINGS.getEffectiveDeviceName(), withoutKeys,
                                                       nullptr, 0, unmatched, &incomingAnnotations, &morePending,
                                                       nullptr, &incomingOffered, &annotationsDeletedOnServer);
   }
-  incompatibleDocument = BookOrbitSyncClient::lastPositionIncompatible;
+  const bool incompatibleDocument = BookOrbitSyncClient::lastPositionIncompatible;
   LOG_INF("BookOrbit",
           "Highlight exchange result=%d (http=%d, unmatched=%d, incompatible=%d, keys=%u, deleted on server=%lu)",
           static_cast<int>(result), BookOrbitSyncClient::lastHttpCode, unmatched ? 1 : 0, incompatibleDocument ? 1 : 0,
           (unsigned)keys.count, static_cast<unsigned long>(annotationsDeletedOnServer));
-  // The sweep's booksMatched: an incompatible copy's book is one the server knows.
-  unmatchedDocument = unmatched && !incompatibleDocument;
   // The key set goes out with the first request only.
   pendingAnnotationKeys.clear();
   pendingAnnotationKeys.shrink_to_fit();
-  if (result != BookOrbitSyncClient::OK || unmatched) return false;  // retried on the next sync
+  if (result != BookOrbitSyncClient::OK) return {BookOrbitMatch::Unknown, false};
+  if (unmatched) return BookOrbitExchangeResult::rejected(incompatibleDocument);
 
   if (annotationStoreUnmarked) BookOrbitAnnotationStore::markExchanged(BookContentId::bookStateDir(epubPath));
 
@@ -295,16 +300,19 @@ bool BookOrbitHighlightSync::exchangeKeys() {
                                                  roundUnmatched, &incomingAnnotations, &morePending, nullptr,
                                                  &incomingOffered) != BookOrbitSyncClient::OK ||
         roundUnmatched) {
+      if (roundUnmatched) return BookOrbitExchangeResult::rejected(BookOrbitSyncClient::lastPositionIncompatible);
+      complete = false;
       break;
     }
     LOG_INF("BookOrbit", "Pulled again: %u change(s) total", (unsigned)incomingAnnotations.size());
   }
   incomingMorePending = morePending;
-  return true;
+  return {BookOrbitMatch::Matched, complete};
 }
 
-void BookOrbitHighlightSync::sendBacklog(BookOrbitSyncReporter& reporter) {
-  if (annotationsToSend == 0) return;
+BookOrbitExchangeResult BookOrbitHighlightSync::sendBacklog(BookOrbitSyncReporter& reporter) {
+  BookOrbitExchangeResult outcome{BookOrbitMatch::Matched, true};
+  if (annotationsToSend == 0) return outcome;
   reporter.beginPhase(tr(STR_SENDING_HIGHLIGHTS), annotationsToSend);
 
   // One batch per request on the session already open, as the reading stats are drained: a
@@ -313,16 +321,25 @@ void BookOrbitHighlightSync::sendBacklog(BookOrbitSyncReporter& reporter) {
   const std::string stateDir = BookContentId::bookStateDir(epubPath);
   const BookOrbitAnnotationKeys noKeys{nullptr, 0, false};
   uint32_t sentUpTo = annotationWatermark;
-  bool more = true;
-  while (more) {
-    if (reporter.wakeRequested()) break;
-    more = prepareNextAnnotationBatch(sentUpTo);
+  auto batch = UploadBatch::More;
+  while (batch == UploadBatch::More) {
+    if (reporter.wakeRequested()) {
+      outcome.complete = false;
+      break;
+    }
+    batch = prepareNextAnnotationBatch(sentUpTo);
+    if (batch == UploadBatch::Failed) {
+      outcome.complete = false;
+      break;
+    }
     if (pendingAnnotations.empty()) break;
     bool unmatched = false;
     const BookOrbitSyncClient::Error result =
         BookOrbitSyncClient::exchangeAnnotations(documentHash, SETTINGS.getEffectiveDeviceName(), noKeys,
                                                  pendingAnnotations.data(), pendingAnnotations.size(), unmatched);
     if (result != BookOrbitSyncClient::OK || unmatched) {
+      outcome = unmatched ? BookOrbitExchangeResult::rejected(BookOrbitSyncClient::lastPositionIncompatible)
+                          : BookOrbitExchangeResult{BookOrbitMatch::Matched, false};
       LOG_ERR("BookOrbit", "Highlight batch failed (result=%d, http=%d); the rest follows on the next sync",
               static_cast<int>(result), BookOrbitSyncClient::lastHttpCode);
       break;
@@ -332,6 +349,7 @@ void BookOrbitHighlightSync::sendBacklog(BookOrbitSyncReporter& reporter) {
             (unsigned)annotationsToSend);
     reporter.reportProgress(annotationsSent, annotationsToSend);
     if (!BookOrbitAnnotationStore::advanceWatermark(stateDir, pendingAnnotationWatermark)) {
+      outcome.complete = false;
       LOG_ERR("BookOrbit", "Highlights uploaded but the watermark did not advance; they will be re-sent");
       break;
     }
@@ -340,9 +358,10 @@ void BookOrbitHighlightSync::sendBacklog(BookOrbitSyncReporter& reporter) {
   pendingAnnotations.clear();
   pendingAnnotations.shrink_to_fit();
   reporter.endPhase();
+  return outcome;
 }
 
-bool BookOrbitHighlightSync::prepareNextAnnotationBatch(const uint32_t watermark) {
+BookOrbitHighlightSync::UploadBatch BookOrbitHighlightSync::prepareNextAnnotationBatch(const uint32_t watermark) {
   pendingAnnotations.clear();
   pendingAnnotationWatermark = 0;
 
@@ -353,19 +372,20 @@ bool BookOrbitHighlightSync::prepareNextAnnotationBatch(const uint32_t watermark
   std::vector<BookOrbitAnnotationRecord> records;
   if (!BookOrbitAnnotationStore::readAll(stateDir, records)) {
     LOG_ERR("BookOrbit", "Could not read the highlight store again; the rest follows on the next sync");
-    return false;
+    return UploadBatch::Failed;
   }
   if (!CLIPPINGS.loadForBookOrbitSync(epubPath, 0)) {
     LOG_ERR("BookOrbit", "Could not read clippings; the rest follows on the next sync");
-    return false;
+    return UploadBatch::Failed;
   }
   const bool more = collectAnnotationBatch(records, watermark, pendingAnnotations, pendingAnnotationWatermark);
   CLIPPINGS.unload();
-  return more;
+  return more ? UploadBatch::More : UploadBatch::Last;
 }
 
-void BookOrbitHighlightSync::drainIncoming(const Epub& epub, BookOrbitSyncReporter& reporter) {
-  if (incomingAnnotations.empty()) return;
+BookOrbitExchangeResult BookOrbitHighlightSync::drainIncoming(const Epub& epub, BookOrbitSyncReporter& reporter) {
+  BookOrbitExchangeResult outcome{BookOrbitMatch::Matched, true};
+  if (incomingAnnotations.empty()) return outcome;
   // The total is what the server offers, which understates a backlog longer than its page: it
   // is corrected by each pull.
   size_t landed = 0;
@@ -380,7 +400,9 @@ void BookOrbitHighlightSync::drainIncoming(const Epub& epub, BookOrbitSyncReport
   for (size_t round = 0; round < MAX_INCOMING_ROUNDS && !incomingAnnotations.empty(); round++) {
     const size_t setAsideBefore = unplacedAnnotationIds.size();
     size_t roundLanded = 0;
-    if (!applyIncomingAnnotations(epub, roundLanded)) break;
+    const auto result = applyIncomingAnnotations(epub, roundLanded);
+    if (result != ApplyResult::Complete) outcome.complete = false;
+    if (result == ApplyResult::Failed) break;
     landed += roundLanded;
     reporter.reportProgress(landed, std::max(total, landed));
     // Nothing landed and nothing set aside: the next pull would offer this very batch again.
@@ -393,6 +415,8 @@ void BookOrbitHighlightSync::drainIncoming(const Epub& epub, BookOrbitSyncReport
                                                  unmatched, &incomingAnnotations, &more, &unplacedAnnotationIds,
                                                  &offered) != BookOrbitSyncClient::OK ||
         unmatched) {
+      outcome.complete = false;
+      if (unmatched) outcome = BookOrbitExchangeResult::rejected(BookOrbitSyncClient::lastPositionIncompatible);
       LOG_ERR("BookOrbit", "Highlight pull failed (http=%d); the rest arrives next sync",
               BookOrbitSyncClient::lastHttpCode);
       break;
@@ -401,15 +425,18 @@ void BookOrbitHighlightSync::drainIncoming(const Epub& epub, BookOrbitSyncReport
     more = more || offered > incomingAnnotations.size();
   }
   if (!incomingAnnotations.empty()) {
+    outcome.complete = false;
     LOG_INF("BookOrbit", "%u server highlight change(s) left for the next sync", (unsigned)incomingAnnotations.size());
     incomingAnnotations.clear();
   }
   reporter.endPhase();
+  return outcome;
 }
 
-bool BookOrbitHighlightSync::applyIncomingAnnotations(const Epub& epub, size_t& outLanded) {
+BookOrbitHighlightSync::ApplyResult BookOrbitHighlightSync::applyIncomingAnnotations(const Epub& epub,
+                                                                                     size_t& outLanded) {
   outLanded = 0;
-  if (incomingAnnotations.empty()) return true;
+  if (incomingAnnotations.empty()) return ApplyResult::Complete;
 
   // This loads the clipping store (~20KB) beside the open TLS session; if that load fails on a
   // tight heap the highlights stay pending for the next sync -- a clean retry, where closing the
@@ -422,7 +449,7 @@ bool BookOrbitHighlightSync::applyIncomingAnnotations(const Epub& epub, size_t& 
                                         [](const BookOrbitIncomingAnnotation& incoming) { return !incoming.deleted; }));
   if (!CLIPPINGS.loadForBookOrbitSync(epubPath, additions)) {
     LOG_ERR("BookOrbit", "Could not open clippings; server-side highlights stay pending");
-    return false;
+    return ApplyResult::Failed;
   }
 
   const std::string stateDir = BookContentId::bookStateDir(epubPath);
@@ -433,6 +460,7 @@ bool BookOrbitHighlightSync::applyIncomingAnnotations(const Epub& epub, size_t& 
   std::vector<BookOrbitAnnotationRecord> received;
   received.reserve(additions);
 
+  auto result = ApplyResult::Complete;
   bool storeChanged = false;
   size_t addedCount = 0;
   size_t removedCount = 0;
@@ -490,6 +518,7 @@ bool BookOrbitHighlightSync::applyIncomingAnnotations(const Epub& epub, size_t& 
     uint16_t paragraphHint = UINT16_MAX;
     if (!ProgressMapper::parseXPointerLocation(incoming.pos0, spineIndex, paragraphHint) || spineIndex < 0 ||
         spineIndex >= epub.getSpineItemsCount()) {
+      result = ApplyResult::Partial;
       LOG_ERR("BookOrbit", "Cannot place server annotation %lu from %s", static_cast<unsigned long>(incoming.serverId),
               incoming.pos0.c_str());
       unplacedAnnotationIds.push_back(incoming.serverId);
@@ -503,6 +532,7 @@ bool BookOrbitHighlightSync::applyIncomingAnnotations(const Epub& epub, size_t& 
     // read out of it is a sibling index, not the count CrossInk assigns. The text is the only
     // identity both sides agree on, and it is also what the reader draws from.
     if (incoming.text.empty()) {
+      result = ApplyResult::Partial;
       unplacedAnnotationIds.push_back(incoming.serverId);
       continue;
     }
@@ -574,6 +604,7 @@ bool BookOrbitHighlightSync::applyIncomingAnnotations(const Epub& epub, size_t& 
                                                  /*sourceStart=*/UINT32_MAX, /*sourceEnd=*/UINT32_MAX,
                                                  freeClippingTimestamp(spine, paragraphHint));
     if (addResult != ClippingStore::AddResult::Added) {
+      result = ApplyResult::Partial;
       LOG_ERR("BookOrbit", "Could not store server annotation %lu (result=%d)",
               static_cast<unsigned long>(incoming.serverId), static_cast<int>(addResult));
       unplacedAnnotationIds.push_back(incoming.serverId);
@@ -594,6 +625,7 @@ bool BookOrbitHighlightSync::applyIncomingAnnotations(const Epub& epub, size_t& 
       // sync and never report its deletion.
       if (!bookOrbitParseDatetime(incoming.datetime, record.identityEpoch)) {
         record.identityEpoch = stored->timestamp;
+        result = ApplyResult::Partial;
         LOG_ERR("BookOrbit", "Server datetime \"%s\" unreadable; this highlight may be re-offered", incoming.datetime);
       }
       record.spineIndex = spine;
@@ -611,10 +643,11 @@ bool BookOrbitHighlightSync::applyIncomingAnnotations(const Epub& epub, size_t& 
   if (storeChanged && !CLIPPINGS.saveToFile()) {
     LOG_ERR("BookOrbit", "Failed to save received highlights");
     CLIPPINGS.unload();
-    return false;  // nothing acknowledged: the server keeps them and the next sync retries
+    return ApplyResult::Failed;  // nothing acknowledged: the server keeps them and the next sync retries
   }
   CLIPPINGS.unload();
   if (!received.empty() && !BookOrbitAnnotationStore::putAll(stateDir, received)) {
+    result = ApplyResult::Partial;
     LOG_ERR("BookOrbit", "Could not record the position of every received highlight");
   }
   // A store this apply just started holds exactly what the exchange delivered, so it counts as
@@ -633,15 +666,15 @@ bool BookOrbitHighlightSync::applyIncomingAnnotations(const Epub& epub, size_t& 
           (unsigned)appliedIds.size(), (unsigned)addedCount, (unsigned)deletedIds.size(), (unsigned)removedCount,
           (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   incomingAnnotations.clear();
-  if (appliedIds.empty() && deletedIds.empty()) return true;
+  if (appliedIds.empty() && deletedIds.empty()) return result;
   // Rides the sync's session: a nested Session would replace the shared client and close the
   // connection the activity is keeping alive for the progress upload.
   if (BookOrbitSyncClient::ackAnnotations(documentHash, SETTINGS.getEffectiveDeviceName(), appliedIds, deletedIds) !=
       BookOrbitSyncClient::OK) {
     LOG_ERR("BookOrbit", "Acknowledgment failed (http=%d); the server offers these again next sync",
             BookOrbitSyncClient::lastHttpCode);
-    return false;
+    return ApplyResult::Failed;
   }
   outLanded = appliedIds.size() + deletedIds.size();
-  return true;
+  return result;
 }

@@ -3,13 +3,13 @@
 #include <Arduino.h>
 #include <FilePublication.h>
 #include <HalStorage.h>
+#include <KOReaderDocumentId.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <ZipFile.h>
+#include <strings.h>
 
-#include <algorithm>
-#include <cctype>
 #include <utility>
 
 #include "AppVersion.h"
@@ -116,16 +116,11 @@ void findOnDevice(const std::vector<BookOrbitCatalogBook>& books, std::string* o
   }
 }
 
-bool findEpubFile(const BookOrbitBookDetail& detail, BookOrbitCatalogFile& outFile) {
+const BookOrbitCatalogFile* findEpubFile(const BookOrbitBookDetail& detail, const int64_t fileId) {
   for (const auto& file : detail.files) {
-    std::string format = file.format;
-    std::transform(format.begin(), format.end(), format.begin(), [](unsigned char c) { return std::tolower(c); });
-    if (format == "epub") {
-      outFile = file;
-      return true;
-    }
+    if (file.id > 0 && (!fileId || file.id == fileId) && strcasecmp(file.format.c_str(), "epub") == 0) return &file;
   }
-  return false;
+  return nullptr;
 }
 
 std::string destination(const BookOrbitBookDetail& detail, const BookOrbitCatalogFile& file) {
@@ -152,7 +147,7 @@ bool makeFolders(const std::string& path) {
 }
 
 HttpDownloader::DownloadError transfer(const int64_t bookId, const int64_t fileId, const std::string& variant,
-                                       const std::string& finalPath, Reporter& reporter) {
+                                       const std::string& finalPath, Reporter& reporter, ExpectedCopy* expected) {
   // The heap the TLS session starts from: what tells a fragmented session from a
   // clean download boot in a field log. The version says which build wrote that log.
   LOG_INF("BookOrbit", "Downloading file %lld -> %s (free=%u maxAlloc=%u, firmware %s)", static_cast<long long>(fileId),
@@ -201,6 +196,16 @@ HttpDownloader::DownloadError transfer(const int64_t bookId, const int64_t fileI
     size_t size = 0;
     return zip.getInflatedFileSize("META-INF/container.xml", &size) && size > 0;
   };
+
+  // Recheck the destination before publishing the download in case the local copy changed during transfer.
+  if (expected) {
+    downloadOptions.validationContext = expected;
+    downloadOptions.validateWithContext = [](const std::string& staged, void* context) {
+      const auto& copy = *static_cast<const ExpectedCopy*>(context);
+      return (copy.deliveryHash.empty() || KOReaderDocumentId::calculate(staged) == copy.deliveryHash) &&
+             KOReaderDocumentId::calculate(copy.path) == copy.localHash;
+    };
+  }
 
   std::string stagedPath;
   if (!FilePublication::stagePath(finalPath, STAGED_DOWNLOAD_KIND, stagedPath)) stagedPath.clear();

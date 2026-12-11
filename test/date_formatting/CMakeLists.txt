@@ -7,7 +7,7 @@ set(GENERATED_I18N "${CMAKE_CURRENT_BINARY_DIR}/i18n")
 file(MAKE_DIRECTORY ${GENERATED_I18N})
 execute_process(
   COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/scripts/gen_i18n.py
-          ${REPO_ROOT}/lib/I18n/translations ${GENERATED_I18N}
+          ${REPO_ROOT}/lib/I18n/translations ${GENERATED_I18N} --strip-unused
   WORKING_DIRECTORY ${REPO_ROOT}
   RESULT_VARIABLE I18N_RESULT
   OUTPUT_QUIET

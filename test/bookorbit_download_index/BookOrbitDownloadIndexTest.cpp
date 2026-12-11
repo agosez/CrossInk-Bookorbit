@@ -279,6 +279,7 @@ TEST_F(BookOrbitDownloadIndexTest, ForEachExistingSkipsMissingBooks) {
   BookOrbitDownloadIndex::forEachExisting(
       [](const int64_t bookId, const std::string& path, void* context) {
         static_cast<std::vector<std::pair<int64_t, std::string>>*>(context)->emplace_back(bookId, path);
+        return true;
       },
       &seen);
 

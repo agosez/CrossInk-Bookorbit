@@ -16,7 +16,7 @@
 
 namespace BookOrbitStatsUpload {
 
-size_t uploadQueued(const std::string& epubPath, const std::string& documentHash, BookOrbitSyncReporter& reporter) {
+Result uploadQueued(const std::string& epubPath, const std::string& documentHash, BookOrbitSyncReporter& reporter) {
   const std::string stateDir = BookContentId::bookStateDir(epubPath);
   // The queue is drained one upload batch at a time. Reading it whole cost 16 bytes
   // per event -- 32KB for a full queue -- and held them for the length of the upload,
@@ -25,7 +25,7 @@ size_t uploadQueued(const std::string& epubPath, const std::string& documentHash
   const size_t total = std::min(BookOrbitStatsQueue::queuedCount(stateDir), BookOrbitStatsQueue::MAX_QUEUED_EVENTS);
   if (total == 0) {
     LOG_INF("BookOrbit", "No queued reading stats for this book");
-    return 0;
+    return {0, true};
   }
   LOG_INF("BookOrbit", "Draining %u queued events (era now %u)", (unsigned)total, (unsigned)WallClock::era());
 
@@ -65,10 +65,10 @@ size_t uploadQueued(const std::string& epubPath, const std::string& documentHash
   for (size_t offset = 0; offset < total; offset += BATCH_SIZE) {
     // A long backlog takes a minute; the queue is only cleared once all of it is
     // accepted, so the sleep sync can stop between batches.
-    if (reporter.wakeRequested()) return uploaded;
+    if (reporter.wakeRequested()) return {uploaded, false};
     if (!BookOrbitStatsQueue::readRange(stateDir, offset, BATCH_SIZE, batch)) {
       LOG_ERR("BookOrbit", "Failed to read queued stats at event %u; keeping the queue", (unsigned)offset);
-      return uploaded;
+      return {uploaded, false};
     }
     if (batch.empty()) {
       // The file is shorter than its size implied: a truncated queue. Clearing it
@@ -126,13 +126,13 @@ size_t uploadQueued(const std::string& epubPath, const std::string& documentHash
         // progress sync is unaffected. Updating the server starts buffering fresh.
         LOG_INF("BookOrbit", "Server has no page-stats endpoint (http=%d); discarding queued stats", httpCode);
         BookOrbitStatsQueue::clear(stateDir);
-        return uploaded;
+        return {uploaded, true};
       }
       // Transient failure: keep the whole queue for a later attempt; re-sending an
       // already-accepted batch next time is harmless compared to losing sessions.
       LOG_ERR("BookOrbit", "Stats upload failed after %u/%u events (http=%d)", (unsigned)uploaded, (unsigned)total,
               httpCode);
-      return uploaded;
+      return {uploaded, false};
     }
     uploaded += batch.size();
 
@@ -150,7 +150,7 @@ size_t uploadQueued(const std::string& epubPath, const std::string& documentHash
   }
   LOG_INF("BookOrbit", "Uploaded %u reading-session events", (unsigned)uploaded);
   BookOrbitStatsQueue::clear(stateDir);
-  return uploaded;
+  return {uploaded, true};
 }
 
 }  // namespace BookOrbitStatsUpload

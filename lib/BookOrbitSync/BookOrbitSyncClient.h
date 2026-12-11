@@ -77,10 +77,16 @@ class BookOrbitSyncClient {
    */
   class Session {
    public:
-    Session();
+    // A manual library run polls between requests, including multi-request annotation
+    // exchanges. A broken connection or rejected credentials ends that whole run.
+    explicit Session(bool (*cancelled)() = nullptr);
+    Error interruption() const;
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
+
+   private:
+    bool (*cancelled)();
   };
 
   /**
@@ -138,8 +144,17 @@ class BookOrbitSyncClient {
    * a different token means an unmatched hash may now resolve.
    */
   static Error matchCheck(const std::string& deviceModel, const MatchQuery* queries, size_t count,
-                          void (*visit)(const char* hash, int64_t bookId, int64_t bookFileId, void* context),
+                          void (*visit)(const char* hash, int64_t bookId, int64_t bookFileId, bool positionCompatible,
+                                        void* context),
                           void* context, char* outLibraryVersion);
+
+  struct FileMatch {
+    int64_t bookId = 0;
+    int64_t fileId = 0;
+    bool positionCompatible = false;
+  };
+  // Checks one bare hash without adding the title to Books to Review. bookId is zero for an unknown hash.
+  static Error matchFile(const std::string& deviceModel, const std::string& hash, FileMatch& match);
 
   /**
    * Record a completed sync on the server (POST /plugin/sweeps), the same call BookOrbit's

@@ -12,6 +12,7 @@
  */
 class BookOrbitSyncReporter {
  public:
+  virtual void setStatus(const char* status) = 0;
   // Replaces the status message and starts the bar at 0 of total (0 total = no bar).
   virtual void beginPhase(const char* status, size_t total) = 0;
   virtual void reportProgress(size_t done, size_t total) = 0;

@@ -10,6 +10,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <esp_mac.h>
+#include <strings.h>
 #ifdef SIMULATOR
 // With the SDK HTTP stack (CROSSPOINT_SIM_USE_SDK_HTTP), WiFi.h no longer brings
 // WiFiClient; the SecureHttpClient shim does, as in KOReaderSyncClient.
@@ -477,11 +478,35 @@ int sendBookOrbitRequest(const char* method, const std::string& url, const JsonB
 #endif
 }  // namespace
 
-#ifdef SIMULATOR
-BookOrbitSyncClient::Session::Session() {}
-BookOrbitSyncClient::Session::~Session() {}
-#else
-BookOrbitSyncClient::Session::Session() {
+namespace {
+// Like the shared TLS client, the batch belongs to the foreground sync only.
+const BookOrbitSyncClient::Session* librarySession = nullptr;
+
+BookOrbitSyncClient::Error beginRequest() {
+  if (librarySession) {
+    const auto reason = librarySession->interruption();
+    if (reason != BookOrbitSyncClient::OK) return reason;
+  }
+  BookOrbitSyncClient::lastHttpCode = 0;
+  BookOrbitSyncClient::lastTransportError = 0;
+  return BookOrbitSyncClient::OK;
+}
+}  // namespace
+
+BookOrbitSyncClient::Error BookOrbitSyncClient::Session::interruption() const {
+  if (!cancelled) return OK;
+  if (lastHttpCode == 401 || lastHttpCode == 403) return AUTH_FAILED;
+  if (lastTransportError < 0 && transportFailure() == NETWORK_ERROR) return NETWORK_ERROR;
+  return cancelled() ? NETWORK_ERROR : OK;
+}
+
+BookOrbitSyncClient::Session::Session(bool (*cancelled)()) : cancelled(cancelled) {
+  if (cancelled) {
+    lastHttpCode = 0;
+    lastTransportError = 0;
+    librarySession = this;
+  }
+#ifndef SIMULATOR
   s_sessionHandshakePaid = false;
   s_session = makeUniqueNoThrow<freeink::SecureHttpClient>();
   if (!s_session) {
@@ -490,21 +515,23 @@ BookOrbitSyncClient::Session::Session() {
   }
   configureClient(*s_session, true);
   LOG_DBG("BookOrbit", "Sync session open: requests share one TLS connection");
+#endif
 }
 
 BookOrbitSyncClient::Session::~Session() {
+  librarySession = nullptr;
+#ifndef SIMULATOR
   s_sessionHandshakePaid = false;
   if (s_session) {
     s_session->end();
     s_session.reset();
     LOG_DBG("BookOrbit", "Sync session closed");
   }
-}
 #endif
+}
 
 BookOrbitSyncClient::Error BookOrbitSyncClient::authenticate() {
-  lastHttpCode = 0;
-  lastTransportError = 0;
+  if (const auto reason = beginRequest(); reason != OK) return reason;
   if (!BOOKORBIT_STORE.hasCredentials()) {
     LOG_DBG("BookOrbit", "No credentials configured");
     return NO_CREDENTIALS;
@@ -566,8 +593,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::authenticate() {
 
 BookOrbitSyncClient::Error BookOrbitSyncClient::getProgress(const std::string& documentHash,
                                                             KOReaderProgress& outProgress) {
-  lastHttpCode = 0;
-  lastTransportError = 0;
+  if (const auto reason = beginRequest(); reason != OK) return reason;
   if (!BOOKORBIT_STORE.hasCredentials()) {
     LOG_DBG("BookOrbit", "No credentials configured");
     return NO_CREDENTIALS;
@@ -613,7 +639,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::getProgress(const std::string& d
     }
 
     outProgress.document = documentHash;
-    outProgress.progress = doc["progress"].as<std::string>();
+    outProgress.progress = doc["progress"] | "";
     outProgress.percentage = doc["percentage"].as<float>();
     outProgress.device = doc["device"].as<std::string>();
     outProgress.deviceId = doc["device_id"].as<std::string>();
@@ -649,7 +675,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::getProgress(const std::string& d
     }
 
     outProgress.document = documentHash;
-    outProgress.progress = doc["progress"].as<std::string>();
+    outProgress.progress = doc["progress"] | "";
     outProgress.percentage = doc["percentage"].as<float>();
     outProgress.device = doc["device"].as<std::string>();
     outProgress.deviceId = doc["device_id"].as<std::string>();
@@ -666,8 +692,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::getProgress(const std::string& d
 }
 
 BookOrbitSyncClient::Error BookOrbitSyncClient::updateProgress(const KOReaderProgress& progress) {
-  lastHttpCode = 0;
-  lastTransportError = 0;
+  if (const auto reason = beginRequest(); reason != OK) return reason;
   if (!BOOKORBIT_STORE.hasCredentials()) {
     LOG_DBG("BookOrbit", "No credentials configured");
     return NO_CREDENTIALS;
@@ -744,8 +769,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::updateProgress(const KOReaderPro
 BookOrbitSyncClient::Error BookOrbitSyncClient::uploadPageStats(const std::string& documentHash,
                                                                 const std::string& deviceModel,
                                                                 const BookOrbitStatEvent* events, size_t count) {
-  lastHttpCode = 0;
-  lastTransportError = 0;
+  if (const auto reason = beginRequest(); reason != OK) return reason;
   if (!BOOKORBIT_STORE.hasCredentials()) {
     LOG_DBG("BookOrbit", "No credentials configured");
     return NO_CREDENTIALS;
@@ -837,14 +861,12 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::uploadPageStats(const std::strin
 #endif
 }
 
-BookOrbitSyncClient::Error BookOrbitSyncClient::matchCheck(const std::string& deviceModel, const MatchQuery* queries,
-                                                           const size_t count,
-                                                           void (*visit)(const char* hash, int64_t bookId,
-                                                                         int64_t bookFileId, void* context),
-                                                           void* context, char* outLibraryVersion) {
+BookOrbitSyncClient::Error BookOrbitSyncClient::matchCheck(
+    const std::string& deviceModel, const MatchQuery* queries, const size_t count,
+    void (*visit)(const char* hash, int64_t bookId, int64_t bookFileId, bool positionCompatible, void* context),
+    void* context, char* outLibraryVersion) {
   outLibraryVersion[0] = '\0';
-  lastHttpCode = 0;
-  lastTransportError = 0;
+  if (const auto reason = beginRequest(); reason != OK) return reason;
   if (!BOOKORBIT_STORE.hasCredentials()) {
     LOG_DBG("BookOrbit", "No credentials configured");
     return NO_CREDENTIALS;
@@ -912,9 +934,12 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::matchCheck(const std::string& de
   if (httpCode < 200 || httpCode >= 300) return SERVER_ERROR;
 
   JsonDocument filter;
-  bookOrbitSetFilter(filter, R"({"matches":[{"hash":true,"bookId":true,"bookFileId":true}],"libraryVersion":true})");
+  bookOrbitSetFilter(
+      filter,
+      R"({"matches":[{"hash":true,"bookId":true,"bookFileId":true,"positionCompatible":true}],"libraryVersion":true})");
   JsonDocument doc;
-  if (deserializeJson(doc, response, DeserializationOption::Filter(filter)) != DeserializationError::Ok) {
+  if (deserializeJson(doc, response, DeserializationOption::Filter(filter)) != DeserializationError::Ok ||
+      !doc["matches"].is<JsonArrayConst>()) {
     LOG_ERR("BookOrbit", "Failed to parse match check response");
     return JSON_ERROR;
   }
@@ -922,18 +947,36 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::matchCheck(const std::string& de
     const char* hash = match["hash"] | "";
     const int64_t bookId = match["bookId"] | static_cast<int64_t>(0);
     const int64_t bookFileId = match["bookFileId"] | static_cast<int64_t>(0);
-    if (bookId != 0 && hash[0] != '\0' && visit != nullptr) visit(hash, bookId, bookFileId, context);
+    if (bookId != 0 && hash[0] != '\0' && visit != nullptr)
+      visit(hash, bookId, bookFileId, match["positionCompatible"] | true, context);
   }
   snprintf(outLibraryVersion, LIBRARY_VERSION_SIZE, "%s", doc["libraryVersion"] | "");
   return OK;
+}
+
+BookOrbitSyncClient::Error BookOrbitSyncClient::matchFile(const std::string& deviceModel, const std::string& hash,
+                                                          FileMatch& match) {
+  match = {};
+  const MatchQuery query{hash.c_str(), nullptr, nullptr};
+  struct Answer {
+    const std::string& hash;
+    FileMatch& match;
+  } answer{hash, match};
+  char version[LIBRARY_VERSION_SIZE];
+  return matchCheck(
+      deviceModel, &query, 1,
+      [](const char* hash, int64_t bookId, int64_t fileId, bool compatible, void* out) {
+        auto& answer = *static_cast<Answer*>(out);
+        if (strcasecmp(answer.hash.c_str(), hash) == 0) answer.match = {bookId, fileId, compatible};
+      },
+      &answer, version);
 }
 
 BookOrbitSyncClient::Error BookOrbitSyncClient::completeSweep(const std::string& deviceModel,
                                                               const uint32_t booksMatched,
                                                               const uint32_t pageStatsUploaded,
                                                               const uint32_t annotationsUpserted) {
-  lastHttpCode = 0;
-  lastTransportError = 0;
+  if (const auto reason = beginRequest(); reason != OK) return reason;
   if (!BOOKORBIT_STORE.hasCredentials()) {
     LOG_DBG("BookOrbit", "No credentials configured");
     return NO_CREDENTIALS;
@@ -1010,8 +1053,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::completeSweep(const std::string&
 
 bool BookOrbitSyncClient::acceptsSidecarState() {
   if (s_sidecarStateAnswer != CapabilityAnswer::Unknown) return s_sidecarStateAnswer == CapabilityAnswer::Yes;
-  lastHttpCode = 0;
-  lastTransportError = 0;
+  if (const auto reason = beginRequest(); reason != OK) return false;
   if (!BOOKORBIT_STORE.hasCredentials()) return false;
 
   const std::string url = BOOKORBIT_STORE.getBaseUrl() + "/plugin/version";
@@ -1325,10 +1367,9 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::exchangeAnnotations(
     const BookOrbitAnnotation* changes, const size_t changeCount, bool& outUnmatched,
     std::vector<BookOrbitIncomingAnnotation>* outIncoming, bool* outMorePending,
     const std::vector<uint32_t>* skipServerIds, size_t* outOffered, uint32_t* outDeviceDeleted) {
-  lastHttpCode = 0;
+  if (const auto reason = beginRequest(); reason != OK) return reason;
   if (outOffered) *outOffered = 0;
   if (outDeviceDeleted) *outDeviceDeleted = 0;
-  lastTransportError = 0;
   lastPositionIncompatible = false;
   outUnmatched = false;
   if (!BOOKORBIT_STORE.hasCredentials()) {
@@ -1469,8 +1510,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::ackAnnotations(const std::string
                                                                const std::string& deviceModel,
                                                                const std::vector<BookOrbitAckEntry>& applied,
                                                                const std::vector<BookOrbitAckEntry>& deleted) {
-  lastHttpCode = 0;
-  lastTransportError = 0;
+  if (const auto reason = beginRequest(); reason != OK) return reason;
   if (!BOOKORBIT_STORE.hasCredentials()) return NO_CREDENTIALS;
   if (applied.empty() && deleted.empty()) return OK;
 
@@ -1543,8 +1583,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::exchangeBookmarks(
     const std::string& documentHash, const std::string& deviceModel, const BookOrbitAnnotationKeys& keys,
     const BookOrbitBookmark* changes, const size_t changeCount, bool& outUnmatched,
     std::vector<BookOrbitIncomingBookmark>* outIncoming, bool* outMorePending) {
-  lastHttpCode = 0;
-  lastTransportError = 0;
+  if (const auto reason = beginRequest(); reason != OK) return reason;
   lastPositionIncompatible = false;
   outUnmatched = false;
   if (!BOOKORBIT_STORE.hasCredentials()) {
@@ -1691,8 +1730,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::ackBookmarks(const std::string& 
                                                              const std::string& deviceModel,
                                                              const std::vector<BookOrbitBookmarkAck>& applied,
                                                              const std::vector<uint32_t>& deletedServerIds) {
-  lastHttpCode = 0;
-  lastTransportError = 0;
+  if (const auto reason = beginRequest(); reason != OK) return reason;
   if (!BOOKORBIT_STORE.hasCredentials()) return NO_CREDENTIALS;
   if (applied.empty() && deletedServerIds.empty()) return OK;
 
