@@ -31,6 +31,8 @@ constexpr unsigned long SCAN_REPAINT_MS = 2000;
 constexpr int PROGRESS_BAR_HEIGHT = 16;
 
 using Result = BookOrbitCollections::Result;
+using Action = BookOrbitCollections::Action;
+
 const char* collectionResultText(Result result) {
   switch (result) {
     case Result::Failed:
@@ -134,7 +136,6 @@ void BookOrbitHomeRefreshActivity::reportProgress(size_t downloaded, size_t tota
 void BookOrbitHomeRefreshActivity::collectionProgress(const char* source, const size_t number, const size_t total,
                                                      const BookOrbitCollections::Action action, const char* title,
                                                      const BookOrbitCollections::BookPosition book) {
-  using Action = BookOrbitCollections::Action;
   // Keep a slow check visible without refreshing e-ink for every already-current book.
   if (action == Action::Checking && collectionAction == action && number == sourceNumber && *title &&
       !collectionDetail.empty() && millis() - collectionPaintedAt < SCAN_REPAINT_MS) return;
@@ -149,21 +150,19 @@ void BookOrbitHomeRefreshActivity::collectionProgress(const char* source, const 
     } else {
       collectionHeading = tr(STR_BOOKORBIT_SYNC_COLLECTIONS);
     }
-    collectionDetail.clear();
+    collectionDetail = action == Action::Removing ? tr(STR_DELETE) : "";
+    if (!collectionDetail.empty()) collectionDetail += " · ";
+    collectionDetail += *title ? title : tr(STR_CHECKING_FOR_UPDATES);
     if (book.current) {
-      // Keep the counter ahead of long titles so it stays visible when the text wraps.
-      snprintf(count, sizeof(count), " %u/%u · ", static_cast<unsigned>(book.current),
+      snprintf(count, sizeof(count), " %u/%u", static_cast<unsigned>(book.current),
                static_cast<unsigned>(book.total));
-      collectionDetail = tr(STR_BOOK);
+      auto& theme = UITheme::getInstance();
+      const int width = theme.getScreenSafeArea(renderer, true, false).width - 2 * theme.getMetrics().contentSidePadding;
+      const int titleWidth = width - renderer.getTextWidth(UI_10_FONT_ID, count);
+      if (renderer.getTextWidth(UI_10_FONT_ID, collectionDetail.c_str()) > titleWidth)
+        collectionDetail = renderer.truncatedText(UI_10_FONT_ID, collectionDetail.c_str(), titleWidth);
       collectionDetail += count;
     }
-    if (action != Action::Checking) {
-      collectionDetail += action == Action::Downloading ? tr(STR_DOWNLOADING)
-                          : action == Action::Updating  ? tr(STR_UPDATING)
-                                                        : tr(STR_DELETE);
-      collectionDetail += " · ";
-    }
-    collectionDetail += *title ? title : tr(STR_CHECKING_FOR_UPDATES);
     collectionAction = action;
     sourceNumber = *title ? number : 0;
     transferDone = transferTotal = 0;
@@ -335,13 +334,10 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
                    state == State::Collections ? tr(STR_BOOKORBIT_SYNC_COLLECTIONS) : tr(STR_BOOKORBIT_SYNC));
   int y = screen.y + screen.height / 2 - 40;
   if (state == State::Collections) {
-    // Reserve the title and detail lines so each book's byte bar stays in the same place.
     UITheme::drawCenteredWrappedTextAtCenter(renderer, text, UI_10_FONT_ID, y, status, 3, true, EpdFontFamily::BOLD);
     y += 2 * lineHeight + gap;
-    constexpr int detailLines = 2;
-    if (!collectionDetail.empty()) {
-      UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, collectionDetail.c_str(), detailLines);
-    }
+    const int detailLines = collectionAction == Action::Transferring ? 1 : 2;
+    UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, collectionDetail.c_str(), detailLines);
     y += detailLines * lineHeight + gap;
   } else {
     y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, status, 3, true, EpdFontFamily::BOLD) + gap;

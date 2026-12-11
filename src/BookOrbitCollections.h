@@ -21,7 +21,7 @@ Load load(Selection& selection);
 // Without row indices, the picker still holds just the sources loaded from disk.
 bool save(const Sources& sources, bool deleteOnRemoval, const uint16_t* selectedRows, size_t count);
 std::unique_ptr<uint16_t[]> options(Sources& available, const Sources& selected);
-enum class Action { Checking, Downloading, Updating, Removing };
+enum class Action { Checking, Transferring, Removing };
 struct BookPosition {
   size_t current = 0;  // One-based within the selected source, or zero for source-wide work.
   size_t total = 0;

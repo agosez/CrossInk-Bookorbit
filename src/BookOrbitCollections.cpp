@@ -299,7 +299,7 @@ struct Run {
 
   bool download(const std::string& path, std::string& hash, size_t index) {
     if (!BookOrbitCatalogDownload::makeFolders(path)) return false;
-    reportBook(index, hash.empty() ? Action::Downloading : Action::Updating);
+    reportBook(index, Action::Transferring);
     const BookOrbitCatalogDownload::ExpectedCopy expected{hash.c_str(), job.partialHash};
     const auto error = BookOrbitCatalogDownload::transfer(job.book, job.file, job.variant, path, reporter, &expected);
     if (error != HttpDownloader::OK) {

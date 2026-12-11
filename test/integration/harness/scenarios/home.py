@@ -753,17 +753,17 @@ def scenario_collection_sync_membership() -> None:
         output = run(15)
         assert "2 downloaded · 0 removed · 0 deferred" in output and partial_md5(local) == current_hash
         assert missing.is_file()
-        assert f"Book 2/{len(shelf)} · Updating... · {catalog_title}" in output
-        assert f"Book {len(shelf)}/{len(shelf)} · Downloading... · " in output
-        shelf_heading = re.escape(f"{sources[0]['name']} (1/2) Book ")
-        positions = [int(n) for n in re.findall(shelf_heading + rf"(\d+)/{len(shelf)} ·", output)]
-        assert positions and positions == sorted(positions), f"Collection book counter went backwards: {positions}"
+        assert f"{catalog_title} 2/{len(shelf)}" in output
+        shelf_heading = re.escape(f"{sources[0]['name']} (1/2) ")
+        positions = [int(n) for n in re.findall(shelf_heading + rf"[^\n]+ (\d+)/{len(shelf)}$", output, re.MULTILINE)]
+        assert positions and positions[-1] == len(shelf) and positions == sorted(positions), positions
         fs.write_sync_marker(current_hash, 1700000000, (2, 1, 8))
 
         # Removing one of the overlapping sources leaves all books in the other.
         select(sources[1:])
         output = run()
-        assert f"{sources[1]['name']} (1/1) Book 1/{len(source_books[1])} · " in output
+        scope_heading = re.escape(f"{sources[1]['name']} (1/1) ")
+        assert re.search(scope_heading + rf"[^\n]+ 1/{len(source_books[1])}$", output, re.MULTILINE)
         assert "Already synced" in output and all(path.exists() for path in paths.values())
         baseline = snapshot.read_bytes()
 
