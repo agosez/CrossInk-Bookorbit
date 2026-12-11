@@ -1260,3 +1260,7 @@ STR_SYNC_LOCAL_POSITION_UNAVAILABLE: "Poziția salvată a cărții nu a putut fi
 STR_SYNC_REMOTE_POSITION_UNAVAILABLE: "Poziția sincronizată nu a fost găsită în acest EPUB. Verifică dacă ambele dispozitive au aceeași ediție."
 STR_SYNC_SD_ERROR: "Datele de sincronizare de pe cardul SD nu au putut fi accesate. Verifică cardul și încearcă din nou."
 STR_SYNC_COULD_NOT_START: "Ecranul de sincronizare nu a putut fi pregătit. Încearcă din nou."
+STR_BOOKORBIT_SYNC_COLLECTIONS: "BookOrbit: Sincronizează colecțiile"
+STR_COLLECTION_SYNC_RESULT_FORMAT: "%u descărcate · %u eliminate · %u amânate"
+STR_COLLECTION_SYNC_PROTECTED: "Păstrat pentru lectură sau sincronizare"
+STR_COLLECTION_DELETE_ON_REMOVAL: "Șterge cartea la eliminare"

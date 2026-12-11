@@ -1260,3 +1260,7 @@ STR_SYNC_LOCAL_POSITION_UNAVAILABLE: "Kunne ikke læse bogens gemte position. Å
 STR_SYNC_REMOTE_POSITION_UNAVAILABLE: "Den synkroniserede position blev ikke fundet i denne EPUB. Kontrollér, at begge enheder har samme udgave."
 STR_SYNC_SD_ERROR: "Kunne ikke læse synkroniseringsdata på SD-kortet. Kontrollér kortet, og prøv igen."
 STR_SYNC_COULD_NOT_START: "Kunne ikke forberede synkroniseringsskærmen. Prøv igen."
+STR_BOOKORBIT_SYNC_COLLECTIONS: "BookOrbit: Synkroniser samlinger"
+STR_COLLECTION_SYNC_RESULT_FORMAT: "%u hentet · %u fjernet · %u udskudt"
+STR_COLLECTION_SYNC_PROTECTED: "Beholdt til læsning eller synkronisering"
+STR_COLLECTION_DELETE_ON_REMOVAL: "Slet ved fjernelse"

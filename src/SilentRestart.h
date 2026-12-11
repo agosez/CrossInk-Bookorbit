@@ -39,6 +39,9 @@ enum class NetworkBootTarget : uint32_t {
   // BookOrbit Sync > Home, refreshing the collections and SmartScopes its shelves are
   // picked from before it shows them.
   BOOKORBIT_HOME_SHELVES = 37,
+  // Downloads and removes books so that the card holds the chosen collections and SmartScopes
+  // (BookOrbitCollectionSyncActivity).
+  BOOKORBIT_COLLECTION_SYNC = 38,
 };
 
 // BOOKORBIT_SYNC payload: bit 16 set means bits 0-15 carry the paragraph index of the
@@ -75,6 +78,12 @@ constexpr uint32_t BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT = 1u << 0;
 // A Home edit that needs a new shelf refreshes the Home alone.
 constexpr uint32_t BOOKORBIT_HOME_REFRESH_PAYLOAD_SYNC_BOOK = 1u << 1;
 
+// BOOKORBIT_HOME_SHELVES payload: the lists are for the collection sync's picker, not for the
+// Home's shelves.
+constexpr uint32_t BOOKORBIT_HOME_SHELVES_PAYLOAD_PICK_COLLECTIONS = 1u << 0;
+// BOOKORBIT_COLLECTION_SYNC payload: started from a book, which opens again afterwards.
+constexpr uint32_t BOOKORBIT_COLLECTION_SYNC_PAYLOAD_RETURN_TO_READER = 1u << 0;
+
 constexpr bool isNetworkBootTargetValue(const uint32_t value) {
   switch (static_cast<NetworkBootTarget>(value)) {
     case NetworkBootTarget::OTA:
@@ -91,6 +100,7 @@ constexpr bool isNetworkBootTargetValue(const uint32_t value) {
     case NetworkBootTarget::BOOKORBIT_CATALOG:
     case NetworkBootTarget::BOOKORBIT_HOME_REFRESH:
     case NetworkBootTarget::BOOKORBIT_HOME_SHELVES:
+    case NetworkBootTarget::BOOKORBIT_COLLECTION_SYNC:
       return true;
   }
   return false;
@@ -109,7 +119,8 @@ static_assert(isNetworkBootTargetValue(static_cast<uint32_t>(NetworkBootTarget::
                   isNetworkBootTargetValue(static_cast<uint32_t>(NetworkBootTarget::BOOKORBIT_DOWNLOAD)) &&
                   isNetworkBootTargetValue(static_cast<uint32_t>(NetworkBootTarget::BOOKORBIT_CATALOG)) &&
                   isNetworkBootTargetValue(static_cast<uint32_t>(NetworkBootTarget::BOOKORBIT_HOME_REFRESH)) &&
-                  isNetworkBootTargetValue(static_cast<uint32_t>(NetworkBootTarget::BOOKORBIT_HOME_SHELVES)),
+                  isNetworkBootTargetValue(static_cast<uint32_t>(NetworkBootTarget::BOOKORBIT_HOME_SHELVES)) &&
+                  isNetworkBootTargetValue(static_cast<uint32_t>(NetworkBootTarget::BOOKORBIT_COLLECTION_SYNC)),
               "Every network boot target must pass RTC target validation");
 
 bool silentRestart();                                            // home screen

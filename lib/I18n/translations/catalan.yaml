@@ -1260,3 +1260,7 @@ STR_SYNC_LOCAL_POSITION_UNAVAILABLE: "No s’ha pogut llegir la posició desada 
 STR_SYNC_REMOTE_POSITION_UNAVAILABLE: "No s’ha trobat la posició sincronitzada en aquest EPUB. Comprova que els dos dispositius tinguin la mateixa edició."
 STR_SYNC_SD_ERROR: "No s’ha pogut accedir a les dades de sincronització de la targeta SD. Comprova-la i torna-ho a provar."
 STR_SYNC_COULD_NOT_START: "No s’ha pogut preparar la pantalla de sincronització. Torna-ho a provar."
+STR_BOOKORBIT_SYNC_COLLECTIONS: "BookOrbit: Sincronitza les col·leccions"
+STR_COLLECTION_SYNC_RESULT_FORMAT: "%u baixats · %u eliminats · %u ajornats"
+STR_COLLECTION_SYNC_PROTECTED: "Conservat per a lectura o sincronització"
+STR_COLLECTION_DELETE_ON_REMOVAL: "Suprimeix el llibre en treure’l"
