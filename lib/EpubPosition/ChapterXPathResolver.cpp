@@ -408,6 +408,7 @@ class XPathProgressResolver final : public Print {
         bodyDepth = depth;
         parentStates.emplace_back();
         textNodeIndexStack.push_back(0);
+        awaitingFirstChild.push_back(1);
       }
       depth++;
       return;
@@ -416,8 +417,12 @@ class XPathProgressResolver final : public Print {
     const int siblingIndex = parentStates.back().nextIndex(name);
     path.push_back({name, siblingIndex});
     parentStates.emplace_back();
+    if (!awaitingFirstChild.empty()) awaitingFirstChild.back() = 0;
+    if (preDepth > 0 || isCrenginePreTag(name)) preDepth++;
     textNodeIndexStack.push_back(0);
+    awaitingFirstChild.push_back(preDepth == 0 && isCrengineBlockTag(name) ? 1 : 0);
     pendingTextNode = true;
+    deferredLeadingNode = false;
 
     if (nonVisibleDepth > 0 || isNonVisibleTextTag(name)) nonVisibleDepth++;
 
@@ -437,16 +442,24 @@ class XPathProgressResolver final : public Print {
       parentStates.clear();
       path.clear();
       textNodeIndexStack.clear();
+      awaitingFirstChild.clear();
       nonVisibleDepth = 0;
+      preDepth = 0;
+      deferredLeadingNode = false;
       return;
     }
 
     if (nonVisibleDepth > 0) nonVisibleDepth--;
+    if (preDepth > 0) preDepth--;
 
     if (!textNodeIndexStack.empty()) {
       textNodeIndexStack.pop_back();
     }
+    if (!awaitingFirstChild.empty()) {
+      awaitingFirstChild.pop_back();
+    }
     pendingTextNode = true;
+    deferredLeadingNode = false;
     if (!path.empty()) {
       path.pop_back();
     }
@@ -470,14 +483,20 @@ class XPathProgressResolver final : public Print {
     // Start a new text node on first non-empty content after any structural boundary.
     // Only counting non-empty nodes matches KOReader's text()[N] indexing behavior,
     // which skips empty text nodes created by bare <a id="anchor"/> anchors.
-    // Keep whitespace-only nodes in the numbering: crengine's block whitespace
-    // rules depend on computed CSS, which this streaming resolver cannot see.
+    // Whitespace-only nodes keep their number, except one that opens a block element:
+    // crengine drops that one (isCrengineBlockTag). Expat may hand a node over in several
+    // chunks, so a leading node is numbered only once a chunk shows it is not all whitespace.
     if (pendingTextNode) {
-      if (!textNodeIndexStack.empty()) {
-        textNodeIndexStack.back()++;
+      const bool leadsBlock = !awaitingFirstChild.empty() && awaitingFirstChild.back() != 0;
+      if (leadsBlock && whitespaceOnly) {
+        deferredLeadingNode = true;
+        textNodeStartChars = visibleChars;
+      } else {
+        startTextNode(visibleChars);
       }
-      textNodeStartChars = visibleChars;
       pendingTextNode = false;
+    } else if (deferredLeadingNode && !whitespaceOnly) {
+      startTextNode(textNodeStartChars);
     }
 
     const size_t nextVisibleChars = visibleChars + codepointCount;
@@ -513,9 +532,21 @@ class XPathProgressResolver final : public Print {
     visibleChars = nextVisibleChars;
   }
 
+  void startTextNode(const size_t startChars) {
+    if (!textNodeIndexStack.empty()) {
+      textNodeIndexStack.back()++;
+    }
+    if (!awaitingFirstChild.empty()) {
+      awaitingFirstChild.back() = 0;
+    }
+    textNodeStartChars = startChars;
+    deferredLeadingNode = false;
+  }
+
   void onMarkupBoundary() {
     if (!insideBody || nonVisibleDepth > 0 || stopped || pendingTextNode) return;
     pendingTextNode = true;
+    deferredLeadingNode = false;
   }
 
   XML_Parser parser = nullptr;
@@ -527,12 +558,17 @@ class XPathProgressResolver final : public Print {
   bool insideBody = false;
   bool stopped = false;
   bool pendingTextNode = true;
+  // The open text node is whitespace so far and leads a block: not numbered (yet).
+  bool deferredLeadingNode = false;
   int depth = 0;
   int bodyDepth = -1;
   int nonVisibleDepth = 0;
+  int preDepth = 0;
   size_t visibleChars = 0;
   size_t textNodeStartChars = 0;
   std::vector<int> textNodeIndexStack;
+  // Per open element: 1 while it is a block with no child yet (see isCrengineBlockTag).
+  std::vector<uint8_t> awaitingFirstChild;
   std::vector<ParentState> parentStates;
   std::vector<PathSegment> path;
   std::string xpath;

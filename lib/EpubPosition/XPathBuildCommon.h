@@ -83,3 +83,34 @@ inline bool isNonVisibleTextTag(const std::string_view name) {
   return equalsTag(name, "head") || equalsTag(name, "style") || equalsTag(name, "script") || equalsTag(name, "title") ||
          equalsTag(name, "rp") || equalsTag(name, "rt");
 }
+
+// Elements whose text keeps its whitespace in crengine (white-space: pre in fb2def.h). Their
+// descendants inherit it.
+inline bool isCrenginePreTag(const std::string_view name) {
+  return equalsTag(name, "pre") || equalsTag(name, "listing") || equalsTag(name, "textarea") ||
+         equalsTag(name, "plaintext") || equalsTag(name, "xmp");
+}
+
+// crengine (KOReader) never stores a whitespace-only text node that comes before every other
+// child of a block element: ldomElementWriter::onText returns early when the element is a block,
+// has no child yet and the text is empty space (lvtinydom.cpp). Such a node therefore takes no
+// text()[N] number, and counting it shifts every later text node of that element by one, which
+// KOReader cannot resolve (e.g. <h2>\n  <img/>\n  <br/>3</h2>: the "3" is text()[2] there).
+// These are the elements crengine displays as blocks by default (XS_TAG1T and the block
+// XS_TAG1D entries of fb2def.h). A stylesheet that changes an element's display is not visible
+// to these streaming resolvers, so such a book can still disagree.
+inline bool isCrengineBlockTag(const std::string_view name) {
+  static constexpr std::string_view BLOCK_TAGS[] = {
+      "address",  "article",  "aside",      "blockquote", "body",     "button", "canvas",   "caption",  "center",
+      "col",      "colgroup", "datalist",   "dd",         "details",  "dialog", "dir",      "div",      "dl",
+      "dt",       "fieldset", "figcaption", "figure",     "footer",   "form",   "frame",    "frameset", "h1",
+      "h2",       "h3",       "h4",         "h5",         "h6",       "header", "hgroup",   "hr",       "iframe",
+      "legend",   "li",       "main",       "map",        "marquee",  "menu",   "multicol", "nav",      "noembed",
+      "noframes", "noscript", "ol",         "optgroup",   "output",   "p",      "search",   "section",  "select",
+      "summary",  "table",    "tbody",      "td",         "template", "tfoot",  "th",       "thead",    "tr",
+      "ul",       "video"};
+  for (const auto tag : BLOCK_TAGS) {
+    if (equalsTag(name, tag)) return true;
+  }
+  return false;
+}
