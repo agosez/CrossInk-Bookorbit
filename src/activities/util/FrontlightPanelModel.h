@@ -13,6 +13,7 @@ enum class FrontlightPanelAction : uint8_t {
   SendNearbyBook,
   // This fork's own provider, appended after upstream's actions.
   BookOrbitSync,
+  BookOrbitCollections,
 };
 
 enum class FrontlightBookSource : uint8_t { CurrentBook = 0, LastBook, DeviceOnly };

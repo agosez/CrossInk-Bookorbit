@@ -5,6 +5,7 @@
 
 #include "network/HttpDownloader.h"
 
+struct BookOrbitHomeShelfSource;
 struct BookOrbitHomeSnapshot;
 class HalFile;
 
@@ -31,6 +32,8 @@ struct BookOrbitCatalogFile {
   // EPUB. Naming it in the download takes the server's delivery route, which serves byte
   // ranges under a strong ETag (BookOrbit 3.4.0+). Empty on servers that predate the field.
   std::string downloadVariant;
+  std::string contentVersion;
+  std::string fileHash;  // Manifest hash of the delivered EPUB when available.
 };
 
 /** One entry in a BookOrbit book listing. */
@@ -178,6 +181,13 @@ class BookOrbitCatalogClient {
    */
   static bool fetchBooks(const BookOrbitBookQuery& query, int page, BookOrbitBookPage& outPage);
 
+  // Membership uses strict pages because an absent book can cause a local removal.
+  // With a manifest, each row includes the EPUB descriptor. Legacy pages supply only the book id.
+  using CollectionVisitor = bool (*)(const BookOrbitBookDetail&, const BookOrbitCatalogFile&, void*);
+  static bool hasCollectionManifest(bool& supported);
+  static bool visitCollection(const BookOrbitHomeShelfSource& source, bool manifest, int64_t onlyBook,
+                              CollectionVisitor visit, void* context);
+
   /** The total of a books listing, read from a single-item page. -1 on failure. */
   static int fetchBookTotal(const BookOrbitBookQuery& query);
 
@@ -186,10 +196,11 @@ class BookOrbitCatalogClient {
    * @param sectionId The facet section id from the catalog root
    * @param page 1-based page number
    */
-  static bool fetchSectionEntries(const std::string& sectionId, int page, BookOrbitFacetPage& outPage);
+  static bool fetchSectionEntries(const std::string& sectionId, int page, BookOrbitFacetPage& outPage,
+                                  bool verifySection = false);
 
   /** Fetch full detail (including downloadable files) for one book. */
-  static bool fetchBookDetail(int64_t bookId, BookOrbitBookDetail& outDetail);
+  static bool fetchBookDetail(int64_t bookId, BookOrbitBookDetail& outDetail, bool requireId = false);
 
   /**
    * Fill the BookOrbit Home snapshot from the dashboard endpoint, the one BookOrbit's own

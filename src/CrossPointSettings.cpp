@@ -261,7 +261,7 @@ bool isValidQuickActionSlot(const uint8_t action) {
          action == CrossPointSettings::LIBRARY || action == CrossPointSettings::HOME_READER ||
          action == CrossPointSettings::BACK_HOME || action == CrossPointSettings::SELECT_CHAPTER ||
          action == CrossPointSettings::TOGGLE_PAGE_TURN_GESTURES || action == CrossPointSettings::ROTATE_FLIP ||
-         action == CrossPointSettings::BOOKORBIT_SYNC;
+         action == CrossPointSettings::BOOKORBIT_SYNC || action == CrossPointSettings::BOOKORBIT_COLLECTIONS;
 }
 
 // The numbers BookOrbit Sync was saved under before the current numbering. Upstream

@@ -97,6 +97,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #endif
 
 #include "AppVersion.h"
+#include "BookOrbitCollections.h"
 #include "BookOrbitCredentialStore.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
@@ -819,6 +820,21 @@ bool handleGlobalPowerButtonAction(const CrossPointSettings::SHORT_PWRBTN action
         return false;
       }
       return startGlobalSyncProgress();
+    case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_COLLECTIONS: {
+      if (!BOOKORBIT_STORE.hasCredentials()) {
+        activityManager.pushActivity(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInputManager));
+        return true;
+      }
+      // Replace the stack first so an open reader checkpoints its session and closes its files.
+      auto sync = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager,
+                                                                  BOOKORBIT_COLLECTIONS_ONLY, true);
+      if (!sync) {
+        LOG_ERR("BookOrbit", "Cannot allocate collection sync activity");
+        return false;
+      }
+      activityManager.replaceActivity(std::move(sync));
+      return true;
+    }
     case CrossPointSettings::SHORT_PWRBTN::BOOKORBIT_SYNC:
       if (activityManager.canSnapshotForSleepOverlay()) {
         return false;
@@ -952,6 +968,8 @@ CrossPointSettings::SHORT_PWRBTN chordPowerAction(const ButtonShortcutController
       return Power::SELECT_CHAPTER;
     case Chord::RotateFlip:
       return Power::ROTATE_FLIP;
+    case Chord::BookOrbitCollections:
+      return Power::BOOKORBIT_COLLECTIONS;
     case Chord::BookOrbitSync:
       return Power::BOOKORBIT_SYNC;
     case Chord::FileTransfer:
@@ -2198,7 +2216,16 @@ void setup() {
         if ((snapshotPayload & BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT) != 0) {
           library::restoreLibraryIndexAfterSleep();
         }
-        auto refresh = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager);
+        if ((snapshotPayload & BOOKORBIT_COLLECTIONS_ONLY) && !BookOrbitCollections::configured()) {
+          auto picker = makeUniqueNoThrow<BookOrbitSettingsActivity>(
+              renderer, mappedInputManager, BookOrbitSettingsActivity::Page::Collections, true);
+          if (picker) {
+            activityManager.replaceActivity(std::move(picker));
+            launched = true;
+          }
+          break;
+        }
+        auto refresh = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager, snapshotPayload);
         if (refresh) {
           activityManager.replaceActivity(std::move(refresh));
           launched = true;
@@ -2210,7 +2237,10 @@ void setup() {
       }
       case NetworkBootTarget::BOOKORBIT_HOME_SHELVES: {
         auto shelves = makeUniqueNoThrow<BookOrbitSettingsActivity>(
-            renderer, mappedInputManager, BookOrbitSettingsActivity::Page::Home, /*networkBoot=*/true);
+            renderer, mappedInputManager,
+            snapshotPayload == BOOKORBIT_SHELVES_PICK_COLLECTIONS ? BookOrbitSettingsActivity::Page::Collections
+                                                                  : BookOrbitSettingsActivity::Page::Home,
+            true);
         if (shelves) {
           activityManager.replaceActivity(std::move(shelves));
           launched = true;

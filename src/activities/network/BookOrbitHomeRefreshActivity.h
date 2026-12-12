@@ -2,7 +2,9 @@
 
 #include <string>
 
+#include "BookOrbitCollections.h"
 #include "BookOrbitDeviceScan.h"
+#include "SilentRestart.h"
 #include "activities/Activity.h"
 
 /**
@@ -14,10 +16,11 @@
  * It also runs the card scan (BookOrbitDeviceScan), which can take minutes on a card full
  * of new books: the screen names each step with its count, and ends on what the scan did.
  */
-class BookOrbitHomeRefreshActivity final : public Activity {
+class BookOrbitHomeRefreshActivity final : public Activity, private BookOrbitCollections::Reporter {
  public:
-  BookOrbitHomeRefreshActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-      : Activity("BookOrbitHomeRefresh", renderer, mappedInput) {}
+  BookOrbitHomeRefreshActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, uint32_t payload = 0,
+                               bool needsNetworkBoot = false)
+      : Activity("BookOrbitHomeRefresh", renderer, mappedInput), payload(payload), needsNetworkBoot(needsNetworkBoot) {}
 
   void onEnter() override;
   void loop() override;
@@ -25,7 +28,7 @@ class BookOrbitHomeRefreshActivity final : public Activity {
   bool preventAutoSleep() override { return state != State::Failed; }
 
  private:
-  enum class State { Connecting, Scanning, Refreshing, DecodingCovers, ScanSummary, Failed };
+  enum class State { Connecting, Scanning, Refreshing, Collections, DecodingCovers, ScanSummary, Failed };
 
   // Runs the scan's offline half, then joins Wi-Fi.
   void connect();
@@ -36,6 +39,22 @@ class BookOrbitHomeRefreshActivity final : public Activity {
   static void onScanProgress(void* context, BookOrbitDeviceScan::Step step, size_t done, size_t total);
   void setScanSummary(const BookOrbitDeviceScan::Summary& summary);
 
+  void runCollections();
+  void collectionProgress(const char* source, size_t number, size_t total, BookOrbitCollections::Action action,
+                          const char* title, BookOrbitCollections::BookPosition book) override;
+  BookOrbitCollections::Action collectionAction = BookOrbitCollections::Action::Checking;
+  // Keep just the displayed names across render calls. The report borrows them from the SD plan.
+  std::string collectionHeading, collectionDetail;
+  size_t sourceNumber = 0;
+  unsigned long collectionPaintedAt = 0;
+  void releaseForTransfer() override {}
+  void reportProgress(size_t downloaded, size_t total, bool redraw) override;
+  bool cancelRequested() override;
+  const uint32_t payload;
+  const bool needsNetworkBoot;
+  size_t transferDone = 0;
+  size_t transferTotal = 0;
+  bool cancelled = false;
   State state = State::Connecting;
   bool scanPending = false;
   bool refreshPending = false;
@@ -46,7 +65,6 @@ class BookOrbitHomeRefreshActivity final : public Activity {
   size_t scanDone = 0;
   size_t scanTotal = 0;
   unsigned long scanPaintedAt = 0;
-  // What the scan did, shown under the covers step and before the restart; empty when it
-  // recognised nothing.
+  // The card scan or the dedicated collection sync supplies the summary for this run.
   std::string summaryLines[2];
 };

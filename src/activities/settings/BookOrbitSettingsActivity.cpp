@@ -5,6 +5,7 @@
 #include <I18n.h>
 #include <Logging.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -29,7 +30,7 @@
 namespace fui = freeink::ui;
 
 namespace {
-constexpr int MENU_ITEMS = 9;
+constexpr int MENU_ITEMS = 10;
 // The folder row reuses the OPDS strings: "Download Folder" and "SD Root" are
 // generic and already translated in every language file.
 const StrId menuNames[MENU_ITEMS] = {StrId::STR_USERNAME,
@@ -40,8 +41,13 @@ const StrId menuNames[MENU_ITEMS] = {StrId::STR_USERNAME,
                                      StrId::STR_OPDS_DOWNLOAD_FOLDER,
                                      StrId::STR_SYNC_BEHAVIOR,
                                      StrId::STR_BOOKORBIT_SYNC_ON_SLEEP,
+                                     StrId::STR_BOOKORBIT_SYNC_COLLECTIONS,
                                      StrId::STR_HOME};
-constexpr int HOME_ROW = 8;
+constexpr int COLLECTIONS_ROW = 8;
+constexpr int HOME_ROW = 9;
+enum class PickerRow { Collections, SmartScopes, DeleteOnRemoval, Save, SyncNow };
+constexpr StrId pickerNames[] = {StrId::STR_HOME_COLLECTION, StrId::STR_HOME_SMART_SCOPE,
+                                 StrId::STR_COLLECTION_DELETE_ON_REMOVAL, StrId::STR_SAVE, StrId::STR_HOME_SYNC_NOW};
 // The Home page: the refresh of the lists Customize picks shelves from.
 constexpr int HOME_ITEMS = 1;
 constexpr int REFRESH_ROW = 0;
@@ -69,7 +75,27 @@ BookOrbitSettingsActivity::BookOrbitSettingsActivity(GfxRenderer& renderer, Mapp
       page(page),
       networkBoot(networkBoot) {}
 
-int BookOrbitSettingsActivity::rowCount() const { return page == Page::Home ? HOME_ITEMS : MENU_ITEMS; }
+size_t BookOrbitSettingsActivity::sourceOffset() const {
+  return sourcePage == SourcePage::SmartScopes ? firstScope : 0;
+}
+
+void BookOrbitSettingsActivity::setSourcePage(SourcePage next) {
+  uiReady = false;
+  selectedIndex = 0;
+  if (next == SourcePage::Root && sourcePage == SourcePage::SmartScopes)
+    selectedIndex = static_cast<size_t>(PickerRow::SmartScopes);
+  sourcePage = next;
+  topIndex = 0;
+}
+
+int BookOrbitSettingsActivity::rowCount() const {
+  if (page == Page::Collections) {
+    if (sourcePage == SourcePage::Root) return sizeof(pickerNames) / sizeof(pickerNames[0]);
+    if (!selectedRows) return 0;
+    return sourcePage == SourcePage::Collections ? firstScope : collectionOptions.size() - firstScope;
+  }
+  return page == Page::Home ? HOME_ITEMS : MENU_ITEMS;
+}
 
 void BookOrbitSettingsActivity::onRowEvent(const fui::ActionEvent& event, void* user) {
   auto* self = static_cast<BookOrbitSettingsActivity*>(user);
@@ -95,17 +121,36 @@ void BookOrbitSettingsActivity::onEnter() {
   if (page == Page::Home && !networkBoot) {
     hasShelfOptions = BookOrbitHomeStore::countShelfOptions(optionCollections, optionScopes);
   }
-  if (networkBoot) {
-    fetching = true;
-    startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
-                           [this](const ActivityResult& result) {
-                             // Out of this callback: the session belongs on loop()'s stack.
-                             // Without Wi-Fi, loop() only reads the list already saved.
-                             fetchOnline = !result.isCancelled;
-                             fetchPending = true;
-                           });
+  if (page == Page::Collections) {
+    BookOrbitCollections::Selection saved;
+    const auto loaded = BookOrbitCollections::load(saved);
+    RenderLock lock(*this);
+    collectionOptions = std::move(saved.sources);
+    selectedSourceCount = collectionOptions.size();
+    deleteOnRemoval = saved.deleteOnRemoval;
+    pickerReady = loaded != BookOrbitCollections::Load::Failed;
+    if (!pickerReady) {
+      LOG_ERR("BookOrbit", "Cannot read saved collection settings");
+      fetchFailed = true;
+      failedAt = millis();
+    }
+  } else if (networkBoot) {
+    connectForOptions();
   }
   requestUpdate();
+}
+
+void BookOrbitSettingsActivity::connectForOptions() {
+  {
+    RenderLock lock(*this);
+    fetching = true;
+  }
+  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+                         [this](const ActivityResult& result) {
+                           // Run the blocking fetch on the next loop, outside the activity callback.
+                           fetchOnline = !result.isCancelled;
+                           fetchPending = true;
+                         });
 }
 
 void BookOrbitSettingsActivity::onExit() { Activity::onExit(); }
@@ -119,12 +164,21 @@ void BookOrbitSettingsActivity::loop() {
   if (fetching) return;
   if (fetchFailed) {
     if (millis() - failedAt < FAILURE_MESSAGE_MS) return;
+    if (page == Page::Collections && !pickerReady) {
+      leaveHome();
+      return;
+    }
     fetchFailed = false;
     requestUpdate();
   }
   if (TouchHeaderBackButton::wasTapped(mappedInput, renderer) ||
       mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-    if (page == Page::Home) {
+    if (sourcePage != SourcePage::Root) {
+      RenderLock lock(*this);
+      setSourcePage(SourcePage::Root);
+      lock.unlock();
+      requestUpdate();
+    } else if (page != Page::Main) {
       leaveHome();
     } else {
       finishAfterBackPress();
@@ -132,6 +186,8 @@ void BookOrbitSettingsActivity::loop() {
     return;
   }
 
+  const int count = rowCount();
+  if (!count) return;
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     handleSelection();
     return;
@@ -148,7 +204,13 @@ void BookOrbitSettingsActivity::loop() {
     }
   }
 
-  const int count = rowCount();
+  const auto swipe = mappedInput.wasSwipe();
+  if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
+    topIndex = scrollListBy(topIndex, swipe == MappedInputManager::SwipeDir::Up ? visibleRows : -visibleRows,
+                            visibleRows, count);
+    requestUpdate();
+    return;
+  }
   buttonNavigator.onNext([this, count] {
     selectedIndex = (selectedIndex + 1) % count;
     topIndex = followListSelection(static_cast<int>(selectedIndex), topIndex, visibleRows, count);
@@ -163,7 +225,9 @@ void BookOrbitSettingsActivity::loop() {
 }
 
 void BookOrbitSettingsActivity::handleSelection() {
-  if (page == Page::Home) {
+  if (page == Page::Collections) {
+    selectCollectionRow();
+  } else if (page == Page::Home) {
     handleHomeSelection();
   } else if (selectedIndex == 0) {
     // Username
@@ -240,10 +304,67 @@ void BookOrbitSettingsActivity::handleSelection() {
     BOOKORBIT_STORE.setSyncOnSleep(!BOOKORBIT_STORE.getSyncOnSleep());
     BOOKORBIT_STORE.saveToFile();
     requestUpdate();
+  } else if (selectedIndex == COLLECTIONS_ROW) {
+    if (!BOOKORBIT_STORE.hasCredentials()) {
+      selectedIndex = 0;
+      topIndex = 0;
+      requestUpdate();
+    } else {
+      silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_SHELVES, BOOKORBIT_SHELVES_PICK_COLLECTIONS);
+    }
   } else if (selectedIndex == HOME_ROW) {
     startActivityForResult(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInput, Page::Home),
                            [](const ActivityResult&) {});
   }
+}
+
+void BookOrbitSettingsActivity::selectCollectionRow() {
+  if (sourcePage == SourcePage::Root) {
+    const auto row = static_cast<PickerRow>(selectedIndex);
+    switch (row) {
+      case PickerRow::Collections:
+      case PickerRow::SmartScopes: {
+        RenderLock lock(*this);
+        setSourcePage(row == PickerRow::Collections ? SourcePage::Collections : SourcePage::SmartScopes);
+        lock.unlock();
+        if (!selectedRows) connectForOptions();
+        requestUpdate();
+        break;
+      }
+      case PickerRow::DeleteOnRemoval: {
+        RenderLock lock(*this);
+        deleteOnRemoval = !deleteOnRemoval;
+        requestUpdate();
+        break;
+      }
+      case PickerRow::Save:
+      case PickerRow::SyncNow:
+        if (!BookOrbitCollections::save(collectionOptions, deleteOnRemoval, selectedRows.get(), selectedSourceCount)) {
+          fetchFailed = true;
+          failedAt = millis();
+          requestUpdate();
+        } else if (row == PickerRow::SyncNow) {
+          silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH, BOOKORBIT_COLLECTIONS_ONLY);
+        } else {
+          leaveHome();
+        }
+        break;
+    }
+    return;
+  }
+  {
+    RenderLock lock(*this);
+    const auto row = static_cast<uint16_t>(sourceOffset() + selectedIndex);
+    auto* end = selectedRows.get() + selectedSourceCount;
+    auto* found = std::find(selectedRows.get(), end, row);
+    if (found == end) {
+      selectedRows[selectedSourceCount++] = row;
+    } else {
+      std::move(found + 1, end, found);
+      --selectedSourceCount;
+    }
+  }
+  requestUpdate();
 }
 
 void BookOrbitSettingsActivity::handleHomeSelection() {
@@ -258,12 +379,29 @@ void BookOrbitSettingsActivity::fetchShelfOptions() {
     if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
       LOG_ERR("BookOrbit", "Shelf options refresh could not be shown");
     }
-    fetched = BookOrbitHomeStore::refreshShelfOptions();
+    if (page == Page::Collections) {
+      BookOrbitCollections::Sources available;
+      auto order = BookOrbitCollections::options(available, collectionOptions);
+      fetched = static_cast<bool>(order);
+      if (fetched) {
+        RenderLock lock(*this);
+        firstScope =
+            std::find_if(available.begin(), available.end(),
+                         [](const auto& source) { return source.kind == BookOrbitHomeShelfKind::SMART_SCOPE; }) -
+            available.begin();
+        collectionOptions.swap(available);
+        selectedRows = std::move(order);
+        uiReady = false;
+      }
+    } else {
+      fetched = BookOrbitHomeStore::refreshShelfOptions();
+    }
     SavedWifiConnect::disconnect();
   }
   {
     RenderLock lock(*this);
-    hasShelfOptions = BookOrbitHomeStore::countShelfOptions(optionCollections, optionScopes);
+    if (page == Page::Home) hasShelfOptions = BookOrbitHomeStore::countShelfOptions(optionCollections, optionScopes);
+    if (page == Page::Collections && !fetched) setSourcePage(SourcePage::Root);
     fetching = false;
     fetchFailed = fetchOnline && !fetched;
   }
@@ -272,7 +410,7 @@ void BookOrbitSettingsActivity::fetchShelfOptions() {
 }
 
 void BookOrbitSettingsActivity::leaveHome() {
-  // Wi-Fi has been up in this boot: only a restart gives its heap back whole.
+  // Leave the dedicated network boot and restore the normal Home session.
   if (networkBoot) {
     silentRestart();
     return;
@@ -291,9 +429,48 @@ void BookOrbitSettingsActivity::buildListScreen(UiApp::ScreenType& screen) {
       fui::Insets{static_cast<int16_t>(metrics.topPadding + TouchHeaderBackButton::height(metrics, mappedInput)), 0,
                   static_cast<int16_t>(metrics.buttonHintsHeight), 0});
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  const int count = rowCount();
+  if (!count) {
+    if (page == Page::Collections && sourcePage != SourcePage::Root && !selectedRows) return;
+    const auto area = screen.body();
+    UITheme::drawCenteredWrappedText(renderer, Rect{area.x, area.y, area.width, area.height}, UI_10_FONT_ID, area.y,
+                                     tr(STR_NO_ENTRIES), 1);
+    return;
+  }
+
+  fui::ListProps props;
+  props.count = static_cast<uint16_t>(count);
+  props.selectedIndex = static_cast<int16_t>(selectedIndex);
+  props.action = ACTION_ROW;
+  props.inputMask = fui::InputTouch;
+  props.valueInset = 8;
+  const auto rows = configureUiList(props, screen.theme(), screen.body(), UiListRowType::SingleLine);
+  visibleRows = rows > 0 ? rows : 1;
+  topIndex = scrollListBy(topIndex, 0, visibleRows, count);
+  props.topIndex = static_cast<uint16_t>(topIndex);
+  if (page == Page::Collections) {
+    props.rowProviderCtx = this;
+    props.rowProvider = [](void* ctx, uint16_t index, fui::ListItem& item) {
+      auto& self = *static_cast<BookOrbitSettingsActivity*>(ctx);
+      item.actionValue = index;
+      if (self.sourcePage == SourcePage::Root) {
+        item.label = I18N.get(pickerNames[index]);
+        if (static_cast<PickerRow>(index) == PickerRow::DeleteOnRemoval)
+          item.value = self.deleteOnRemoval ? tr(STR_ON) : tr(STR_OFF);
+        return;
+      }
+      const auto row = self.sourceOffset() + index;
+      item.label = self.collectionOptions[row].name;
+      const auto* first = self.selectedRows.get();
+      const auto* end = first + self.selectedSourceCount;
+      const bool checked = std::find(first, end, row) != end;
+      item.value = checked ? tr(STR_ON) : tr(STR_OFF);
+    };
+    screen.list(props);
+    return;
+  }
 
   // Per-render owned value strings; items point into them for the draw only.
-  const int count = rowCount();
   std::vector<std::string> values(count);
   const bool hasCredentials = BOOKORBIT_STORE.hasCredentials();
   for (int i = 0; i < count; i++) {
@@ -337,17 +514,7 @@ void BookOrbitSettingsActivity::buildListScreen(UiApp::ScreenType& screen) {
     items.push_back(item);
   }
 
-  fui::ListProps props;
   props.items = items.data();
-  props.count = static_cast<uint16_t>(items.size());
-  props.selectedIndex = static_cast<int16_t>(selectedIndex);
-  props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
-  props.valueInset = 8;               // air between the value and the row edge
-  const auto rows = configureUiList(props, screen.theme(), screen.body());
-  visibleRows = rows > 0 ? rows : 1;
-  topIndex = scrollListBy(topIndex, 0, visibleRows, count);  // clamp to range
-  props.topIndex = static_cast<uint16_t>(topIndex);
   screen.list(props);
 }
 
@@ -357,7 +524,11 @@ void BookOrbitSettingsActivity::render(RenderLock&&) {
   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
   // indicator; the rest of the screen renders through the app.
   const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput);
-  const char* title = page == Page::Home ? tr(STR_HOME) : tr(STR_BOOKORBIT_SYNC);
+  const char* title = sourcePage == SourcePage::Collections   ? tr(STR_HOME_COLLECTION)
+                      : sourcePage == SourcePage::SmartScopes ? tr(STR_HOME_SMART_SCOPE)
+                      : page == Page::Collections             ? tr(STR_BOOKORBIT_SYNC_COLLECTIONS)
+                      : page == Page::Home                    ? tr(STR_HOME)
+                                                              : tr(STR_BOOKORBIT_SYNC);
   if (mappedInput.hasTouchHardware()) {
     TouchHeaderBackButton::draw(renderer, uiTarget, header, title, false);
   } else {

@@ -71,9 +71,8 @@ OrphanTemporaryStatus recoverOrphanTemporary(const char* path) {
     return OrphanTemporaryStatus::None;
   }
 
-  constexpr size_t MAX_STORE_BYTES = 50000;
   std::string json;
-  if (!Storage.readFileToString("PERSIST", temporary, MAX_STORE_BYTES, json)) {
+  if (!Storage.readFileToString("PERSIST", temporary, PersistableStoreBase::MAX_STORE_BYTES, json)) {
     LOG_ERR("PERSIST", "Could not read interrupted temporary file %s", temporary.c_str());
     return OrphanTemporaryStatus::Unreadable;
   }
@@ -139,7 +138,6 @@ bool PersistableStoreBase::readDocFromFile(const char* path, JsonDocument& doc) 
   // instead of parsing a truncated prefix. The HAL sizes once and reads in bulk,
   // avoiding one String append and SD call per byte. This cold-path buffer is
   // bounded; a stack buffer of this size is unsafe on device tasks.
-  constexpr size_t MAX_STORE_BYTES = 50000;
   std::string json;
   if (!Storage.readFileToString("PERSIST", readPath, MAX_STORE_BYTES, json) || json.empty()) {
     LOG_ERR("PERSIST", "Failed to read %s (empty or incomplete)", path);

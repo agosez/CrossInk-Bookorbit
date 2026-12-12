@@ -243,45 +243,37 @@ void FrontlightPanelActivity::openGlobalSettings() {
 }
 
 void FrontlightPanelActivity::openSyncDialog() {
-  // BookOrbit is this fork's sync provider; upstream's KOReader entry keeps its
-  // guard so the list follows the CROSSINK_APP_CAP_KOREADER_SYNC build switch
-  // (preprocessor-only: the macro is not defined on every environment).
+  static constexpr StrId OPTIONS[] = {StrId::STR_BOOKORBIT_SYNC,
+                                      StrId::STR_BOOKORBIT_SYNC_COLLECTIONS,
 #if CROSSINK_APP_CAP_KOREADER_SYNC
-  static constexpr std::array<StrId, 4> OPTIONS = {StrId::STR_BOOKORBIT_SYNC, StrId::STR_SYNC_BOOK,
-                                                   StrId::STR_NEARBY_POSITION_SYNC, StrId::STR_SEND_NEARBY_BOOK};
-  static constexpr std::array<FrontlightPanelAction, 4> ACTIONS = {
-      FrontlightPanelAction::BookOrbitSync, FrontlightPanelAction::SyncProgress,
-      FrontlightPanelAction::NearbyPositionSync, FrontlightPanelAction::SendNearbyBook};
-#else
-  static constexpr std::array<StrId, 3> OPTIONS = {StrId::STR_BOOKORBIT_SYNC, StrId::STR_NEARBY_POSITION_SYNC,
-                                                   StrId::STR_SEND_NEARBY_BOOK};
-  static constexpr std::array<FrontlightPanelAction, 3> ACTIONS = {FrontlightPanelAction::BookOrbitSync,
-                                                                   FrontlightPanelAction::NearbyPositionSync,
-                                                                   FrontlightPanelAction::SendNearbyBook};
+                                      StrId::STR_SYNC_BOOK,
 #endif
+                                      StrId::STR_NEARBY_POSITION_SYNC,
+                                      StrId::STR_SEND_NEARBY_BOOK};
+  static constexpr FrontlightPanelAction ACTIONS[] = {
+      FrontlightPanelAction::BookOrbitSync, FrontlightPanelAction::BookOrbitCollections,
+#if CROSSINK_APP_CAP_KOREADER_SYNC
+      FrontlightPanelAction::SyncProgress,
+#endif
+      FrontlightPanelAction::NearbyPositionSync,   FrontlightPanelAction::SendNearbyBook};
+  static_assert(std::size(OPTIONS) == std::size(ACTIONS));
   drawerState.syncDialogOpen = true;
-  // Upstream keeps every row visible and greys out what the context cannot serve;
-  // the fork's row set differs (BookOrbit first, KOReader behind its build switch),
-  // so the flags are derived from ACTIONS instead of hard-coded by index. Book-bound
-  // actions need a book path (the reader passes its own, the other screens the
-  // highlighted book's); the KOReader and Nearby position syncs additionally need
-  // that book to be an EPUB.
-  const bool hasBook = !context.bookPath.empty();
-  const bool canSyncBookProgress = FsHelpers::hasEpubExtension(context.bookPath);
+  const bool hasEpub = FsHelpers::hasEpubExtension(context.bookPath);
   std::vector<bool> disabled;
-  disabled.reserve(ACTIONS.size());
-  for (const FrontlightPanelAction action : ACTIONS) {
+  disabled.reserve(std::size(ACTIONS));
+  for (const auto action : ACTIONS) {
     const bool needsEpub =
         action == FrontlightPanelAction::SyncProgress || action == FrontlightPanelAction::NearbyPositionSync;
-    disabled.push_back(needsEpub ? !canSyncBookProgress : !hasBook);
+    disabled.push_back(action != FrontlightPanelAction::BookOrbitCollections &&
+                       (needsEpub ? !hasEpub : context.bookPath.empty()));
   }
-  optionPopup.show(StrId::STR_SYNC_AND_TRANSFER, OPTIONS.data(), OPTIONS.size(), 0, [this](const int index) {
+  optionPopup.show(StrId::STR_SYNC_AND_TRANSFER, OPTIONS, std::size(OPTIONS), 0, [this](const int index) {
     drawerState.syncDialogOpen = false;
     FrontlightPanelResult panelResult;
     panelResult.state = drawerState;
     panelResult.activeEpub = context.activeEpub;
     panelResult.bookPath = context.bookPath;
-    if (index >= 0 && index < static_cast<int>(ACTIONS.size())) panelResult.action = ACTIONS[index];
+    if (index >= 0 && index < static_cast<int>(std::size(ACTIONS))) panelResult.action = ACTIONS[index];
     setResult(ActivityResult(std::move(panelResult)));
     finish();
   });

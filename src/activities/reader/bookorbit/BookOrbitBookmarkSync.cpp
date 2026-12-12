@@ -258,6 +258,7 @@ void BookOrbitBookmarkSync::exchange() {
   if (firstVersionStore && !BookOrbitBookmarkStore::moveToCurrentVersion(stateDir)) {
     LOG_ERR("BookOrbit", "Bookmark store not moved to the current version; the next sync asks for everything again");
   }
+  allLocalChangesSent = pendingBookmarkKeysComplete && pendingBookmarks.size() < BOOKORBIT_BOOKMARK_BATCH;
   bookmarksSent = static_cast<uint16_t>(pendingBookmarks.size());
   pendingBookmarks.clear();
 }

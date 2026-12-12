@@ -2,6 +2,8 @@
 
 #include <GfxRenderer.h>
 
+#include "BookOrbitCollections.h"
+
 #ifdef SIMULATOR
 #include <cstdlib>
 #include <cstring>
@@ -203,7 +205,7 @@ void BookOrbitSyncActivity::resolveUpdateBook() {
     char libraryVersion[BookOrbitSyncClient::LIBRARY_VERSION_SIZE] = {};
     BookOrbitSyncClient::matchCheck(
         SETTINGS.getEffectiveDeviceName(), &query, 1,
-        [](const char*, const int64_t matchedBookId, int64_t, void* context) {
+        [](const char*, const int64_t matchedBookId, int64_t, bool, void* context) {
           *static_cast<int64_t*>(context) = matchedBookId;
         },
         &bookId, libraryVersion);
@@ -466,7 +468,8 @@ bool BookOrbitSyncActivity::exchangeReadingData() {
   // The server's changes come down first, then this device's go up. Applied before the
   // returns in performSync(), not after: they leave early for a book the server holds no
   // progress for, and the highlights it just sent would leave with them.
-  if (highlights.exchangeKeys()) {
+  const bool exchangedHighlights = highlights.exchangeKeys();
+  if (exchangedHighlights) {
     if (highlights.hasIncoming()) {
       ensureEpubLoaded();
       if (epub) {
@@ -497,6 +500,8 @@ bool BookOrbitSyncActivity::exchangeReadingData() {
     }
   }
 
+  BookOrbitCollections::acknowledgeMarks(epubPath, documentHash, exchangedHighlights && highlights.localChangesSent(),
+                                         bookmarks.localChangesSent());
   showExchangeSummaries();
   if (stopIfWoken()) return false;
   // While the session is open: the offer at the end of the sync needs the book to download.

@@ -138,7 +138,8 @@ class BookOrbitSyncClient {
    * a different token means an unmatched hash may now resolve.
    */
   static Error matchCheck(const std::string& deviceModel, const MatchQuery* queries, size_t count,
-                          void (*visit)(const char* hash, int64_t bookId, int64_t bookFileId, void* context),
+                          void (*visit)(const char* hash, int64_t bookId, int64_t bookFileId, bool positionCompatible,
+                                        void* context),
                           void* context, char* outLibraryVersion);
 
   /**

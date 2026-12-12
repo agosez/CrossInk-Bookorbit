@@ -511,7 +511,7 @@ void recordFiled(Run& run) {
   run.filedCount = 0;
 }
 
-void onMatch(const char* hash, const int64_t bookId, const int64_t bookFileId, void* context) {
+void onMatch(const char* hash, const int64_t bookId, const int64_t bookFileId, bool, void* context) {
   auto& run = *static_cast<Run*>(context);
   for (size_t i = 0; i < run.count; i++) {
     if (strcasecmp(run.items[i].hash, hash) != 0) continue;
