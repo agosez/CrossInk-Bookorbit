@@ -143,6 +143,7 @@ class CollapsedParagraphStream final : public Print {
         bodyDepth = depth;
         parentStates.emplace_back();
         textNodeCounts.push_back(0);
+        awaitingFirstChild.push_back(1);
       }
       depth++;
       return;
@@ -151,8 +152,12 @@ class CollapsedParagraphStream final : public Print {
     const int siblingIndex = parentStates.back().nextIndex(name);
     path.push_back({name, siblingIndex});
     parentStates.emplace_back();
+    if (!awaitingFirstChild.empty()) awaitingFirstChild.back() = 0;
+    if (preDepth > 0 || isCrenginePreTag(name)) preDepth++;
     textNodeCounts.push_back(0);
+    awaitingFirstChild.push_back(preDepth == 0 && isCrengineBlockTag(name) ? 1 : 0);
     atNodeBoundary = true;
+    deferredLeadingNode = false;
 
     if (equalsTag(name, "p")) paragraphOrdinal++;
     if (isBlockTag(name)) onBlockBoundary();
@@ -170,16 +175,22 @@ class CollapsedParagraphStream final : public Print {
     if (depth == bodyDepth && name == "body") {
       insideBody = false;
       nonVisibleDepth = 0;
+      preDepth = 0;
       parentStates.clear();
       textNodeCounts.clear();
+      awaitingFirstChild.clear();
       path.clear();
+      deferredLeadingNode = false;
       return;
     }
+    if (preDepth > 0) preDepth--;
     if (isBlockTag(name)) onBlockBoundary();
     if (!path.empty()) path.pop_back();
     if (!parentStates.empty()) parentStates.pop_back();
     if (!textNodeCounts.empty()) textNodeCounts.pop_back();
+    if (!awaitingFirstChild.empty()) awaitingFirstChild.pop_back();
     atNodeBoundary = true;
+    deferredLeadingNode = false;
   }
 
   void onBlockBoundary() {
@@ -191,10 +202,19 @@ class CollapsedParagraphStream final : public Print {
     if (!insideBody || nonVisibleDepth > 0 || len <= 0 || textNodeCounts.empty()) {
       return;
     }
+    // A whitespace-only node opening a block takes no text()[N] number in crengine
+    // (isCrengineBlockTag); number a leading node once a chunk shows real text.
+    const bool xmlSpaceOnly = isXmlSpaceOnly(data, len);
     if (atNodeBoundary) {
-      textNodeCounts.back()++;
       emittedInNode = 0;
       atNodeBoundary = false;
+      if (awaitingFirstChild.back() != 0 && xmlSpaceOnly) {
+        deferredLeadingNode = true;
+      } else {
+        numberTextNode();
+      }
+    } else if (deferredLeadingNode && !xmlSpaceOnly) {
+      numberTextNode();
     }
 
     const unsigned char* ptr = reinterpret_cast<const unsigned char*>(data);
@@ -216,6 +236,19 @@ class CollapsedParagraphStream final : public Print {
       atBlockBoundary = false;
       lastWasSpace = false;
     }
+  }
+
+  void numberTextNode() {
+    textNodeCounts.back()++;
+    awaitingFirstChild.back() = 0;
+    deferredLeadingNode = false;
+  }
+
+  static bool isXmlSpaceOnly(const XML_Char* data, const int len) {
+    for (int i = 0; i < len; ++i) {
+      if (!isXmlSpace(static_cast<unsigned char>(data[i]))) return false;
+    }
+    return true;
   }
 
   void emit(const char* bytes, const size_t byteLength) {
@@ -242,14 +275,19 @@ class CollapsedParagraphStream final : public Print {
   bool lastWasSpace = false;
   bool pendingParagraphBreak = false;
   bool emittedAnything = false;
+  // The open text node is whitespace so far and leads a block: not numbered (yet).
+  bool deferredLeadingNode = false;
   int depth = 0;
   int bodyDepth = -1;
   int nonVisibleDepth = 0;
+  int preDepth = 0;
   int paragraphOrdinal = 0;
   uint16_t emittedInNode = 0;
   std::vector<ParentState> parentStates;
   std::vector<PathSegment> path;
   std::vector<int> textNodeCounts;
+  // Per open element: 1 while it is a block with no child yet (see isCrengineBlockTag).
+  std::vector<uint8_t> awaitingFirstChild;
 };
 
 bool isSoftHyphen(const char* bytes, const size_t byteLength) {

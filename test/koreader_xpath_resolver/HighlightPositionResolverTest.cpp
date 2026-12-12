@@ -97,6 +97,17 @@ TEST(HighlightPositionResolver, DropsLeadingWhitespaceOfIndentedBlockText) {
   EXPECT_EQ(r.pos1, "/body/DocFragment[1]/body/div[1]/blockquote[1]/text()[1].19");
 }
 
+// crengine never numbers a whitespace-only node that opens a block (see
+// isCrengineBlockTag), so text after an image and a line break in a heading is text()[2].
+TEST(HighlightPositionResolver, LeadingBlockWhitespaceTakesNoTextNodeNumber) {
+  const auto r = resolve(
+      "<html><body>\n  <h2>\n    <img src=\"x.jpeg\"/>\n    <br/>Chapter three\n  </h2>\n<p>Body</p></body></html>", 0,
+      "Chapter three");
+  ASSERT_TRUE(r.ok);
+  EXPECT_EQ(r.pos0, "/body/DocFragment[1]/body/h2[1]/text()[2].0");
+  EXPECT_EQ(r.pos1, "/body/DocFragment[1]/body/h2[1]/text()[2].13");
+}
+
 TEST(HighlightPositionResolver, PrefersTheOccurrenceNearestTheParagraphHint) {
   constexpr char kRepeated[] = "<html><body><p>Echo one</p><p>Other</p><p>Echo two</p></body></html>";
   EXPECT_EQ(resolve(kRepeated, 1, "Echo").pos0, "/body/DocFragment[1]/body/p[1]/text()[1].0");
