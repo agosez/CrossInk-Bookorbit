@@ -261,9 +261,45 @@ TEST(KOReaderXPathResolver, SkipsWhitespaceAnchorsWithoutRenumberingNodes) {
   const auto epub = epubWith("<html><body> \n<div> \t<span>Alpha</span> \n<em/>Bravo</div> \n</body></html>");
   EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(epub, 0, 0),
             "/body/DocFragment[1]/body/div[1]/span[1]/text()[1].0");
+  // The div's leading " \t" takes no number (crengine drops it), " \n" is text()[1].
   EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(epub, 0, 9),
-            "/body/DocFragment[1]/body/div[1]/text()[3].0");
-  EXPECT_EQ(ChapterXPathResolver::findXPathForProgress(epub, 0, 1.0f), "/body/DocFragment[1]/body/div[1]/text()[3].5");
+            "/body/DocFragment[1]/body/div[1]/text()[2].0");
+  EXPECT_EQ(ChapterXPathResolver::findXPathForProgress(epub, 0, 1.0f), "/body/DocFragment[1]/body/div[1]/text()[2].5");
+}
+
+// crengine drops a whitespace-only text node that opens a block element, so it takes no
+// text()[N] number in KOReader. The heading markup of the EPUB in which a CrossInk position
+// sent KOReader nowhere: KOReader numbers the "3" text()[2], not text()[3].
+TEST(KOReaderXPathResolver, LeadingBlockWhitespaceTakesNoTextNodeNumber) {
+  const auto epub = epubWith(
+      "<html><body>\n  <h2 class=\"chapter\">\n    <img class=\"mb1\" src=\"x.jpeg\"/>\n    <br/>3\n  </h2>\n"
+      "  <p class=\"mt2\">Rysn</p>\n</body></html>");
+  for (const size_t chunk : {1, 2, 7, 1024}) {
+    SCOPED_TRACE(chunk);
+    epub->streamChunkSize = chunk;
+    EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(epub, 0, 0),
+              "/body/DocFragment[1]/body/h2[1]/text()[2].0");
+  }
+}
+
+// Only blocks drop it, and only before their first child: inline elements and <pre> keep it,
+// and so does whitespace between two children.
+TEST(KOReaderXPathResolver, KeepsWhitespaceNodesOutsideBlockStarts) {
+  for (const size_t chunk : {1, 7, 1024}) {
+    SCOPED_TRACE(chunk);
+    const auto inlineParent = epubWith("<html><body><p><span>\n<b>x</b>tail</span></p></body></html>");
+    inlineParent->streamChunkSize = chunk;
+    EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(inlineParent, 0, 2),
+              "/body/DocFragment[1]/body/p[1]/span[1]/text()[2].0");
+    const auto pre = epubWith("<html><body><pre>\n<b>x</b>tail</pre></body></html>");
+    pre->streamChunkSize = chunk;
+    EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(pre, 0, 2),
+              "/body/DocFragment[1]/body/pre[1]/text()[2].0");
+    const auto leadingText = epubWith("<html><body><p>\n lead<b>x</b>tail</p></body></html>");
+    leadingText->streamChunkSize = chunk;
+    EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(leadingText, 0, 7),
+              "/body/DocFragment[1]/body/p[1]/text()[2].0");
+  }
 }
 
 TEST(KOReaderXPathResolver, TrimsProgressEndpointAcrossStreamChunkSizes) {

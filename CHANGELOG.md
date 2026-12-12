@@ -5,6 +5,14 @@ records only its own additions. Each release states the CrossInk version it is b
 on; for everything inherited from upstream, see the
 [CrossInk changelog](https://github.com/uxjulia/CrossInk/blob/main/CHANGELOG.md).
 
+## [Unreleased]
+
+Based on CrossInk v2.0.0.
+
+### Fixed
+
+- KOReader can now open reading positions and highlights this reader syncs in a block that starts with blank space before an image, a line break or other markup, such as a chapter heading made of an image and a number. The reader counted that blank space as a piece of text, which KOReader does not, so the position named a piece of text one further than KOReader has: KOReader offered to go there, stayed at the start of the book, and its next sync sent that start back to BookOrbit. Positions already on BookOrbit are corrected when this reader next syncs the book.
+
 ## [v2.0.0+bookorbit.2] - 2026-12-01
 
 Based on CrossInk v2.0.0.
