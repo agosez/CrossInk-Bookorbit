@@ -168,10 +168,12 @@ bool BookOrbitSyncEngine::exchangeReadingData() {
   host.showStatus(tr(STR_SYNCING_BOOKMARKS));
   bookmarks.exchange();
   if (woken()) return false;
+  bookmarks.sendBacklog(host);
+  if (woken()) return false;
   if (bookmarks.hasIncoming()) {
     ensureEpubLoaded();
     if (epub) {
-      bookmarks.applyIncoming(epub, renderer);
+      bookmarks.drainIncoming(epub, renderer, host);
     } else {
       LOG_ERR("BookOrbit", "Cannot place server bookmarks without the epub; they stay pending");
     }

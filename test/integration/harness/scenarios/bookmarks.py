@@ -1,9 +1,11 @@
 """Bookmarks: the exchange with the server both ways, deletions, several bookmarks in one
-chapter (issue #120), and the recovery of the ones builds before its fix lost."""
+chapter (issue #120), the recovery of the ones builds before its fix lost, and backlogs
+longer than one batch."""
 
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 
 from formats import (CHAPTER_TITLE_MAX, bob_store_magic, read_bob_store, read_bookmark_store, write_bob_store,
@@ -18,6 +20,13 @@ from sim import sd_card, sync
 # minted datetime for life — re-minting one is what tombstones the row through the
 # complete-key-set diff.
 BOOKMARK_PUSH_EPOCH = 1_756_100_000
+# The same for the backlog scenario's bookmarks, a second apart.
+BOOKMARK_BACKLOG_EPOCH = 1_756_200_000
+# More than one batch (BOOKORBIT_BOOKMARK_BATCH = 16), each at its own paragraph: the
+# server dedupes bookmarks on their converted location, and BookOrbit 3.10.0 merges the
+# third chapter's eighth paragraph with a neighbour's, so it is left out.
+BACKLOG_POSITIONS = [f"/body/DocFragment[{spine}]/body/p[{p}]/text().0"
+                     for spine in (2, 3) for p in range(1, 11) if (spine, p) != (3, 8)]
 
 
 def bookmark_key(datetime: str, pos: str) -> str:
@@ -224,3 +233,61 @@ def scenario_bookmark_recover_lost() -> None:
     kept = {a["pos"] for a in bookmark_adds(verify_device(manifest, "bmrecover"), book["hash"])}
     assert all(pos in kept for pos in received + [own]), \
         f"bookmarks deleted on the server: {sorted(set(received + [own]) - kept)}"
+
+
+def scenario_bookmark_push_backlog() -> None:
+    """More local bookmarks than one batch all reach the server in one sync, oldest first.
+    The position records are written newest first, as a clock set back leaves them: the
+    first batch used to be the first 16 records of the file, and the watermark it moved
+    past then hid the older ones from every later sync. The server keeps the rows of
+    earlier runs and offers them back, so what this sync uploaded is counted from the log
+    too: the server's copy alone would pass whatever the device sent."""
+    manifest, books = load_seed()
+    book = books[FRESH_BOOK["bookmark_push_backlog"]]
+    epochs = [BOOKMARK_BACKLOG_EPOCH + i for i in range(len(BACKLOG_POSITIONS))]
+
+    with sd_card(manifest) as fs:
+        sim_path = fs.open_book(book)
+        write_bookmark_store(fs.bookmarks_store(book["hash"]), book.get("title", ""), book.get("author", ""),
+                             sim_path,
+                             [{"spine": int(pos.split("[")[1].split("]")[0]) - 1, "progress": 0.05 * (i % 10),
+                               "timestamp": epoch, "chapter": "Chapter", "paragraph": i % 10 + 1,
+                               "snippet": f"Backlog {i}"}
+                              for i, (epoch, pos) in enumerate(zip(epochs, BACKLOG_POSITIONS))])
+        write_bob_store(fs.bookmark_sync_store(book["hash"]), 0, list(reversed([{
+            "timestamp": epoch, "identityEpoch": epoch, "spine": int(pos.split("[")[1].split("]")[0]) - 1,
+            "pos": pos,
+        } for epoch, pos in zip(epochs, BACKLOG_POSITIONS)])))
+
+        output = sync(fs, "upload")
+        uploaded = sum(int(count) for count in re.findall(r"Exchanging (\d+) bookmarks", output))
+        assert uploaded == len(BACKLOG_POSITIONS), \
+            f"the sync uploaded {uploaded} of {len(BACKLOG_POSITIONS)} bookmarks"
+        watermark, _ = read_bob_store(fs.bookmark_sync_store(book["hash"]))
+        assert watermark == epochs[-1], f"upload watermark did not reach the newest bookmark: {watermark}"
+
+    offered = {a["pos"] for a in bookmark_adds(verify_device(manifest, "bmpushbacklog"), book["hash"])}
+    missing = [pos for pos in BACKLOG_POSITIONS if pos not in offered]
+    assert not missing, f"bookmarks left behind by the first sync: {missing}"
+
+
+def scenario_bookmark_pull_backlog() -> None:
+    """More bookmarks than one batch made on another reader all arrive in one sync, each
+    with its own position record."""
+    manifest, books = load_seed()
+    book = books[FRESH_BOOK["bookmark_pull_backlog"]]
+    reset_sim_bookmarks(manifest, book["hash"])
+    add_peer_bookmarks(manifest, book["hash"], BACKLOG_POSITIONS, int(time.time()))
+
+    with sd_card(manifest) as fs:
+        fs.open_book(book)
+        sync(fs, "apply")
+
+        _, records = read_bob_store(fs.bookmark_sync_store(book["hash"]))
+        missing = sorted(set(BACKLOG_POSITIONS) - {r["pos"] for r in records})
+        assert not missing, f"bookmarks still on the server after one sync: {missing}"
+        assert len({r["timestamp"] for r in records}) == len(records), \
+            f"received bookmarks share a timestamp, so their records collide: {records}"
+        bookmarks = read_bookmark_store(fs.bookmarks_store(book["hash"]))
+        assert len(bookmarks) == len(BACKLOG_POSITIONS), \
+            f"{len(bookmarks)} of {len(BACKLOG_POSITIONS)} received bookmarks in the store"

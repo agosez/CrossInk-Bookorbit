@@ -1563,11 +1563,12 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::ackAnnotations(const std::string
 BookOrbitSyncClient::Error BookOrbitSyncClient::exchangeBookmarks(
     const std::string& documentHash, const std::string& deviceModel, const BookOrbitAnnotationKeys& keys,
     const BookOrbitBookmark* changes, const size_t changeCount, bool& outUnmatched,
-    std::vector<BookOrbitIncomingBookmark>* outIncoming, bool* outMorePending) {
+    std::vector<BookOrbitIncomingBookmark>* outIncoming, bool* outMorePending, size_t* outOffered) {
   lastHttpCode = 0;
   lastTransportError = 0;
   lastPositionIncompatible = false;
   outUnmatched = false;
+  if (outOffered) *outOffered = 0;
   if (!BOOKORBIT_STORE.hasCredentials()) {
     LOG_DBG("BookOrbit", "No credentials configured");
     return NO_CREDENTIALS;
@@ -1674,10 +1675,16 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::exchangeBookmarks(
   if (!outIncoming) return OK;
 
   JsonObjectConst toApply = doc["results"][0]["toApply"].as<JsonObjectConst>();
+  if (outOffered) {
+    *outOffered = toApply["add"].as<JsonArrayConst>().size() + toApply["delete"].as<JsonArrayConst>().size();
+  }
   const auto collect = [&](const char* field, const bool deleted) {
     for (JsonObjectConst entry : toApply[field].as<JsonArrayConst>()) {
       if (outIncoming->size() >= BOOKORBIT_BOOKMARK_BATCH) {
-        LOG_INF("BookOrbit", "More server-side bookmark changes remain; they arrive next sync");
+        // The server sends up to a page of 100. The rest stays unacknowledged, so the next pull
+        // offers it again.
+        LOG_INF("BookOrbit", "More server-side bookmark changes remain for the next pull");
+        if (outMorePending) *outMorePending = true;
         return;
       }
       const uint32_t serverId = entry["serverId"] | 0U;
