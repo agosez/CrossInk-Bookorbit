@@ -128,8 +128,12 @@ class BookOrbitSyncEngine {
   float remoteLocalPercent = 0.0f;
   int64_t bookToUpdate = 0;
   std::string failureMessage;
+  // The stats, highlights and bookmarks went through, and none is left for a later sync.
+  bool exchangesDone = false;
 
   Outcome failed(std::string message);
+  // A final outcome: the book leaves BookOrbitChangeJournal when nothing of it is left to send.
+  Outcome settled(Outcome outcome);
   bool decidesAlone() const;
   bool woken() const { return host.wakeRequested(); }
   void ensureEpubLoaded();

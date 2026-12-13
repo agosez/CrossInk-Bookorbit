@@ -166,6 +166,25 @@ read deletes it, and the next finish on the server applies again. It sits in the
 cache folder beside the book's stats, so a move to /Read takes it along, and
 clearing the cache forgets it.
 
+## `/.crosspoint/bookorbit_changed.bin` (version 1)
+
+The EPUBs whose reading data (position, reading stats, highlights, bookmarks)
+changed on this device since their last BookOrbit sync, oldest first: what a
+sync of all books starts from. Written with the crash-safe pattern and trailing
+CRC32 of the [sync files](#sync-files).
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| version | `uint8` | `1` |
+| entries | repeated | until the CRC, at most 64 |
+| entry.path | `uint16` length + bytes | absolute book path, at most 1024 bytes |
+| crc | `uint32` | |
+
+A book is added whatever the KOReader sync account says, unlike
+`sync_pending.bin`, and leaves the list once a BookOrbit sync has left nothing
+of it to send. An in-app move or delete renames or removes its entry. A list
+that reaches 64 books drops the oldest; one that cannot be read starts over.
+
 ## `/.crosspoint/home_carousel_cache_<index>.bin`
 
 ### Version 7

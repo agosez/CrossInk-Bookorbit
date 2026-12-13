@@ -13,6 +13,7 @@
 #include <limits>
 #include <string_view>
 
+#include "BookOrbitChangeJournal.h"
 #include "util/BookContentId.h"
 
 namespace {
@@ -558,6 +559,7 @@ BookmarkStore::AddResult BookmarkStore::addBookmark(uint16_t spineIndex, float p
   if (!bookmarks.push_back(bm)) return AddResult::Unavailable;
   dirty = true;
   saveToFile();
+  BookOrbitChangeJournal::note(bookFilePath);
   return AddResult::Added;
 }
 
@@ -570,6 +572,7 @@ void BookmarkStore::removeBookmarkForPage(uint16_t spineIndex, float pageProgres
   bookmarks.erase(it);
   dirty = true;
   saveToFile();
+  BookOrbitChangeJournal::note(bookFilePath);
 }
 
 bool BookmarkStore::stampMissingTimestamp(const size_t index, const uint32_t timestamp) {
@@ -595,6 +598,7 @@ bool BookmarkStore::removeBookmarkAt(size_t index) {
   bookmarks.erase(bookmarks.begin() + index);
   dirty = true;
   saveToFile();
+  BookOrbitChangeJournal::note(bookFilePath);
   return true;
 }
 
