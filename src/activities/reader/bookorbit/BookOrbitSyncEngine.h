@@ -76,8 +76,16 @@ class BookOrbitSyncEngine {
   // unattended: the sleep sync, which nobody watches. Smart sync's rules decide even when the
   // setting is off, and what they cannot decide waits for the next manual sync.
   BookOrbitSyncEngine(GfxRenderer& renderer, Host& host, std::string epubPath, LocalPosition local, bool unattended);
+  // A book other than the one open (BookOrbitLibrarySync): its position is read from its saved
+  // progress once the sync needs it, with the book loaded for the server's position anyway.
+  BookOrbitSyncEngine(GfxRenderer& renderer, Host& host, std::string epubPath, bool unattended);
 
+  // Sets the clock, then sync().
   Outcome run();
+  // Asks NTP for the time, once per boot: the stats and the uploaded position are dated by it.
+  static void setClock();
+  // The book's sync, on the session a sync of several books holds when there is one.
+  Outcome sync();
   Outcome applyRemote();
   Outcome uploadLocal();
   // Frees the TLS session once no request follows.
@@ -113,6 +121,8 @@ class BookOrbitSyncEngine {
   Host& host;
   std::string epubPath;
   LocalPosition localPosition;
+  // False until ensureLocalPosition() has read a position the caller did not give.
+  bool localKnown;
   bool unattended;
 
   std::shared_ptr<Epub> epub;  // null until lazy-loaded after TLS in fetchProgress()
@@ -137,6 +147,8 @@ class BookOrbitSyncEngine {
   bool decidesAlone() const;
   bool woken() const { return host.wakeRequested(); }
   void ensureEpubLoaded();
+  // The saved position, read with the book loaded. False, logged, when it cannot be.
+  bool ensureLocalPosition();
 
   Outcome fetchProgress();
   // The reading stats, then the highlights and bookmarks, on the session fetchProgress()

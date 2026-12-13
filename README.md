@@ -117,13 +117,22 @@ BookOrbit identifies books by the binary partial-MD5 hash of the EPUB file (the 
 
 With the BookOrbit Home theme, BookOrbit Sync, from the menu or a shortcut, does what the BookOrbit tile and Sync on Sleep do: once the book is synced, it refreshes Home and looks for BookOrbit books copied to the card, on the same connection, before taking you back to the book. With no book open, it refreshes Home alone.
 
+### Syncing all your books
+
+**Settings → System → BookOrbit Sync → Books to Sync** chooses what BookOrbit Sync and Sync on Sleep sync, and the BookOrbit Home's tile. **Current Book**, the default, syncs the book you last had open. **All Books** then also syncs every other book with something to send or to receive, under any theme, and syncs with no book open too:
+
+- books you read, highlighted or bookmarked on the reader since their last sync;
+- books of your reading history that another device read further since their last sync from the reader (books downloaded from the catalog), or that have highlights from another device waiting.
+
+The other books on the card are left alone. Their positions follow the Smart sync rules, as with Sync on Sleep: when those rules cannot decide (both sides moved, or the book was never synced from this reader), the position stays as it is until you sync that book from the book itself. Highlights, bookmarks and reading sessions sync either way. BookOrbit Sync ends on a summary of the books synced, the ones that failed and the ones waiting for your choice. Up to 20 books are synced at a time, and the rest follow with the next sync.
+
 ### Syncing when the device goes to sleep
 
 Turn on **Settings → System → BookOrbit Sync → Sync on Sleep** and the device syncs the book you last had open every time it goes to sleep, whether from the power button, the sleep timer or a Quick Lock timeout. The sleep screen goes up first. The device then joins a saved Wi-Fi network (the last one used first, then any other saved network in range), runs a full sync behind that screen, draws the sleep screen again and finishes going to sleep. Nothing else is shown. The second refresh is there because the sleep screen loses some contrast while the sync runs behind it; a Quick Resume screen comes back in plain black and white, without the smoothed text the reader draws.
 
 - **Waking the device cancels the sync.** Press Power the way you would to wake it. The sync stops at its next step and the device wakes as usual. Whatever the sync had already sent is kept, and the rest follows on the next sync.
 - **Progress follows the Smart sync rules**, whatever **Sync Behavior** says, because nobody is there to answer the choice screen. When those rules cannot decide (the first sync of a book on this device, or both sides having moved), progress is left alone for your next manual sync. Highlights, bookmarks and reading sessions sync either way.
-- **It is skipped** when no book is open, when no Wi-Fi network is saved, and when the battery is below 10% with no charger connected.
+- **It is skipped** when no book is open (unless **Books to Sync** is **All Books**), when no Wi-Fi network is saved, and when the battery is below 10% with no charger connected.
 
 Each sync keeps Wi-Fi on for a few seconds, and longer when no saved network answers, so the option is off by default.
 

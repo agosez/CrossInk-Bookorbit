@@ -493,7 +493,10 @@ int sendBookOrbitRequest(const char* method, const std::string& url, const JsonB
 #ifdef SIMULATOR
 BookOrbitSyncClient::Session::Session() {}
 BookOrbitSyncClient::Session::~Session() {}
+bool BookOrbitSyncClient::hasSession() { return false; }
 #else
+bool BookOrbitSyncClient::hasSession() { return s_session != nullptr; }
+
 BookOrbitSyncClient::Session::Session() {
   s_sessionHandshakePaid = false;
   s_session = makeUniqueNoThrow<freeink::SecureHttpClient>();
@@ -1711,6 +1714,83 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::exchangeBookmarks(
   collect("delete", true);
   if (!outIncoming->empty()) {
     LOG_INF("BookOrbit", "Server sent %u bookmark change(s)", (unsigned)outIncoming->size());
+  }
+  return OK;
+}
+
+BookOrbitSyncClient::Error BookOrbitSyncClient::pendingAnnotationBooks(const std::string& deviceModel,
+                                                                       const char* const* hashes, const size_t count,
+                                                                       void (*pending)(size_t index, void* context),
+                                                                       void* context) {
+  lastHttpCode = 0;
+  lastTransportError = 0;
+  if (!BOOKORBIT_STORE.hasCredentials()) return NO_CREDENTIALS;
+  if (count == 0) return OK;
+
+  const std::string url = BOOKORBIT_STORE.getBaseUrl() + "/plugin/annotations/pending";
+  const uint32_t freeHeap = ESP.getFreeHeap();
+  const uint32_t heapFloor = requiredHeapFloor();
+  if (freeHeap < heapFloor) {
+    LOG_ERR("BookOrbit", "Insufficient heap for sync request: %u bytes free (need %u)", freeHeap, heapFloor);
+    return LOW_MEMORY;
+  }
+
+  JsonBody body;
+  {
+    JsonDocument doc;
+    // Both required: the server answers 400 without either.
+    doc["deviceId"] = deviceId();
+    doc["deviceModel"] = deviceModel;
+    doc["pluginVersion"] = "crossink-bo-1";
+    JsonArray list = doc["hashes"].to<JsonArray>();
+    for (size_t i = 0; i < count; i++) list.add(hashes[i]);
+    if (!body.build(doc)) return LOW_MEMORY;
+  }
+
+#ifdef SIMULATOR
+  HTTPClient http;
+  std::unique_ptr<WiFiClientSecure> secureClient;
+  WiFiClient plainClient;
+
+  if (isHttpsUrl(url)) {
+    secureClient.reset(new WiFiClientSecure);
+    secureClient->setInsecure();
+    http.begin(*secureClient, url.c_str());
+  } else {
+    http.begin(plainClient, url.c_str());
+  }
+  addAuthHeaders(http);
+  http.addHeader("Content-Type", "application/json");
+
+  const int httpCode = http.POST(body.c_str());
+  std::string response = httpCode > 0 ? http.getString().c_str() : "";
+  http.end();
+#else
+  std::string response;
+  const int httpCode = sendBookOrbitRequest("POST", url, &body, response);
+#endif
+  lastHttpCode = httpCode > 0 ? httpCode : 0;
+  lastTransportError = httpCode < 0 ? httpCode : 0;
+  body.release();
+  LOG_DBG("BookOrbit", "Pending highlights response: %d", httpCode);
+
+  if (httpCode < 0) return transportFailure();
+  if (httpCode == 401) return AUTH_FAILED;
+  if (httpCode < 200 || httpCode >= 300) return SERVER_ERROR;
+
+  JsonDocument filter;
+  filter["pending"] = true;
+  JsonDocument doc;
+  if (deserializeJson(doc, response, DeserializationOption::Filter(filter)) != DeserializationError::Ok) {
+    LOG_ERR("BookOrbit", "Failed to parse the pending highlights response");
+    return JSON_ERROR;
+  }
+  for (JsonVariantConst listed : doc["pending"].as<JsonArrayConst>()) {
+    const char* hash = listed.as<const char*>();
+    if (!hash) continue;
+    for (size_t i = 0; i < count; i++) {
+      if (strcasecmp(hashes[i], hash) == 0) pending(i, context);
+    }
   }
   return OK;
 }

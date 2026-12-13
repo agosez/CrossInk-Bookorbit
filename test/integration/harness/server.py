@@ -51,6 +51,13 @@ FRESH_BOOK = {
     "finished_elsewhere": 53,
     "bookmark_push_backlog": 54,
     "bookmark_pull_backlog": 55,
+    "sync_all_open": 56,
+    "sync_all_moved": 57,
+    "sync_all_pending": 58,
+    "sync_all_quiet": 59,
+    "sync_all_elsewhere": 60,
+    "sync_all_listed": 61,
+    "sync_all_no_book": 62,
 }
 
 

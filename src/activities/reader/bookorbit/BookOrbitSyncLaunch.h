@@ -1,11 +1,14 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 
 #include "CrossPointSettings.h"
 #include "ProgressMapper.h"
+
+class Epub;
 
 // The book a BookOrbit network boot syncs, rebuilt from its saved progress and the restart
 // payload: what the reader hands a sync it starts itself.
@@ -34,5 +37,9 @@ uint32_t restartPayload(std::optional<uint16_t> paragraphIndex, uint8_t orientat
 // Loads epubPath and its saved position for the network boot's sync, finishing a catalog
 // update the book left halfway. False, logged, when the book cannot be loaded.
 bool loadBook(const std::string& epubPath, uint32_t payload, BookOrbitSyncBook& book);
+
+// The position saved for a loaded book, as the sync sends it: what loadBook() fills in
+// besides the orientation.
+void readSavedPosition(const std::shared_ptr<Epub>& epub, uint32_t payload, BookOrbitSyncBook& book);
 
 }  // namespace BookOrbitSyncLaunch

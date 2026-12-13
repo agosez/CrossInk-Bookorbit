@@ -16,9 +16,12 @@
 
 BookOrbitSleepSyncActivity::BookOrbitSleepSyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                        const std::string& epubPath,
-                                                       BookOrbitSyncEngine::LocalPosition local)
-    : Activity("BookOrbitSleepSync", renderer, mappedInput),
-      engine(renderer, *this, epubPath, std::move(local), /*unattended=*/true) {}
+                                                       BookOrbitSyncEngine::LocalPosition local, const bool syncLibrary)
+    : Activity("BookOrbitSleepSync", renderer, mappedInput) {
+  BookOrbitSyncEngine::Host& host = *this;  // a private base, out of reach of emplace()
+  if (!epubPath.empty()) engine.emplace(renderer, host, epubPath, std::move(local), /*unattended=*/true);
+  if (syncLibrary) library.emplace(renderer, &sleepSyncWakeRequested, BookOrbitLibrarySync::Progress{});
+}
 
 bool BookOrbitSleepSyncActivity::wakeRequested() const { return sleepSyncWakeRequested(); }
 
@@ -37,7 +40,9 @@ void BookOrbitSleepSyncActivity::loop() {
   // (the Library index, the hashes) runs before Wi-Fi takes its share of the heap.
   const bool bookOrbitHome = UITheme::hasBookOrbitHome();
   if (bookOrbitHome) BookOrbitDeviceScan::prepare(&sleepSyncWakeRequested);
+  if (library) library->prepare(engine ? engine->bookPath() : std::string());
   bool connected = false;
+  // Without an open book, nothing failed that the Home's refresh should wait for.
   Outcome outcome = Outcome::Postponed;
   if (SavedWifiConnect::connect(&sleepSyncWakeRequested)) {
     connected = true;
@@ -45,14 +50,21 @@ void BookOrbitSleepSyncActivity::loop() {
     WiFi.setSleep(false);
     sdFontSystem.releaseForNetwork(renderer);
     // The whole sync runs synchronously from here, decisions included.
-    outcome = engine.run();
-    if (outcome == Outcome::Woken) wake();
+    BookOrbitSyncEngine::setClock();
+    if (wakeRequested()) wake();
+    if (engine) {
+      outcome = engine->run();
+      if (outcome == Outcome::Woken) wake();
+      engine->closeSession();
+    }
+    // A book that failed most likely failed for the server or the network: the others wait too.
+    if (library && outcome != Outcome::Failed && !library->run()) wake();
   } else if (wakeRequested()) {
     wake();
   } else {
     LOG_INF("BookOrbit", "Sleep sync skipped: no saved network answered");
   }
-  engine.closeSession();
+  if (engine) engine->closeSession();
   // The BookOrbit Home draws from what this boot's network leaves behind. Each step is
   // retried by the next sync, so a wake press can end it anywhere. Its tile dates the
   // snapshot as the last sync: a sync that failed for the book leaves it as it was, or

@@ -5,6 +5,7 @@
 #include <HalClock.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Memory.h>
 #include <WallClock.h>
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/reader/ReaderUtils.h"
+#include "activities/reader/bookorbit/BookOrbitLibrarySync.h"
 #include "activities/reader/bookorbit/BookOrbitSyncActivity.h"
 #include "activities/reader/bookorbit/BookOrbitSyncSimHooks.h"
 #include "components/UITheme.h"
@@ -31,9 +33,18 @@ constexpr int PROGRESS_BAR_HEIGHT = 16;
 
 BookOrbitHomeRefreshActivity::BookOrbitHomeRefreshActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                            std::unique_ptr<BookOrbitSyncActivity> bookSync,
-                                                           const Landing landing)
-    : Activity("BookOrbitHomeRefresh", renderer, mappedInput), bookSync(std::move(bookSync)), landing(landing) {
+                                                           const Landing landing, const bool syncLibrary)
+    : Activity("BookOrbitHomeRefresh", renderer, mappedInput),
+      bookSync(std::move(bookSync)),
+      landing(landing),
+      withHome(UITheme::hasBookOrbitHome()) {
   if (this->bookSync) this->bookSync->runInsideHomeSync();
+  if (syncLibrary) {
+    library = makeUniqueNoThrow<BookOrbitLibrarySync>(
+        renderer, nullptr, BookOrbitLibrarySync::Progress{this, &BookOrbitHomeRefreshActivity::onLibraryBook});
+    if (!library)
+      LOG_ERR("BookOrbit", "OOM: library sync (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  }
 }
 
 BookOrbitHomeRefreshActivity::~BookOrbitHomeRefreshActivity() = default;
@@ -50,10 +61,14 @@ void BookOrbitHomeRefreshActivity::onEnter() {
 void BookOrbitHomeRefreshActivity::connect() {
   // The BookOrbit theme's sync also recognises books copied to the card; its offline half
   // (the Library index, the hashes) runs before Wi-Fi takes its share of the heap.
-  const BookOrbitDeviceScan::Progress progress{this, &BookOrbitHomeRefreshActivity::onScanProgress};
-  BookOrbitDeviceScan::prepare(nullptr, &progress);
+  if (withHome) {
+    const BookOrbitDeviceScan::Progress progress{this, &BookOrbitHomeRefreshActivity::onScanProgress};
+    BookOrbitDeviceScan::prepare(nullptr, &progress);
+  }
+  // The other books' list, from the card's files: before Wi-Fi too.
+  if (library) library->prepare(bookSync ? bookSync->bookPath() : std::string());
   // As the book sync does on its own, before Wi-Fi takes its share of the heap.
-  if (bookSync) sdFontSystem.releaseLoadedFont(renderer);
+  if (bookSync || library) sdFontSystem.releaseLoadedFont(renderer);
   // Shown again if the Wi-Fi screen hands back before the refresh starts.
   state = State::Connecting;
   startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
@@ -66,9 +81,65 @@ void BookOrbitHomeRefreshActivity::connect() {
                            if (bookSync) {
                              bookSyncPending = true;
                            } else {
-                             refreshPending = true;
+                             afterBook();
                            }
                          });
+}
+
+void BookOrbitHomeRefreshActivity::afterBook() {
+  if (library) {
+    state = State::SyncingBooks;
+    libraryPending = true;
+    return;
+  }
+  afterLibrary();
+}
+
+void BookOrbitHomeRefreshActivity::afterLibrary() {
+  if (withHome) {
+    state = State::Refreshing;
+    refreshPending = true;
+    return;
+  }
+  SavedWifiConnect::disconnect();
+  land();
+}
+
+void BookOrbitHomeRefreshActivity::onLibraryBook(void* context, const size_t done, const size_t total) {
+  auto* self = static_cast<BookOrbitHomeRefreshActivity*>(context);
+  self->booksDone = done;
+  self->booksTotal = total;
+  self->showStep(State::SyncingBooks);
+}
+
+void BookOrbitHomeRefreshActivity::runLibrary() {
+  libraryRan = true;
+  sdFontSystem.releaseForNetwork(renderer);
+  showStep(State::SyncingBooks);
+  // Set by the open book's sync when there was one.
+  BookOrbitSyncEngine::setClock();
+  library->run();
+  const BookOrbitLibrarySync::Summary summary = library->summary();
+  library.reset();
+
+  bookLines[0].clear();
+  bookLines[1].clear();
+  if (summary.synced + summary.failed + summary.postponed == 0) {
+    afterLibrary();
+    return;
+  }
+  char line[96];
+  snprintf(line, sizeof(line), tr(STR_BOOKORBIT_BOOKS_SYNCED_FORMAT), static_cast<int>(summary.synced),
+           static_cast<int>(summary.failed));
+  bookLines[0] = line;
+  if (summary.postponed > 0) {
+    snprintf(line, sizeof(line), tr(STR_BOOKORBIT_BOOKS_POSTPONED_FORMAT), static_cast<int>(summary.postponed));
+    bookLines[1] = line;
+  }
+  // Held for a moment before the Home's refresh or the restart.
+  state = State::BooksSummary;
+  summaryAt = millis();
+  requestUpdate();
 }
 
 void BookOrbitHomeRefreshActivity::runBookSync() {
@@ -84,14 +155,13 @@ void BookOrbitHomeRefreshActivity::runBookSync() {
       land();
       return;
     }
-    state = State::Refreshing;
-    refreshPending = true;
+    afterBook();
   });
 }
 
 void BookOrbitHomeRefreshActivity::land() {
-  // A scripted book sync ends here, past the Home refresh that follows it.
-  if (bookSyncRan) BookOrbitSyncSimHooks::endRunIfScripted("Home sync");
+  // A scripted sync ends here, past the steps that follow the book's.
+  if (bookSyncRan || libraryRan) BookOrbitSyncSimHooks::endRunIfScripted(withHome ? "Home sync" : "Library sync");
   if (landing == Landing::Reader) {
     silentRestartToReader();
   } else {
@@ -184,6 +254,11 @@ void BookOrbitHomeRefreshActivity::loop() {
     runBookSync();
     return;
   }
+  if (libraryPending) {
+    libraryPending = false;
+    runLibrary();
+    return;
+  }
   if (refreshPending) {
     refreshPending = false;
     runRefresh();
@@ -191,12 +266,13 @@ void BookOrbitHomeRefreshActivity::loop() {
   }
   if (state == State::Failed && millis() - failedAt >= FAILURE_MESSAGE_MS) land();
   if (state == State::ScanSummary && millis() - summaryAt >= SUMMARY_MESSAGE_MS) land();
+  if (state == State::BooksSummary && millis() - summaryAt >= SUMMARY_MESSAGE_MS) afterLibrary();
 }
 
 void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
   char line[96];
   const char* status = tr(STR_LOADING);
-  bool showSummary = false;
+  const std::string* lines = nullptr;
   size_t done = 0;
   size_t total = 0;
   switch (state) {
@@ -226,16 +302,25 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
           break;
       }
       break;
+    case State::SyncingBooks:
+      status = tr(STR_BOOKORBIT_SYNCING_BOOKS);
+      done = booksDone;
+      total = booksTotal;
+      break;
+    case State::BooksSummary:
+      status = tr(STR_BOOKORBIT_BOOKS_SYNCED);
+      lines = bookLines;
+      break;
     case State::Refreshing:
       status = tr(STR_HOME_FETCHING_STATS);
       break;
     case State::DecodingCovers:
       status = tr(STR_HOME_PREPARING_COVERS);
-      showSummary = true;
+      lines = summaryLines;
       break;
     case State::ScanSummary:
       status = tr(STR_BOOKORBIT_SCAN_DONE);
-      showSummary = true;
+      lines = summaryLines;
       break;
     case State::Failed:
       status = tr(STR_BOOKORBIT_CATALOG_ERROR);
@@ -264,9 +349,9 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
                         done, total);
     y += PROGRESS_BAR_HEIGHT + gap;
   }
-  for (const std::string& summary : summaryLines) {
-    if (!showSummary || summary.empty()) continue;
-    y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, summary.c_str(), 3) + gap;
+  for (size_t i = 0; lines != nullptr && i < 2; i++) {
+    if (lines[i].empty()) continue;
+    y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, lines[i].c_str(), 3) + gap;
   }
   renderer.displayBuffer();
 }

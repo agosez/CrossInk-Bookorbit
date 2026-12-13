@@ -20,6 +20,7 @@
 #include "BookOrbitRemotePosition.h"
 #include "BookOrbitStatsQueue.h"
 #include "BookOrbitStatsUpload.h"
+#include "BookOrbitSyncLaunch.h"
 #include "BookOrbitSyncMarkerFile.h"
 #include "CrossPointSettings.h"
 #include "KOReaderDocumentId.h"
@@ -46,6 +47,15 @@ BookOrbitSyncEngine::BookOrbitSyncEngine(GfxRenderer& renderer, Host& host, std:
       host(host),
       epubPath(std::move(epubPath)),
       localPosition(std::move(local)),
+      localKnown(true),
+      unattended(unattended) {}
+
+BookOrbitSyncEngine::BookOrbitSyncEngine(GfxRenderer& renderer, Host& host, std::string epubPath, const bool unattended)
+    : renderer(renderer),
+      host(host),
+      epubPath(std::move(epubPath)),
+      localPosition{0, 0, 1, {}},
+      localKnown(false),
       unattended(unattended) {}
 
 BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::settled(const Outcome outcome) {
@@ -77,17 +87,38 @@ void BookOrbitSyncEngine::ensureEpubLoaded() {
   }
 }
 
-BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::run() {
+bool BookOrbitSyncEngine::ensureLocalPosition() {
+  if (localKnown) return true;
+  ensureEpubLoaded();
+  if (!epub) return false;
+  BookOrbitSyncBook book;
+  BookOrbitSyncLaunch::readSavedPosition(epub, 0, book);
+  localPosition = {book.spineIndex, book.pageNumber, book.totalPagesInSpine, std::move(book.localProgress)};
+  localKnown = true;
+  return true;
+}
+
+void BookOrbitSyncEngine::setClock() {
+  // Each sync has a boot of its own, whose first book sets the clock for the rest.
+  static bool set = false;
+  if (set) return;
+  set = true;
   // Capture the pre-NTP clock so WallClock can compute this power era's correction
   // delta; queued stats stamped before this moment get fixed to exact time below.
   uint32_t epochBeforeNtp = 0;
   WallClock::now(epochBeforeNtp);
   syncTimeWithNTP();
   WallClock::markNtpSynced(epochBeforeNtp);
+}
+
+BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::run() {
+  setClock();
   if (woken()) return Outcome::Woken;
+  return sync();
+}
 
+BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::sync() {
   host.showStatus(tr(STR_CALC_HASH));
-
   return fetchProgress();
 }
 
@@ -114,7 +145,10 @@ BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::fetchProgress() {
   // through a user wait can be closed by the server, but a re-handshake on the kept
   // session fails cleanly (NETWORK_ERROR, retry next sync) where a fresh one was refused
   // outright before it could try.
-  session = makeUniqueNoThrow<BookOrbitSyncClient::Session>();
+  //
+  // A sync of several books holds one session for all of them (BookOrbitLibrarySync): a
+  // session of the book's own would replace it and close its connection.
+  if (!BookOrbitSyncClient::hasSession()) session = makeUniqueNoThrow<BookOrbitSyncClient::Session>();
   const BookOrbitSyncClient::Error result = BookOrbitSyncClient::getProgress(documentHash, remoteProgress);
   LOG_INF("BookOrbit", "Progress fetch result=%d (http=%d)", static_cast<int>(result),
           BookOrbitSyncClient::lastHttpCode);
@@ -128,7 +162,7 @@ BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::fetchProgress() {
 
   if (result == BookOrbitSyncClient::NOT_FOUND) {
     if (decidesAlone()) {
-      LOG_DBG("BookOrbit", "Smart sync: no remote progress, uploading local %.6f", localPosition.progress.percentage);
+      LOG_DBG("BookOrbit", "Smart sync: no remote progress, uploading the local position");
       return uploadLocal();
     }
     return Outcome::NoRemoteProgress;
@@ -267,7 +301,7 @@ void BookOrbitSyncEngine::resolveUpdateBook() {
 
 BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::resolveRemoteProgress() {
   ensureEpubLoaded();
-  if (!epub) {
+  if (!epub || !ensureLocalPosition()) {
     session.reset();
     return failed("");
   }
@@ -355,7 +389,7 @@ BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::applyRemote() {
 BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::uploadLocal() {
   // Since CrossInk v2.0.0 an unresolvable position comes back invalid instead of as a
   // guessed /body/p[N] path, which could send other readers to the start of the book.
-  if (!localPosition.progress.valid || localPosition.progress.xpath.empty()) {
+  if (!ensureLocalPosition() || !localPosition.progress.valid || localPosition.progress.xpath.empty()) {
     LOG_ERR("BookOrbit", "Local position has no structural xpointer; not uploading it");
     session.reset();
     host.releaseNetwork();

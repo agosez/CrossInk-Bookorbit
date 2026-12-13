@@ -184,12 +184,14 @@ class BookOrbitCatalogClient {
 
   /**
    * The account's read status of each of these books, in one listing request: `found` gets
-   * the book's index in bookIds and its status ("read", "reading", "rereading", "abandoned"
-   * and so on; empty when it has none). Books the server does not list are not passed.
-   * False when the request failed.
+   * the book's index in bookIds, its status ("read", "reading", "rereading", "abandoned"
+   * and so on; empty when it has none) and when it was last read, as UTC epoch seconds (the
+   * date its last position push carried; 0 when never). Books the server does not list are
+   * not passed. False when the request failed.
    */
   static bool fetchReadStatuses(const int64_t* bookIds, size_t count,
-                                void (*found)(size_t index, const char* status, void* context), void* context);
+                                void (*found)(size_t index, const char* status, uint32_t lastReadAt, void* context),
+                                void* context);
 
   /**
    * Fetch a page of a drill-down facet listing ("authors" or "series").

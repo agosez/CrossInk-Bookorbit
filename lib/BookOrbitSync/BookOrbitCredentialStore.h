@@ -40,6 +40,7 @@ class BookOrbitCredentialStore : public PersistableStore<BookOrbitCredentialStor
   std::string cfClientSecret;  // Cloudflare Access service token, Client Secret half
   BookOrbitSyncBehavior syncBehavior = BookOrbitSyncBehavior::ASK_EVERY_TIME;
   bool syncOnSleep = false;
+  bool syncAllBooks = false;
   // Discover over Recently Added, the Library page before shelves could be chosen.
   BookOrbitHomeShelfSource homeShelves[HOME_SHELF_COUNT] = {{BookOrbitHomeShelfKind::DISCOVER, {}, {}},
                                                             {BookOrbitHomeShelfKind::RECENTLY_ADDED, {}, {}}};
@@ -88,6 +89,17 @@ class BookOrbitCredentialStore : public PersistableStore<BookOrbitCredentialStor
   bool getSyncOnSleep() const {
     ensureLoaded();
     return syncOnSleep;
+  }
+
+  // Books to Sync: a manual or sleep sync also syncs the other books with changes to send or
+  // receive, after the open one (BookOrbitLibrarySync). Off: the open book alone.
+  void setSyncAllBooks(const bool enabled) {
+    ensureLoaded();
+    syncAllBooks = enabled;
+  }
+  bool getSyncAllBooks() const {
+    ensureLoaded();
+    return syncAllBooks;
   }
 
   // What the BookOrbit Home's Library page lists until it is customised: index 0 is the
