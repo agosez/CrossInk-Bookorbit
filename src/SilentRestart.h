@@ -70,8 +70,9 @@ constexpr uint32_t BOOKORBIT_SLEEP_SYNC_PAYLOAD_LIBRARY_CURRENT = 1u << 2;
 // BOOKORBIT_HOME_REFRESH payload: the same for the Home tile's sync, whose device scan
 // would otherwise rebuild a Library index that still matches the card.
 constexpr uint32_t BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT = 1u << 0;
-// BOOKORBIT_HOME_REFRESH payload: the Home tile's sync, which syncs the open book first, as
-// BookOrbit Sync does. A Home edit that needs a new shelf refreshes the Home alone.
+// BOOKORBIT_HOME_REFRESH payload: a sync, the Home tile's or BookOrbit Sync's without an open
+// book, which syncs the open book first, then the other books when Books to Sync is All Books.
+// A Home edit that needs a new shelf refreshes the Home alone.
 constexpr uint32_t BOOKORBIT_HOME_REFRESH_PAYLOAD_SYNC_BOOK = 1u << 1;
 
 constexpr bool isNetworkBootTargetValue(const uint32_t value) {

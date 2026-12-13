@@ -83,6 +83,10 @@ class BookOrbitSyncClient {
     Session& operator=(const Session&) = delete;
   };
 
+  // A Session is open: a step that would hold its own leaves the connection to that one, as a
+  // nested Session would replace the shared client and close the connection under it.
+  static bool hasSession();
+
   /**
    * Authenticate with the BookOrbit server (validate credentials).
    * @return OK on success, error code on failure
@@ -257,6 +261,15 @@ class BookOrbitSyncClient {
   static Error ackBookmarks(const std::string& documentHash, const std::string& deviceModel,
                             const std::vector<BookOrbitBookmarkAck>& applied,
                             const std::vector<uint32_t>& deletedServerIds);
+
+  /**
+   * Which of these books have highlight changes waiting for this device (POST
+   * /plugin/annotations/pending, BookOrbit 3.6.0 and later): `pending` gets the index in hashes
+   * of each one the server lists. A copy the server takes no position from is never listed.
+   * Bookmarks have no such question. SERVER_ERROR with lastHttpCode 404 on an older server.
+   */
+  static Error pendingAnnotationBooks(const std::string& deviceModel, const char* const* hashes, size_t count,
+                                      void (*pending)(size_t index, void* context), void* context);
 
   /**
    * Get human-readable error message for the last error.

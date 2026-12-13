@@ -79,14 +79,17 @@ inline bool progressIsFurther(const Progress& a, const Progress& b) {
 // CrossInk reads and writes, so a firmware revert keeps working. When both exist, the
 // further position wins: a detour through stock firmware never rewinds the fork's
 // position, and vice versa. Each home is a pair of slots (ProgressRecord.h).
-inline bool loadProgress(const Epub& epub, Progress& progress, const char* moduleName = "ERS") {
+// The same for a book that is not loaded: cachePath is its render cache folder
+// (Epub::cachePathForFilePath()).
+inline bool loadProgress(const std::string& bookPath, const std::string& cachePath, Progress& progress,
+                         const char* moduleName = "ERS") {
   Progress pathCopy;
-  const bool hasPathCopy = loadProgressPath(epub.getCachePath() + "/progress.bin", pathCopy, moduleName);
+  const bool hasPathCopy = loadProgressPath(cachePath + "/progress.bin", pathCopy, moduleName);
 
   Progress stateCopy;
   bool hasStateCopy = false;
   // Name-only lookup: reading must not create directories for every book a list renders.
-  const std::string stateDir = BookContentId::bookStateDirName(epub.getPath());
+  const std::string stateDir = BookContentId::bookStateDirName(bookPath);
   if (!stateDir.empty()) {
     hasStateCopy = loadProgressPath(stateDir + "/progress.bin", stateCopy, moduleName);
   }
@@ -104,6 +107,10 @@ inline bool loadProgress(const Epub& epub, Progress& progress, const char* modul
     return true;
   }
   return false;
+}
+
+inline bool loadProgress(const Epub& epub, Progress& progress, const char* moduleName = "ERS") {
+  return loadProgress(epub.getPath(), epub.getCachePath(), progress, moduleName);
 }
 
 // On reader entry only, recover a compatible CrossPoint position without

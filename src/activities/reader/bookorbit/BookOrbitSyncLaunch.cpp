@@ -35,7 +35,19 @@ bool loadBook(const std::string& epubPath, const uint32_t payload, BookOrbitSync
   BookUpdateMigration::finish(*epub);
 
   epub->setupCacheDir();
+  readSavedPosition(epub, payload, book);
 
+  // One-based in the payload; 0 means the sync ran without a reader orientation
+  // override and follows the global setting (see SilentRestart.h).
+  const uint32_t orientationBits =
+      (payload & BOOKORBIT_SYNC_PAYLOAD_ORIENTATION_MASK) >> BOOKORBIT_SYNC_PAYLOAD_ORIENTATION_SHIFT;
+  book.readerOrientation = orientationBits > 0 && orientationBits <= CrossPointSettings::ORIENTATION_COUNT
+                               ? static_cast<uint8_t>(orientationBits - 1)
+                               : CrossPointSettings::ORIENTATION_COUNT;
+  return true;
+}
+
+void readSavedPosition(const std::shared_ptr<Epub>& epub, const uint32_t payload, BookOrbitSyncBook& book) {
   EpubReaderUtils::Progress progress;
   if (EpubReaderUtils::loadProgress(*epub, progress, "BookOrbit")) {
     book.spineIndex = progress.spineIndex;
@@ -62,15 +74,6 @@ bool loadBook(const std::string& epubPath, const uint32_t payload, BookOrbitSync
   book.localProgress = ProgressMapper::toKOReader(epub, localPos);
   const int tocIdx = epub->getTocIndexForSpineIndex(book.spineIndex);
   book.chapterName = (tocIdx >= 0) ? epub->getTocItem(tocIdx).title : "";
-
-  // One-based in the payload; 0 means the sync ran without a reader orientation
-  // override and follows the global setting (see SilentRestart.h).
-  const uint32_t orientationBits =
-      (payload & BOOKORBIT_SYNC_PAYLOAD_ORIENTATION_MASK) >> BOOKORBIT_SYNC_PAYLOAD_ORIENTATION_SHIFT;
-  book.readerOrientation = orientationBits > 0 && orientationBits <= CrossPointSettings::ORIENTATION_COUNT
-                               ? static_cast<uint8_t>(orientationBits - 1)
-                               : CrossPointSettings::ORIENTATION_COUNT;
-  return true;
 }
 
 }  // namespace BookOrbitSyncLaunch

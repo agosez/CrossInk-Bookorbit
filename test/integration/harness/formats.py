@@ -294,6 +294,34 @@ def local_highlight(text: str, timestamp: int, epoch: int, spine: int = 1, parag
 # Its header carries the CRC32 of the configured server URL, which the firmware keeps verbatim.
 
 
+def _sync_file_crc(payload: bytes) -> int:
+    """SyncFiles' trailing checksum: uzlib's CRC-32, zlib's own."""
+    return zlib.crc32(payload)
+
+
+def write_change_journal(path: Path, book_paths: list[str]) -> None:
+    """/.crosspoint/bookorbit_changed.bin (docs/file-formats.md): the books changed on the
+    device since their last BookOrbit sync, oldest first."""
+    payload = bytes([1]) + b"".join(struct.pack("<H", len(book_path.encode())) + book_path.encode()
+                                    for book_path in book_paths)
+    path.write_bytes(payload + struct.pack("<I", _sync_file_crc(payload)))
+
+
+def read_change_journal(path: Path) -> list[str]:
+    if not path.exists():
+        return []
+    raw = path.read_bytes()
+    payload = raw[:-4]
+    assert struct.unpack("<I", raw[-4:])[0] == _sync_file_crc(payload), f"{path.name}: checksum mismatch"
+    assert payload[0] == 1, f"{path.name}: version {payload[0]}"
+    book_paths, offset = [], 1
+    while offset < len(payload):
+        (length,) = struct.unpack_from("<H", payload, offset)
+        book_paths.append(payload[offset + 2:offset + 2 + length].decode())
+        offset += 2 + length
+    return book_paths
+
+
 def write_download_index(path: Path, server_url: str, entries: list[tuple[int, str, int]],
                          version: int) -> None:
     """Writes (bookId, sdPath, fileSize) entries as a BOD1 or BOD2 index."""

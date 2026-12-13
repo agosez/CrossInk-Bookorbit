@@ -285,7 +285,8 @@ int BookOrbitCatalogClient::fetchBookTotal(const BookOrbitBookQuery& query) {
 }
 
 bool BookOrbitCatalogClient::fetchReadStatuses(const int64_t* bookIds, const size_t count,
-                                               void (*found)(size_t index, const char* status, void* context),
+                                               void (*found)(size_t index, const char* status, uint32_t lastReadAt,
+                                                             void* context),
                                                void* context) {
   if (!BOOKORBIT_STORE.hasCredentials() || bookIds == nullptr || count == 0 || found == nullptr) return false;
   BookOrbitBookQuery query;
@@ -294,7 +295,7 @@ bool BookOrbitCatalogClient::fetchReadStatuses(const int64_t* bookIds, const siz
     query.ids += std::to_string(bookIds[i]);
   }
   JsonDocument filter;
-  bookOrbitSetFilter(filter, R"({"items":[{"id":true,"readStatus":true}]})");
+  bookOrbitSetFilter(filter, R"({"items":[{"id":true,"readStatus":true,"lastReadAt":true}]})");
   JsonDocument doc;
   if (!fetchJson(booksUrl(query, 1, static_cast<int>(count)), filter, doc)) {
     LOG_ERR("BookOrbit", "Read statuses unavailable for %u books", static_cast<unsigned>(count));
@@ -305,7 +306,7 @@ bool BookOrbitCatalogClient::fetchReadStatuses(const int64_t* bookIds, const siz
   for (JsonObjectConst item : doc["items"].as<JsonArrayConst>()) {
     const int64_t id = item["id"] | 0;
     for (size_t i = 0; i < count; i++) {
-      if (bookIds[i] == id) found(i, item["readStatus"] | "", context);
+      if (bookIds[i] == id) found(i, item["readStatus"] | "", parseUtcTimestamp(item["lastReadAt"] | ""), context);
     }
   }
   return true;

@@ -44,6 +44,7 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncEngine
   // Home on the same connection and decides where the device goes. Wi-Fi is up when this sync
   // starts and stays up when it ends, and its end hands back to that activity.
   void runInsideHomeSync() { inHomeSync = true; }
+  const std::string& bookPath() const { return engine.bookPath(); }
   // The orientation the sync's screens use: the reader's, when the sync came from a book shown
   // in its own orientation.
   uint8_t screenOrientation() const;

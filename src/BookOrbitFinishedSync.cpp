@@ -79,7 +79,7 @@ void BookOrbitFinishedSync::fetch() {
 
   const bool fetched = BookOrbitCatalogClient::fetchReadStatuses(
       ids.data(), count,
-      [](const size_t index, const char* status, void* context) {
+      [](const size_t index, const char* status, uint32_t, void* context) {
         auto& found = *static_cast<std::array<ServerState, MAX_BOOKS>*>(context);
         found[index] = std::strcmp(status, "read") == 0 ? ServerState::Read : ServerState::NotRead;
       },
