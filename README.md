@@ -122,7 +122,8 @@ With the BookOrbit Home theme, BookOrbit Sync, from the menu or a shortcut, does
 **Settings → System → BookOrbit Sync → Books to Sync** chooses what BookOrbit Sync and Sync on Sleep sync, and the BookOrbit Home's tile. **Current Book**, the default, syncs the book you last had open. **All Books** then also syncs every other book with something to send or to receive, under any theme, and syncs with no book open too:
 
 - books you read, highlighted or bookmarked on the reader since their last sync;
-- books of your reading history that another device read further since their last sync from the reader (books downloaded from the catalog), or that have highlights from another device waiting.
+- books of your reading history that another device read further since their last sync from the reader (books downloaded from the catalog), or that have highlights from another device waiting;
+- books downloaded from the catalog that another device is reading, among the 18 books in progress you read most recently. One you never opened on the reader is not opened by the sync: it opens where the other device left it the first time you open it.
 
 The other books on the card are left alone. Their positions follow the Smart sync rules, as with Sync on Sleep: when those rules cannot decide (both sides moved, or the book was never synced from this reader), the position stays as it is until you sync that book from the book itself. Highlights, bookmarks and reading sessions sync either way. BookOrbit Sync ends on a summary of the books synced, the ones that failed and the ones waiting for your choice. Up to 20 books are synced at a time, and the rest follow with the next sync.
 

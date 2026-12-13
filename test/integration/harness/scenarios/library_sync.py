@@ -12,7 +12,7 @@ from kosync import KosyncDevice
 from scenarios.highlights import add_peer_highlights, server_highlight
 from scenarios.home import write_recent_books
 from server import FRESH_BOOK, load_seed, peer_device, sim_device
-from sim import LIBRARY, SIM_DEVICE_ID, SimFs, sd_card, sleep_sync, sync
+from sim import LIBRARY, SIM_DEVICE_ID, SimFs, run_simulator, sd_card, sleep_sync, sync
 
 # BookOrbitSyncEngine::Outcome, as "Library sync: <path> (outcome=N)" logs it.
 OUTCOME_ALREADY_SYNCED = 3
@@ -150,3 +150,41 @@ def scenario_sync_all_books_without_book() -> None:
 
     remote = sim_device(manifest).get_progress(book["hash"])
     assert remote.get("device_id") == SIM_DEVICE_ID, f"the book's position was not uploaded: {remote}"
+
+
+def scenario_sync_all_books_kept() -> None:
+    """Sync on Sleep with Books to Sync on All Books: a catalog download on the card that was
+    never opened here, but is in progress on the server, gets the other device's position
+    kept without being opened. Its first opening then starts there, and records it as synced."""
+    manifest, library = load_seed()
+    book = library[FRESH_BOOK["sync_all_kept"]]
+    peer = peer_device(manifest)
+    book_id = next(item["id"] for item in sim_device(manifest).catalog_manifest()
+                   for f in item["files"] if f["fileHash"] == book["hash"])
+
+    with sd_card(manifest) as fs:
+        fs.enable_sync_on_sleep()
+        fs.update_bookorbit(syncAllBooks=True)
+        fs.set_open_book("")
+        sim_path = f"/books/{Path(book['file']).name}"
+        fs.place(LIBRARY / book["file"], sim_path)
+        fs.write_download_index([(book_id, sim_path, fs.path(sim_path).stat().st_size)], version=2)
+        read_at = peer_reads(peer, book, LATE_XPATH, 0.7)
+        kept = fs.state_dir(book["hash"]) / "bookorbit_kept.bin"
+
+        output = sleep_sync(fs, timeout_s=150)
+        assert f"Library sync: {sim_path} was read elsewhere, never here" in output, \
+            f"the books in progress on the server (read at {read_at}) did not list the book"
+        assert synced(output, sim_path, OUTCOME_APPLIED), "the server's position was not kept"
+        assert kept.exists(), "no position was kept for the book's first opening"
+        assert not fs.progress_file(sim_path).exists(), "the book was given a position before its first opening"
+
+        fs.set_asleep_in_book(sim_path)
+        output = run_simulator(fs, input_script="8000:QUIT", choice="none", timeout_s=30, wake_into_reader=True)
+        assert "Entering activity: EpubReader" in output, "the book never opened"
+        assert "First opening at the position read on" in output, "the kept position was not applied"
+        progress = read_progress_bin(fs.progress_file(sim_path))
+        assert progress is not None and progress["spine"] == 3, f"the book did not open at the kept position: {progress}"
+        assert not kept.exists(), "the kept position outlived the first opening"
+        marker = fs.read_sync_marker(book["hash"])
+        assert marker is not None and marker["timestamp"] == read_at, f"the opening was not recorded as synced: {marker}"

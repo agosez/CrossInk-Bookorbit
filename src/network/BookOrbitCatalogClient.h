@@ -194,6 +194,14 @@ class BookOrbitCatalogClient {
                                 void* context);
 
   /**
+   * The account's books in progress, the last read first (the catalog's Continue Reading),
+   * up to count: `found` gets each one's id and when it was last read, as UTC epoch seconds.
+   * False when the request failed.
+   */
+  static bool fetchRecentlyRead(size_t count, void (*found)(int64_t bookId, uint32_t lastReadAt, void* context),
+                                void* context);
+
+  /**
    * Fetch a page of a drill-down facet listing ("authors" or "series").
    * @param sectionId The facet section id from the catalog root
    * @param page 1-based page number
