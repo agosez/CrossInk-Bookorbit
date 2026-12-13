@@ -14,9 +14,11 @@
 #include <ctime>
 #include <utility>
 
+#include "BookOrbitChangeJournal.h"
 #include "BookOrbitCredentialStore.h"
 #include "BookOrbitDownloadIndex.h"
 #include "BookOrbitRemotePosition.h"
+#include "BookOrbitStatsQueue.h"
 #include "BookOrbitStatsUpload.h"
 #include "BookOrbitSyncMarkerFile.h"
 #include "CrossPointSettings.h"
@@ -45,6 +47,12 @@ BookOrbitSyncEngine::BookOrbitSyncEngine(GfxRenderer& renderer, Host& host, std:
       epubPath(std::move(epubPath)),
       localPosition(std::move(local)),
       unattended(unattended) {}
+
+BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::settled(const Outcome outcome) {
+  // No later sync can place a book the server's library lacks, so it stops being one to retry.
+  if (outcome == Outcome::NotInLibrary || exchangesDone) BookOrbitChangeJournal::forget(epubPath);
+  return outcome;
+}
 
 BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::failed(std::string message) {
   failureMessage = std::move(message);
@@ -146,7 +154,8 @@ bool BookOrbitSyncEngine::exchangeReadingData() {
   // The server's changes come down first, then this device's go up. Applied before the
   // returns in fetchProgress(), not after: they leave early for a book the server holds no
   // progress for, and the highlights it just sent would leave with them.
-  if (highlights.exchangeKeys()) {
+  const bool highlightsExchanged = highlights.exchangeKeys();
+  if (highlightsExchanged) {
     if (highlights.hasIncoming()) {
       ensureEpubLoaded();
       if (epub) {
@@ -178,6 +187,12 @@ bool BookOrbitSyncEngine::exchangeReadingData() {
       LOG_ERR("BookOrbit", "Cannot place server bookmarks without the epub; they stay pending");
     }
   }
+
+  // A server that does not take this copy takes none of it until it is the library's: nothing
+  // more is left to try from here.
+  const bool copyRefused = highlights.documentUnmatched() || documentIncompatible();
+  exchangesDone = BookOrbitStatsQueue::queuedCount(BookContentId::bookStateDir(epubPath)) == 0 &&
+                  (copyRefused || (highlightsExchanged && bookmarks.finished()));
 
   showExchangeSummaries();
   if (woken()) return false;
@@ -293,7 +308,7 @@ std::optional<BookOrbitSyncEngine::Outcome> BookOrbitSyncEngine::decideAutomatic
       // whether the server moved in the meantime.
       BookOrbitSyncMarkerFile::write(stateDir, remoteProgress.timestamp, BookOrbitSmartSync::furtherOf(local, remote));
       session.reset();  // no request follows; free the TLS session before the reader reloads
-      return Outcome::AlreadySynced;
+      return settled(Outcome::AlreadySynced);
     case BookOrbitSmartSync::Decision::ApplyRemote:
       return applyRemote();
     case BookOrbitSmartSync::Decision::UploadLocal:
@@ -334,7 +349,7 @@ BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::applyRemote() {
   // already there the day the option gets switched on.
   BookOrbitSyncMarkerFile::write(BookContentId::bookStateDir(epubPath), remoteProgress.timestamp,
                                  {position.spineIndex, position.pageNumber, pageCount});
-  return Outcome::Applied;
+  return settled(Outcome::Applied);
 }
 
 BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::uploadLocal() {
@@ -376,7 +391,7 @@ BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::uploadLocal() {
   if (result == BookOrbitSyncClient::SERVER_ERROR && BookOrbitSyncClient::lastHttpCode == 404) {
     LOG_INF("BookOrbit", "Progress not uploaded: the server's library has no file with this hash");
     failureMessage = tr(STR_BOOKORBIT_SYNC_NOT_IN_LIBRARY);
-    return Outcome::NotInLibrary;
+    return settled(Outcome::NotInLibrary);
   }
   if (result != BookOrbitSyncClient::OK) {
     LOG_ERR("BookOrbit", "Progress upload failed (result=%d, http=%d)", static_cast<int>(result),
@@ -386,7 +401,7 @@ BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::uploadLocal() {
 
   BookOrbitSyncMarkerFile::write(BookContentId::bookStateDir(epubPath), progress.timestamp,
                                  {localPosition.spineIndex, localPosition.pageNumber, localPosition.totalPagesInSpine});
-  return Outcome::Uploaded;
+  return settled(Outcome::Uploaded);
 }
 
 std::optional<std::string> BookOrbitSyncEngine::remoteChapterTitle() const {

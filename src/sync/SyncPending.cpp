@@ -4,6 +4,7 @@
 #include <KOReaderCredentialStore.h>
 #include <Logging.h>
 
+#include "../BookOrbitChangeJournal.h"
 #include "CrossPointSettings.h"
 #include "SyncFiles.h"
 #include "SyncState.h"
@@ -128,6 +129,8 @@ bool ensureExists() {
 }
 
 bool mark(const std::string& path, const uint8_t bits) {
+  // BookOrbit keeps its own list, whatever the KOReader account and toggles say.
+  BookOrbitChangeJournal::note(path);
   const uint8_t allowed = allowedBits(bits);
   // A stats or clippings change that can't be queued right now (toggle off,
   // signed out, server not accepting them) would otherwise never be sent once
@@ -176,6 +179,7 @@ bool clearEverywhere(const uint8_t bits) {
 
 bool renamePath(const std::string& from, const std::string& to) {
   if (from == to) return true;
+  BookOrbitChangeJournal::renamePath(from, to);
   Edit edit;
   edit.path = &from;
   edit.renameTo = &to;
@@ -183,6 +187,7 @@ bool renamePath(const std::string& from, const std::string& to) {
 }
 
 bool removePath(const std::string& path) {
+  BookOrbitChangeJournal::removePath(path);
   Edit edit;
   edit.path = &path;
   edit.remove = true;

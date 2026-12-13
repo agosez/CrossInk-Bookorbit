@@ -337,9 +337,15 @@ void BookOrbitBookmarkSync::sendBacklog(BookOrbitSyncReporter& reporter) {
 
   const std::string stateDir = BookContentId::bookStateDir(epubPath);
   const BookOrbitAnnotationKeys noKeys{nullptr, 0, false};
+  // Stays true until the last batch is accepted: whatever stops the loop earlier leaves the rest.
   bool more = true;
   while (more && !reporter.wakeRequested()) {
-    if (!prepareNextBatch(bookmarkWatermark, more) || pendingBookmarks.empty()) break;
+    bool next = false;
+    if (!prepareNextBatch(bookmarkWatermark, next)) break;
+    if (pendingBookmarks.empty()) {
+      more = false;
+      break;
+    }
     bool unmatched = false;
     const BookOrbitSyncClient::Error result =
         BookOrbitSyncClient::exchangeBookmarks(documentHash, SETTINGS.getEffectiveDeviceName(), noKeys,
@@ -357,7 +363,9 @@ void BookOrbitBookmarkSync::sendBacklog(BookOrbitSyncReporter& reporter) {
       break;
     }
     bookmarkWatermark = pendingBookmarkWatermark;
+    more = next;
   }
+  moreToSend = more;
   pendingBookmarks.clear();
   pendingBookmarks.shrink_to_fit();
   reporter.endPhase();
@@ -392,13 +400,16 @@ void BookOrbitBookmarkSync::drainIncoming(const std::shared_ptr<Epub>& epub, Gfx
         unmatched) {
       LOG_ERR("BookOrbit", "Bookmark pull failed (http=%d); the rest arrives next sync",
               BookOrbitSyncClient::lastHttpCode);
+      more = true;
       break;
     }
     total = landed + offered;
   }
+  incomingMore = more;
   if (!incomingBookmarks.empty()) {
     LOG_INF("BookOrbit", "%u server bookmark change(s) left for the next sync", (unsigned)incomingBookmarks.size());
     incomingBookmarks.clear();
+    incomingMore = true;
   }
   reporter.endPhase();
 }

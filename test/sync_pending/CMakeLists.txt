@@ -4,6 +4,7 @@ add_executable(SyncPendingTest
  ${REPO_ROOT}/src/sync/SyncPending.cpp
  ${REPO_ROOT}/src/sync/SyncState.cpp
  ${REPO_ROOT}/src/sync/SyncParked.cpp
+ ${REPO_ROOT}/test/fork_stubs/BookOrbitChangeJournalNoop.cpp
  ${REPO_ROOT}/lib/uzlib/src/uzlib_checksums.c
 )
 target_include_directories(SyncPendingTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs

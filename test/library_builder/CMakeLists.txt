@@ -25,6 +25,7 @@ add_executable(BookCacheUtilsTest
   ${REPO_ROOT}/src/sync/SyncFiles.cpp
   ${REPO_ROOT}/src/sync/SyncIds.cpp
   ${REPO_ROOT}/src/sync/SyncPending.cpp
+  ${REPO_ROOT}/test/fork_stubs/BookOrbitChangeJournalNoop.cpp
   ${REPO_ROOT}/src/sync/SyncState.cpp
   ${REPO_ROOT}/src/sync/SyncParked.cpp
   ${REPO_ROOT}/lib/uzlib/src/uzlib_checksums.c

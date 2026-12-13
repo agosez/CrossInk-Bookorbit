@@ -37,6 +37,8 @@ class BookOrbitBookmarkSync {
   void sendBacklog(BookOrbitSyncReporter& reporter);
 
   bool hasIncoming() const { return !incomingBookmarks.empty(); }
+  // The exchange went through, and neither side has bookmark changes left for a later sync.
+  bool finished() const { return exchanged && !moreToSend && incomingBookmarks.empty() && !incomingMore; }
   // Applies the changes in hand, then pulls and applies the rest one batch per request, until
   // the server offers nothing more this device can take. Streams each received bookmark's
   // chapter to place it, in the lent framebuffer (see placeReceivedBookmark): no RenderLock may
