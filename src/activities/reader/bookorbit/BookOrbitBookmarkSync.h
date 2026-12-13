@@ -8,6 +8,7 @@
 
 #include "BookOrbitBookmarks.h"
 
+class BookOrbitSyncReporter;
 class Epub;
 class GfxRenderer;
 
@@ -25,15 +26,22 @@ class BookOrbitBookmarkSync {
   BookOrbitBookmarkSync(const std::string& epubPath, const std::string& documentHash)
       : epubPath(epubPath), documentHash(documentHash) {}
 
-  // Copies the batch to upload and builds the key set, before the exchange.
+  // Copies the first batch to upload and builds the key set, before the exchange.
   void prepare(bool serverAcceptsSidecar);
-  // Uploads the batch and brings the server's changes down.
+  // Uploads the first batch with the key set and brings the server's first changes down.
   void exchange();
+  // Uploads the rest of the backlog, one batch per request on the session already open, in the
+  // order the bookmarks were made. Each accepted batch moves the watermark, so a failure or a
+  // wake leaves the rest to the next sync. Runs before drainIncoming(): the identities that
+  // minting received bookmarks adds would otherwise sit among the ones still to send.
+  void sendBacklog(BookOrbitSyncReporter& reporter);
 
   bool hasIncoming() const { return !incomingBookmarks.empty(); }
-  // Streams each received bookmark's chapter to place it, in the lent framebuffer (see
-  // placeReceivedBookmark): no RenderLock may be held by the caller.
-  void applyIncoming(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer);
+  // Applies the changes in hand, then pulls and applies the rest one batch per request, until
+  // the server offers nothing more this device can take. Streams each received bookmark's
+  // chapter to place it, in the lent framebuffer (see placeReceivedBookmark): no RenderLock may
+  // be held by the caller.
+  void drainIncoming(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer, BookOrbitSyncReporter& reporter);
 
   uint16_t sent() const { return bookmarksSent; }
   uint16_t added() const { return bookmarksAdded; }
@@ -43,11 +51,25 @@ class BookOrbitBookmarkSync {
   bool documentIncompatible() const { return incompatibleDocument; }
 
  private:
+  // Reads the store and the bookmarks again for the batch after `watermark`: neither stays
+  // resident beside the session. False when either cannot be read.
+  bool prepareNextBatch(uint32_t watermark, bool& outMore);
+  // Applies the batch in hand and acknowledges it. Returns how many changes left the server's
+  // offer: 0 when the acknowledgment failed or nothing could be applied.
+  size_t applyIncomingBatch(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer);
+
   const std::string& epubPath;
   const std::string& documentHash;
 
   std::vector<BookOrbitBookmark> pendingBookmarks;
   uint32_t pendingBookmarkWatermark = 0;
+  // The watermark the first batch started from, and whether more follow it.
+  uint32_t bookmarkWatermark = 0;
+  bool moreToSend = false;
+  // Bookmarks above the watermark when the sync began, for the progress bar.
+  uint16_t bookmarksToSend = 0;
+  // The first request was accepted for this document: the backlog and the pulls may follow.
+  bool exchanged = false;
   std::vector<BookOrbitAnnotationKey> pendingBookmarkKeys;
   bool pendingBookmarkKeysComplete = false;
   BookOrbitSidecarState pendingBookmarkSidecar = BookOrbitSidecarState::Unstated;
@@ -57,6 +79,9 @@ class BookOrbitBookmarkSync {
   bool firstVersionStore = false;
   bool recoveringReceived = false;
   std::vector<BookOrbitIncomingBookmark> incomingBookmarks;
+  // What the last reply held in all, and whether the server keeps more back.
+  size_t incomingOffered = 0;
+  bool incomingMore = false;
   uint16_t bookmarksSent = 0;
   uint16_t bookmarksAdded = 0;
   uint16_t bookmarksRemoved = 0;
@@ -66,4 +91,7 @@ class BookOrbitBookmarkSync {
   // is incomplete instead of being left to infer deletions. The highlight key set is written
   // straight into its request body and bounded by the heap instead.
   static constexpr size_t MAX_KEYS_PER_SYNC = 64;
+  // A book holds at most 1024 bookmarks; the bound only stops a server that keeps offering
+  // what this device acknowledged.
+  static constexpr size_t MAX_INCOMING_ROUNDS = 1024 / BOOKORBIT_BOOKMARK_BATCH + 1;
 };

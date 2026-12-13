@@ -49,6 +49,8 @@ FRESH_BOOK = {
     "bookmark_pull_same_chapter": 50,
     "bookmark_recover_lost": 52,
     "finished_elsewhere": 53,
+    "bookmark_push_backlog": 54,
+    "bookmark_pull_backlog": 55,
 }
 
 

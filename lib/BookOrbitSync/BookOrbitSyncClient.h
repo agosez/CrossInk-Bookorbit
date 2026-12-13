@@ -239,12 +239,15 @@ class BookOrbitSyncClient {
    * Two-way bookmark exchange (POST /plugin/bookmarks/exchange). Same envelope and key
    * semantics as exchangeAnnotations; entries are position-only. Never skipped when there is
    * nothing to send -- this request is what brings the server's bookmark changes down.
+   *
+   * outIncoming keeps at most BOOKORBIT_BOOKMARK_BATCH changes. outMorePending is also set
+   * when the reply held more than that, and outOffered counts every change the reply held.
    */
   static Error exchangeBookmarks(const std::string& documentHash, const std::string& deviceModel,
                                  const BookOrbitAnnotationKeys& keys, const BookOrbitBookmark* changes,
                                  size_t changeCount, bool& outUnmatched,
                                  std::vector<BookOrbitIncomingBookmark>* outIncoming = nullptr,
-                                 bool* outMorePending = nullptr);
+                                 bool* outMorePending = nullptr, size_t* outOffered = nullptr);
 
   /**
    * Acknowledge applied bookmark changes (POST /plugin/bookmarks/exchange-ack). An applied
