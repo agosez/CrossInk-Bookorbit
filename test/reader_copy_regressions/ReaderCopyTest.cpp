@@ -160,6 +160,19 @@ bool loadProgressForReader(Epub& epub, Progress& progress) {
   return true;
 }
 }  // namespace EpubReaderUtils
+struct Renderer {};
+namespace BookOrbitKeptPosition {
+// The spine of a position a sync of all books kept for the book's first opening, -1 for none.
+int keptSpine = -1;
+bool applyOnFirstOpen(const std::unique_ptr<Epub>&, Renderer&) {
+  if (keptSpine < 0) return false;
+  EpubReaderUtils::saved = {};
+  EpubReaderUtils::saved.spineIndex = keptSpine;
+  EpubReaderUtils::valid = true;
+  keptSpine = -1;
+  return true;
+}
+}  // namespace BookOrbitKeptPosition
 struct AppState {
   uint16_t pendingBookmarkSpine = UINT16_MAX;
   float pendingBookmarkProgress = -1;
@@ -169,6 +182,7 @@ struct AppState {
 } APP_STATE;
 struct Reader {
   std::unique_ptr<Epub> epub = std::make_unique<Epub>();
+  Renderer renderer;
   int currentSpineIndex = 0, nextPageNumber = 0, cachedSpineIndex = -1;
   float pendingSpineProgress = -1;
   uint16_t pendingParagraphIndex = UINT16_MAX, pendingClippingIndex = UINT16_MAX;
@@ -253,8 +267,19 @@ int main() {
     }
   }
   EpubReaderUtils::valid = false;
-  // A position CrossPoint left comes before the guide.
+  BookOrbitKeptPosition::keptSpine = 3;
+  Reader keptOpening;
+  keptOpening.restore();
+  assert(keptOpening.currentSpineIndex == 3 && keptOpening.epub->guideReads == 0);
+  assert(BookOrbitKeptPosition::keptSpine == -1);
+  // A kept position comes before one CrossPoint left, which comes before the guide.
+  EpubReaderUtils::valid = false;
   EpubReaderUtils::crossPointSpine = 4;
+  BookOrbitKeptPosition::keptSpine = 3;
+  Reader keptOverCrossPoint;
+  keptOverCrossPoint.restore();
+  assert(keptOverCrossPoint.currentSpineIndex == 3);
+  EpubReaderUtils::valid = false;
   Reader crossPointOpening;
   crossPointOpening.restore();
   assert(crossPointOpening.currentSpineIndex == 4 && crossPointOpening.epub->guideReads == 0);

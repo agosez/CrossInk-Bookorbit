@@ -312,6 +312,24 @@ bool BookOrbitCatalogClient::fetchReadStatuses(const int64_t* bookIds, const siz
   return true;
 }
 
+bool BookOrbitCatalogClient::fetchRecentlyRead(const size_t count,
+                                               void (*found)(int64_t bookId, uint32_t lastReadAt, void* context),
+                                               void* context) {
+  if (!BOOKORBIT_STORE.hasCredentials() || count == 0 || found == nullptr) return false;
+  JsonDocument filter;
+  bookOrbitSetFilter(filter, R"({"items":[{"id":true,"lastReadAt":true}]})");
+  JsonDocument doc;
+  if (!fetchJson(booksUrl(sectionBookQuery("continue-reading"), 1, static_cast<int>(count)), filter, doc)) {
+    LOG_ERR("BookOrbit", "Books in progress unavailable");
+    return false;
+  }
+  for (JsonObjectConst item : doc["items"].as<JsonArrayConst>()) {
+    const int64_t id = item["id"] | 0;
+    if (id > 0) found(id, parseUtcTimestamp(item["lastReadAt"] | ""), context);
+  }
+  return true;
+}
+
 BookOrbitBookQuery BookOrbitCatalogClient::sectionBookQuery(const std::string& sectionId) {
   BookOrbitBookQuery query;
   if (sectionId == "continue-reading") {

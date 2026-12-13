@@ -1416,6 +1416,28 @@ The watermark marks a file that has been through an exchange the same way as in
   - `[10-11]` `posLength` (`uint16_t`, 1-512)
   - `[12…]` `pos` (`posLength` bytes, KOReader xpointer, not null-terminated)
 
+## `bookorbit_kept.bin` (version 1)
+
+The BookOrbit position of a catalog download that was read on another device and
+never opened on this one, in the book's content-keyed state directory
+(`/.crosspoint/book_<contentHash>/`). A sync with Books to Sync set to All Books
+writes it, from the server's Continue Reading listing, rather than opening the
+book, which would mean building its cache. The book's first opening reads it,
+saves it as the book's position, records it in `bookorbit_sync.bin` and deletes
+it; one that cannot be read or placed in the book is deleted as well. Written
+with the crash-safe pattern and trailing CRC32 of the [sync files](#sync-files).
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| version | `uint8` | `1` |
+| timestamp | `int64` | the server's progress timestamp, UTC epoch seconds |
+| percentage | `float` | the server's progress, 0 to 1 |
+| device | `uint16` length + bytes | the device that sent it, at most 64 bytes |
+| xpath | `uint16` length + bytes | the server's KOReader position, at most 1024 bytes |
+| crc | `uint32` | |
+
+A later sync rewrites it only when the server's position is newer.
+
 ## `bookorbit_stats.bin`
 
 ### Version 1

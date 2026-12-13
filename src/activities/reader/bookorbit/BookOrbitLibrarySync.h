@@ -19,7 +19,10 @@ class GfxRenderer;
  * sync (BookOrbitChangeJournal, or a Recent Book whose saved position moved away from its sync
  * marker or whose reading stats wait in its queue), or on the server: a Recent Book the
  * catalog says was read since that marker's date, or one with highlights waiting for this
- * device.
+ * device. Of the books in progress on the server (the catalog's Continue Reading), the
+ * catalog downloads on the card are synced the same way once read there since their last
+ * sync; one never opened here gets its position kept for its first opening
+ * (BookOrbitKeptPosition), as opening it now would mean building its cache.
  */
 class BookOrbitLibrarySync final : private BookOrbitSyncEngine::Host {
  public:
@@ -46,8 +49,8 @@ class BookOrbitLibrarySync final : private BookOrbitSyncEngine::Host {
   // its own first.
   void prepare(const std::string& skipPath);
   // With Wi-Fi up and the clock set (BookOrbitSyncEngine::setClock()), no session open: asks
-  // the server which Recent Books changed there, then syncs each book listed. False when a
-  // wake press ended it.
+  // the server which Recent Books changed there and which books are in progress there, then
+  // syncs each book listed. False when a wake press ended it.
   bool run();
   const Summary& summary() const { return totals; }
 
@@ -60,18 +63,22 @@ class BookOrbitLibrarySync final : private BookOrbitSyncEngine::Host {
     int64_t syncedAt = 0;  // the sync marker's date, 0 without one
     bool changedHere = false;
     bool changedThere = false;
+    bool keep = false;  // never opened here: its position is kept, not synced
   };
 
   GfxRenderer& renderer;
   bool (*wake)();
   Progress progress;
+  std::string skipped;  // the open book
   std::vector<Book> books;
   Summary totals;
 
   // The server's half of the list, asked before the session: the catalog listing has a
   // connection of its own.
   void askCatalog();
+  void askRecentlyRead();
   void askPendingHighlights();
+  BookOrbitSyncEngine::Outcome keepPosition(const Book& book);
   void report(size_t done, size_t total) const;
 
   // BookOrbitSyncEngine::Host. Nothing of a single book is drawn; the session and Wi-Fi

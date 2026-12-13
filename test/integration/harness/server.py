@@ -58,6 +58,7 @@ FRESH_BOOK = {
     "sync_all_elsewhere": 60,
     "sync_all_listed": 61,
     "sync_all_no_book": 62,
+    "sync_all_kept": 63,
 }
 
 

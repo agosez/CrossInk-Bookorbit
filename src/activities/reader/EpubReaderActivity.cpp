@@ -104,6 +104,7 @@
 #include "activities/settings/StatusBarSettingsActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
+#include "bookorbit/BookOrbitKeptPosition.h"
 #include "bookorbit/BookOrbitSyncActivity.h"
 #include "clippings/ClippingHighlightGeometry.h"
 #include "clippings/ClippingMatchTracker.h"
@@ -2955,7 +2956,15 @@ void EpubReaderActivity::onEnter() {
     APP_STATE.saveToFile();
   } else {
     EpubReaderUtils::Progress progress;
-    if (EpubReaderUtils::loadProgressForReader(*epub, progress)) {
+    bool hasProgress = EpubReaderUtils::loadProgress(*epub, progress);
+    // A book read on another device and never opened here starts where it was left there,
+    // if a sync of all books kept that position.
+    if (!hasProgress && BookOrbitKeptPosition::applyOnFirstOpen(epub, renderer)) {
+      hasProgress = EpubReaderUtils::loadProgress(*epub, progress);
+    }
+    // Then a position CrossPoint left for this very file.
+    if (!hasProgress) hasProgress = EpubReaderUtils::loadProgressForReader(*epub, progress);
+    if (hasProgress) {
       progressLoaded = true;
       currentSpineIndex = progress.spineIndex;
       nextPageNumber = progress.pageNumber;

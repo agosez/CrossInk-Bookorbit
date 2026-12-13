@@ -15,6 +15,7 @@
 #include "BookOrbitChangeJournal.h"
 #include "BookOrbitCredentialStore.h"
 #include "BookOrbitDownloadIndex.h"
+#include "BookOrbitKeptPosition.h"
 #include "BookOrbitStatsQueue.h"
 #include "BookOrbitSyncClient.h"
 #include "BookOrbitSyncMarkerFile.h"
@@ -65,6 +66,7 @@ BookOrbitLibrarySync::BookOrbitLibrarySync(GfxRenderer& renderer, bool (*wake)()
 void BookOrbitLibrarySync::prepare(const std::string& skipPath) {
   books.clear();
   totals = Summary{};
+  skipped = skipPath;
   if (!BOOKORBIT_STORE.hasCredentials()) return;
 
   const std::vector<std::string> journal = BookOrbitChangeJournal::books();
@@ -166,12 +168,82 @@ void BookOrbitLibrarySync::askCatalog() {
   if (!fetched) LOG_ERR("BookOrbit", "Library sync: the catalog did not say which books were read elsewhere");
 }
 
+void BookOrbitLibrarySync::askRecentlyRead() {
+  struct Listing {
+    std::array<int64_t, MAX_ASKED> ids{};
+    std::array<uint32_t, MAX_ASKED> readAt{};
+    size_t count = 0;
+  } listing;
+  const bool fetched = BookOrbitCatalogClient::fetchRecentlyRead(
+      MAX_ASKED,
+      [](const int64_t bookId, const uint32_t lastReadAt, void* opaque) {
+        auto& list = *static_cast<Listing*>(opaque);
+        if (list.count == list.ids.size() || lastReadAt == 0) return;
+        list.ids[list.count] = bookId;
+        list.readAt[list.count] = lastReadAt;
+        list.count++;
+      },
+      &listing);
+  if (!fetched) {
+    LOG_ERR("BookOrbit", "Library sync: the catalog did not say which books are in progress");
+    return;
+  }
+
+  // The index calls back with its own file open: the paths are only collected there.
+  struct OnCard {
+    std::string path;
+    uint32_t readAt;
+  };
+  std::vector<OnCard> onCard;
+  onCard.reserve(listing.count);
+  struct Found {
+    std::vector<OnCard>* onCard;
+    const uint32_t* readAt;
+  } found{&onCard, listing.readAt.data()};
+  BookOrbitDownloadIndex::lookupAll(
+      listing.ids.data(), listing.count,
+      [](const size_t i, const std::string& path, void* opaque) {
+        const auto& ctx = *static_cast<Found*>(opaque);
+        ctx.onCard->push_back({path, ctx.readAt[i]});
+      },
+      &found);
+
+  for (OnCard& entry : onCard) {
+    const std::string& path = entry.path;
+    if (path == skipped || waitsForUpdate(path) ||
+        std::any_of(books.begin(), books.end(), [&path](const Book& book) { return book.path == path; })) {
+      continue;
+    }
+    const std::string hash = BookContentId::contentHash(path);
+    if (hash.size() != sizeof(Book::hash) - 1) continue;
+    const std::string stateDir = BookContentId::stateDirNameForHash(hash);
+    Book book;
+    EpubReaderUtils::Progress saved;
+    if (EpubReaderUtils::loadProgress(path, Epub::cachePathForFilePath(path, CACHE_DIR), saved, "BookOrbit")) {
+      // Opened here, as a Recent Book would have been: the same rule as askCatalog().
+      const BookOrbitSmartSync::Marker marker = BookOrbitSyncMarkerFile::read(stateDir);
+      if (marker.timestamp <= 0 || entry.readAt <= marker.timestamp) continue;
+      book.syncedAt = marker.timestamp;
+      book.changedThere = true;
+      LOG_INF("BookOrbit", "Library sync: %s was read elsewhere since its last sync", path.c_str());
+    } else {
+      if (BookOrbitKeptPosition::keptAt(stateDir) >= entry.readAt) continue;
+      book.keep = true;
+      LOG_INF("BookOrbit", "Library sync: %s was read elsewhere, never here", path.c_str());
+    }
+    memcpy(book.hash, hash.c_str(), sizeof(book.hash));
+    book.path = std::move(entry.path);
+    books.push_back(std::move(book));
+  }
+}
+
 void BookOrbitLibrarySync::askPendingHighlights() {
   std::array<const char*, MAX_ASKED> hashes{};
   std::array<size_t, MAX_ASKED> at{};
   size_t count = 0;
   for (size_t i = 0; i < books.size() && count < MAX_ASKED; i++) {
-    if (books[i].changedHere || books[i].changedThere || books[i].hash[0] == '\0') continue;
+    // A book never opened here gets them with its first sync from the book.
+    if (books[i].changedHere || books[i].changedThere || books[i].keep || books[i].hash[0] == '\0') continue;
     hashes[count] = books[i].hash;
     at[count] = i;
     count++;
@@ -198,6 +270,22 @@ void BookOrbitLibrarySync::askPendingHighlights() {
   }
 }
 
+BookOrbitSyncEngine::Outcome BookOrbitLibrarySync::keepPosition(const Book& book) {
+  using Outcome = BookOrbitSyncEngine::Outcome;
+  KOReaderProgress remote;
+  const BookOrbitSyncClient::Error result = BookOrbitSyncClient::getProgress(book.hash, remote);
+  if (result == BookOrbitSyncClient::NOT_FOUND) return Outcome::AlreadySynced;  // nothing to keep
+  if (result != BookOrbitSyncClient::OK) {
+    LOG_ERR("BookOrbit", "Library sync: no position for %s (result=%d, http=%d)", book.path.c_str(),
+            static_cast<int>(result), BookOrbitSyncClient::lastHttpCode);
+    return Outcome::Failed;
+  }
+  if (!BookOrbitKeptPosition::keep(BookContentId::bookStateDir(book.path), remote)) return Outcome::Failed;
+  LOG_INF("BookOrbit", "Library sync: %s opens at %.0f%% (%s)", book.path.c_str(), remote.percentage * 100,
+          remote.device.c_str());
+  return Outcome::Applied;
+}
+
 void BookOrbitLibrarySync::report(const size_t done, const size_t total) const {
   if (progress.onBook != nullptr) progress.onBook(progress.context, done, total);
 }
@@ -205,17 +293,20 @@ void BookOrbitLibrarySync::report(const size_t done, const size_t total) const {
 bool BookOrbitLibrarySync::run() {
   using Outcome = BookOrbitSyncEngine::Outcome;
   totals = Summary{};
-  if (books.empty()) return true;
+  if (!BOOKORBIT_STORE.hasCredentials()) return true;
 
   askCatalog();
   if (wakeRequested()) return false;
+  askRecentlyRead();
+  if (wakeRequested()) return false;
+  if (books.empty()) return true;
   // One TLS session from here: the pending highlights, then every book's requests.
   auto session = makeUniqueNoThrow<BookOrbitSyncClient::Session>();
   askPendingHighlights();
   if (wakeRequested()) return false;
 
   books.erase(std::remove_if(books.begin(), books.end(),
-                             [](const Book& book) { return !book.changedHere && !book.changedThere; }),
+                             [](const Book& book) { return !book.changedHere && !book.changedThere && !book.keep; }),
               books.end());
   if (books.size() > MAX_BOOKS_PER_SYNC) {
     LOG_INF("BookOrbit", "Library sync: %u books wait for the next sync",
@@ -229,19 +320,25 @@ bool BookOrbitLibrarySync::run() {
   for (size_t i = 0; i < total; i++) {
     if (wakeRequested()) return false;
     const std::string& path = books[i].path;
-    if (!Epub::hasCache(path, CACHE_DIR)) {
-      LOG_INF("BookOrbit", "Library sync: %s has no cache, synced once opened", path.c_str());
-      continue;
+    Outcome outcome;
+    if (books[i].keep) {
+      report(i, total);
+      outcome = keepPosition(books[i]);
+    } else {
+      if (!Epub::hasCache(path, CACHE_DIR)) {
+        LOG_INF("BookOrbit", "Library sync: %s has no cache, synced once opened", path.c_str());
+        continue;
+      }
+      report(i, total);
+      BookOrbitSyncEngine::Host& host = *this;  // a private base, out of reach of the factory
+      auto engine = makeUniqueNoThrow<BookOrbitSyncEngine>(renderer, host, path, /*unattended=*/true);
+      if (!engine) {
+        LOG_ERR("BookOrbit", "OOM: library sync engine (free=%u maxAlloc=%u)", ESP.getFreeHeap(),
+                ESP.getMaxAllocHeap());
+        break;
+      }
+      outcome = engine->sync();
     }
-    report(i, total);
-    BookOrbitSyncEngine::Host& host = *this;  // a private base, out of reach of the factory
-    auto engine = makeUniqueNoThrow<BookOrbitSyncEngine>(renderer, host, path, /*unattended=*/true);
-    if (!engine) {
-      LOG_ERR("BookOrbit", "OOM: library sync engine (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
-      break;
-    }
-    const Outcome outcome = engine->sync();
-    engine.reset();
     LOG_INF("BookOrbit", "Library sync: %s (outcome=%d)", path.c_str(), static_cast<int>(outcome));
     switch (outcome) {
       case Outcome::Woken:
