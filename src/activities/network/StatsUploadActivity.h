@@ -1,5 +1,6 @@
 #pragma once
 
+#include <BookOrbitSyncClient.h>
 #include <KOReaderSyncClient.h>
 
 #include <memory>
@@ -11,6 +12,7 @@
 #include "activities/reader/StatsUploadPayload.h"
 #include "network/ReadingSyncUpload.h"
 #include "sync/ProgressBookIterator.h"
+#include "sync/SyncParked.h"
 #include "sync/SyncPending.h"
 #include "sync/SyncState.h"
 #include "util/FolderBookIterator.h"
@@ -20,6 +22,9 @@
 // progress change feed, Sync Books and Sync Folder are incremental: a scope's
 // first sync walks it once, later syncs pull only changed positions and push
 // only books on the pending list. Stock KOSync servers keep the per-book walk.
+// A book with no usable saved position here takes the server's position (never
+// uploads one). With a BookOrbit account saved, Sync Books and Sync Folder end
+// with a bookmark exchange for every EPUB in scope.
 // ReadingStats uploads saved stats; Clippings exchanges per-book highlights
 // across all EPUBs, including books without local selections. Neither changes
 // reading progress. Every upload
@@ -175,10 +180,21 @@ class StatsUploadActivity final : public Activity {
   StatsUploadClient::Result globalResult = StatsUploadClient::Result::Skipped;
   std::unique_ptr<FolderBookIterator> folderBooks;
   std::unique_ptr<ProgressBookIterator> progressBooks;
-  uint32_t preparedBookCount = 0;
   bool globalAttempted = false;
   bool clippingPullStarted = false;
   bool clippingPullFinished = false;
+  // Incremental Sync Books / Sync Folder: after the push, books with no saved
+  // position here take a parked server position (one the pull could not match
+  // to a book, as it had never been opened or hashed here).
+  bool adoptPassStarted = false;
+  bool adoptPassFinished = false;
+  // Sync Books / Sync Folder with a BookOrbit account: every EPUB in scope
+  // exchanges its bookmarks, on one connection held for the whole pass.
+  bool bookmarkPassStarted = false;
+  bool bookmarkPassFinished = false;
+  std::unique_ptr<BookOrbitSyncClient::Session> bookmarkSession;
+  uint32_t bookmarksSynced = 0;  // books whose bookmarks changed, either way
+  uint32_t bookmarksFailed = 0;
   bool clippingCancelled = false;
   static bool cancelClippings(void* context);
   bool singleBookTaken = false;
@@ -194,6 +210,17 @@ class StatsUploadActivity final : public Activity {
   void startTransfer();
   bool preparationPendingOnly = false;
   bool preparationOwned = false;
+  static uint32_t preparationKey(const std::string& bookPath);
+  // Books whose progress could not be prepared before WiFi (load, memory or saved
+  // position), as 32-bit path hashes. Retrying them online only reloads the EPUB with
+  // half the free heap and fails again, so the walk records them as failed instead.
+  std::vector<uint32_t> preparationFailedKeys;
+  uint32_t preparedBooks = 0;  // shown while preparing; nothing is synced before WiFi
+  bool preparationFailed(const std::string& bookPath) const;
+  // Books preparation found with no usable saved position (one past the end of the book, say).
+  // The push sends them through the per-book sync instead of failing them.
+  std::vector<uint32_t> preparationUnavailableKeys;
+  static bool hasPreparationKey(const std::vector<uint32_t>& keys, const std::string& bookPath);
   void uploadNext();
   // `remote`: a pulled change to apply instead of fetching (incremental pull).
   void syncEpub(std::string&& bookPath, const KOReaderProgressChange* remote = nullptr);
@@ -222,6 +249,12 @@ class StatsUploadActivity final : public Activity {
   // Sends the queued positions; marks each book uploaded or failed.
   void flushProgressBatch();
   void bookDone(const std::string& bookPath);
+  // parkedChange from a parked entry, for syncEpub() to compare or apply.
+  void loadParkedChange(const std::string& document, const SyncParked::Entry& parked);
+  void adoptStep();
+  void bookmarkStep();
+  void syncBookmarks(const std::string& bookPath);
+  bool bookmarkPassWanted() const;
   bool hasSyncableExtras(const std::string& bookPath) const;
   // False only when the book definitely has no usable saved position.
   static bool hasUsableSavedPosition(const std::string& bookPath);

@@ -107,12 +107,27 @@ bool KOReaderSyncActivity::ensureLocalProgressLoaded() {
   if (!epub) return false;
 
   EpubReaderUtils::Progress progress;
-  if (!EpubReaderUtils::loadProgress(*epub, progress, "KOSync") || !progress.hasPageCount || progress.pageCount < 1 ||
-      progress.pageNumber < 0 || progress.pageNumber >= progress.pageCount || progress.spineIndex < 0 ||
+  const bool loaded = EpubReaderUtils::loadProgress(*epub, progress, "KOSync");
+  if (!loaded || !progress.hasPageCount || progress.pageCount < 1 || progress.pageNumber < 0 ||
+      progress.pageNumber >= progress.pageCount || progress.spineIndex < 0 ||
       progress.spineIndex >= epub->getSpineItemsCount()) {
-    LOG_ERR("KOSync", "Saved position is missing, unreadable or outside this EPUB; upload disabled");
+    LOG_ERR("KOSync",
+            "Saved position is missing, unreadable or outside this EPUB; upload disabled: loaded=%d spine=%d/%d "
+            "page=%d/%d hasPageCount=%d: %s",
+            loaded ? 1 : 0, progress.spineIndex, epub->getSpineItemsCount(), progress.pageNumber, progress.pageCount,
+            progress.hasPageCount ? 1 : 0, epubPath.c_str());
+    // Diagnostic: the two homes loadProgress() merges, to spot a stale copy.
+    const std::string homes[] = {epub->getCachePath(), BookContentId::bookStateDirName(epub->getPath())};
+    for (const auto& home : homes) {
+      if (home.empty()) continue;
+      EpubReaderUtils::Progress copy;
+      const bool found = EpubReaderUtils::loadProgressPath(home + "/progress.bin", copy, "KOSync");
+      LOG_ERR("KOSync", "  copy %s/progress.bin: found=%d spine=%d page=%d/%d hasPageCount=%d", home.c_str(),
+              found ? 1 : 0, copy.spineIndex, copy.pageNumber, copy.pageCount, copy.hasPageCount ? 1 : 0);
+    }
     localProgressDeferred = false;
     localPositionUnavailable = true;
+    localPositionOutsideBook = loaded && progress.spineIndex > epub->getSpineItemsCount();
     localProgress.valid = false;
     return false;
   }
@@ -456,6 +471,13 @@ void KOReaderSyncActivity::performSync() {
     exitBatch();
     return;
   }
+  if (adoptOnly) {
+    // Nothing local to load or compare: the book is opened (offline) only when the
+    // server has a position to place in it.
+    localProgressDeferred = false;
+    localPositionUnavailable = true;
+    localProgress.valid = false;
+  }
 
   {
     RenderLock lock(*this);
@@ -501,8 +523,15 @@ void KOReaderSyncActivity::performSync() {
     std::optional<GfxRenderer::FrameBufferLoan> loan;
     if (folderSync) loan.emplace(renderer);
     localProgress.valid = ensureLocalProgressLoaded();
+    if (folderSync && localPositionOutsideBook && !adoptOnly) {
+      // Nothing here to compare or upload, as for a book never opened here: the server's
+      // position, if it has one, replaces it. Without one the book is skipped, not failed.
+      LOG_INF("KOSync", "Saved position is past the end of this copy; taking the server's if any: %s",
+              epubPath.c_str());
+      adoptOnly = true;
+    }
     remotePosition.valid = sameAnchor;
-    if ((localProgress.valid || (localPositionUnavailable && !folderSync)) && needsMap) {
+    if ((localProgress.valid || (localPositionUnavailable && (!folderSync || adoptOnly))) && needsMap) {
       ensureEpubLoaded();
       if (epub)
         remotePosition = mapRemotePosition(epub, renderer, remoteProgress, primaryMatchMethod, currentSpineIndex,
@@ -540,7 +569,34 @@ bool KOReaderSyncActivity::sameReadingProgress(float reader, float server) {
   return std::fabs(reader - server) <= 0.001f;  // 0.1 percentage points
 }
 
+void KOReaderSyncActivity::finishAdopt(const KOReaderSyncClient::Error result) {
+  if (result == KOReaderSyncClient::OK && remotePosition.valid && epub) {
+    LOG_INF("KOSync", "No position here; taking the server's (%.6f): %s", remoteProgress.percentage, epubPath.c_str());
+    saveProgressAndReturn(remotePosition);
+    return;
+  }
+  if (result == KOReaderSyncClient::OK || result == KOReaderSyncClient::NOT_FOUND) {
+    // No server position, or one this copy cannot place: nothing to apply and nothing to
+    // send. skipBook() still sends the extras and keeps an unplaced position for later.
+    if (result == KOReaderSyncClient::OK)
+      LOG_ERR("KOSync", "Server position cannot be placed in this copy; kept for later: %s", epubPath.c_str());
+    skipBook();
+    return;
+  }
+  {
+    RenderLock lock(*this);
+    state = SYNC_FAILED;
+    progressFailed = true;
+    statusMessage = KOReaderSyncClient::errorString(result);
+  }
+  requestUpdate(true);
+}
+
 void KOReaderSyncActivity::finishComparison(const KOReaderSyncClient::Error result) {
+  if (adoptOnly) {
+    finishAdopt(result);
+    return;
+  }
   if (!folderSync && localPositionUnavailable && result == KOReaderSyncClient::OK && remotePosition.valid) {
     // Recovery is explicitly download-only, even when smart sync is enabled.
     RenderLock lock(*this);
@@ -888,6 +944,7 @@ void KOReaderSyncActivity::onEnter() {
   }
 
   // Check for credentials first
+  ReadingSyncUpload::useBookOrbitAccount();
   if (!KOREADER_STORE.hasCredentials()) {
     state = NO_CREDENTIALS;
     requestUpdate();

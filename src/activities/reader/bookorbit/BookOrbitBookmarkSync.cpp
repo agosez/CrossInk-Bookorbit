@@ -209,8 +209,8 @@ void BookOrbitBookmarkSync::prepare(const bool serverAcceptsSidecar) {
           static_cast<unsigned long>(watermark), static_cast<int>(pendingBookmarkSidecar));
 }
 
-void BookOrbitBookmarkSync::exchange() {
-  if (s_bookmarkRouteUnsupported) return;
+bool BookOrbitBookmarkSync::exchange() {
+  if (s_bookmarkRouteUnsupported) return true;
 
   // Never skipped otherwise: this request is what brings the server's bookmark changes down.
   bool unmatched = false;
@@ -226,9 +226,10 @@ void BookOrbitBookmarkSync::exchange() {
   if (result == BookOrbitSyncClient::SERVER_ERROR && BookOrbitSyncClient::lastHttpCode == 404) {
     LOG_INF("BookOrbit", "Server predates bookmark sync; not asking again until reboot");
     s_bookmarkRouteUnsupported = true;
-    return;
+    return true;
   }
-  if (result != BookOrbitSyncClient::OK || unmatched) return;  // retried on the next sync
+  if (result != BookOrbitSyncClient::OK) return false;  // retried on the next sync
+  if (unmatched) return true;                           // not a book the server knows
 
   // Same lazy-conversion story as annotations: a web bookmark converted during this request
   // only ships on the next one, with no signal, so the first extra round is unconditional.
@@ -260,6 +261,7 @@ void BookOrbitBookmarkSync::exchange() {
   }
   bookmarksSent = static_cast<uint16_t>(pendingBookmarks.size());
   pendingBookmarks.clear();
+  return true;
 }
 
 void BookOrbitBookmarkSync::applyIncoming(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer) {

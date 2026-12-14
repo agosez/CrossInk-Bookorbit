@@ -15,7 +15,7 @@ Everything else — fonts, themes, reader features, reading stats, controls, the
 - **Offline shortcuts to your own books** — "On device" and "In progress" categories that open a book directly, without touching the network.
 - **Reading statistics pushed to BookOrbit** — your reading time, streaks and pace on the server's dashboard, fed by the pages you turn on the device.
 - **A working clock on the X4** — the status-bar clock, which upstream can only show on hardware that has a clock chip, plus an opt-in mode that keeps the time running through sleep.
-- **KOReader Sync is removed** — CrossInk v2.0.0 renamed it Sync Server and added reading-stats and clippings sync to it; its screens, settings, shortcut and sync actions (Sync Book, Sync Folder, Sync Books) are gone. The X3/X4 firmware gets a 6.5 MB partition, and this fork's BookOrbit layer plus CrossInk's own growth stopped fitting in it; dropping the second sync provider is what buys the room. Credentials already saved on the SD card are left alone: an account set up before the removal keeps the sync actions, but cannot be changed on the device.
+- **KOReader Sync is removed** — CrossInk v2.0.0 renamed it Sync Server and added reading-stats and clippings sync to it; its screens, settings and shortcut are gone. The X3/X4 firmware gets a 6.5 MB partition, and this fork's BookOrbit layer plus CrossInk's own growth stopped fitting in it; dropping the second sync provider is what buys the room. Credentials already saved on the SD card are left alone, unused: the bulk sync actions (Sync Book, Sync Folder, Sync Books) stay and talk to BookOrbit with its own account instead (see [Syncing every book at once](#syncing-every-book-at-once)).
 - **No OPDS browser on the X3 and X4** — CrossInk v2.0.0's later changes no longer fit in that same partition alongside BookOrbit, so the X3/X4 firmware leaves out the OPDS browser, its settings and its web settings section; the BookOrbit catalog covers the same need. Saved OPDS servers stay on the SD card. The X4 Pro, X4 Classic, Sticky, Picco and EEGO A4 keep OPDS.
 
 BookOrbit exposes a KOReader-compatible sync API, so this fork talks to it the same way the official BookOrbit KOReader plugin does. Your BookOrbit server must be recent enough to serve the KOReader plugin endpoints under `{server}/api/v1/koreader` — including `plugin/catalog/*` for the catalog browser and `plugin/annotations/*` / `plugin/bookmarks/*` for highlight and bookmark sync (servers without those are detected, and the missing steps are simply skipped).
@@ -124,6 +124,15 @@ Turn on **Settings → System → BookOrbit Sync → Sync on Sleep** and the dev
 - **It is skipped** when no book is open, when no Wi-Fi network is saved, and when the battery is below 10% with no charger connected.
 
 Each sync keeps Wi-Fi on for a few seconds, and longer when no saved network answers, so the option is off by default.
+
+### Syncing every book at once
+
+**File Transfer → Sync Books** (and **Sync Folder** in the File Browser) is CrossInk's bulk sync, and it syncs every book on the card with BookOrbit. It uses the BookOrbit account from **Settings → System → BookOrbit Sync**, through the KOReader sync protocol BookOrbit also speaks, in place of any Sync Server account saved before this fork removed those screens (that account is left on the card untouched). Books are matched by content, as BookOrbit requires, whatever **Document Matching** says. Reading stats and clippings show as not supported there: BookOrbit takes them through the book sync instead. On top of upstream's behavior, this fork adds two things:
+
+- **A book you have never opened on this device takes the position you reached elsewhere.** It has no position of its own, so nothing is compared or uploaded: the server's position is written to the book, and the next time you open it you land there. The device turns Wi-Fi off for a moment while it prepares such a book, because preparing a large book needs the memory Wi-Fi holds on the X3/X4. A position at the exact start of a chapter carries no text to find, so it waits until the book has been opened.
+- **Bookmarks sync for every book**, both ways, when a BookOrbit account is also set up under **Settings → System → BookOrbit Sync**. This runs at the end of the sync, over one connection, and the summary adds a Bookmarks row: the number of books whose bookmarks changed. A bookmark the server sends for a book that has never been prepared on this device waits for a later sync.
+
+Upstream's Sync Books visited only books with a saved position when reading-stats and clippings sync were both off; it now visits every book, so it no longer shows a progress bar in that case.
 
 ## Syncing highlights and bookmarks
 

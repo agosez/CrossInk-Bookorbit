@@ -1,15 +1,18 @@
 #include "StatsUploadActivity.h"
 
+#include <BookOrbitCredentialStore.h>
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <I18n.h>
 #include <KOReaderCredentialStore.h>
+#include <KOReaderDocumentId.h>
 #include <Memory.h>
 #include <SyncLog.h>
 #include <TrustedTime.h>
 #include <WiFi.h>
 #include <Xtc.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -22,6 +25,7 @@
 #include "activities/reader/BookStatsTracking.h"
 #include "activities/reader/EpubReaderUtils.h"
 #include "activities/reader/KOReaderSyncActivity.h"
+#include "activities/reader/bookorbit/BookOrbitBookmarkSync.h"
 #include "components/TouchActionButtons.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
@@ -50,6 +54,7 @@ void StatsUploadActivity::onEnter() {
   Activity::onEnter();
   sdFontSystem.releaseForNetwork(renderer);
   initialConfirm = mappedInput.isPressed(MappedInputManager::Button::Confirm);
+  ReadingSyncUpload::useBookOrbitAccount();
   if (!KOREADER_STORE.hasCredentials()) fail(tr(STR_SYNC_SERVER_SETUP_FIRST));
   requestUpdate();
 }
@@ -61,6 +66,7 @@ void StatsUploadActivity::closeTransfer() {
   }
   folderBooks.reset();
   progressBooks.reset();
+  bookmarkSession.reset();
   // Unsent positions keep their pending bits for the next sync.
   releaseBatchBuffers();
   pending.end();
@@ -235,6 +241,9 @@ void StatsUploadActivity::start() {
     return;
   }
   preparationOwned = true;
+  preparationUnavailableKeys.clear();
+  preparationFailedKeys.clear();
+  preparedBooks = 0;
   SyncScope known;
   preparationPendingOnly = KOREADER_STORE.getServerSupport() == SyncServerSupport::SUPPORTED &&
                            SyncState::findPreparedCovering(scopePath(), known);
@@ -272,7 +281,6 @@ void StatsUploadActivity::prepareNext() {
     if (step == FolderBookIterator::Result::Entry) return;
     done = step == FolderBookIterator::Result::Done;
     error = step == FolderBookIterator::Result::Error;
-    if (step == FolderBookIterator::Result::Book) ++preparedBookCount;
   }
   if (error) {
     fail(tr(STR_SYNC_FAILED_MSG));
@@ -297,7 +305,19 @@ void StatsUploadActivity::prepareNext() {
   {
     RenderLock lock(*this);
     GfxRenderer::FrameBufferLoan loan(renderer);
-    if (!ReadingSyncUpload::stageProgress(book)) LOG_ERR("SyncPrep", "Preparation failed: %s", book.c_str());
+    bool localUnavailable = false;
+    if (!ReadingSyncUpload::stageProgress(book, &localUnavailable)) {
+      if (localUnavailable) {
+        // No position that fits the book (its file changed, say): the online pass takes the
+        // server's instead, as for a book never opened here. Not a failure.
+        LOG_INF("SyncPrep", "No usable saved position to prepare: %s", book.c_str());
+        preparationUnavailableKeys.push_back(preparationKey(book));
+      } else {
+        LOG_ERR("SyncPrep", "Preparation failed: %s", book.c_str());
+        preparationFailedKeys.push_back(preparationKey(book));
+      }
+    }
+    ++preparedBooks;
   }
   requestUpdate(true);
 }
@@ -377,6 +397,22 @@ void StatsUploadActivity::finishUpload() {
     reviewNext();
     return;
   }
+  if (!adoptPassStarted && flow == Flow::Done && (scope == Scope::Library || scope == Scope::Folder) &&
+      !SyncParked::empty()) {
+    // The pull parks a change for a book it cannot match, and a book is matched only
+    // once it has been hashed here, which a never-opened book was not. The walks
+    // (legacy and first) fetch such a book's position themselves.
+    pending.end();
+    folderBooks = makeUniqueNoThrow<FolderBookIterator>(scopePath());
+    if (!folderBooks) {
+      fail(tr(STR_KOREADER_SYNC_LOW_MEMORY));
+      return;
+    }
+    adoptPassStarted = true;
+    progressDone = progressTotal = 0;
+    requestUpdate();
+    return;
+  }
   if ((scope == Scope::Library || scope == Scope::Folder) && KOREADER_STORE.getSyncClippings() &&
       KOREADER_STORE.getServerSupport() == SyncServerSupport::SUPPORTED && !clippingPullStarted) {
     // The progress feed cannot announce a new clipping. Walk all local EPUBs
@@ -389,6 +425,21 @@ void StatsUploadActivity::finishUpload() {
     }
     clippingPullStarted = true;
     progressDone = progressTotal = 0;
+    requestUpdate();
+    return;
+  }
+  if (!bookmarkPassStarted && bookmarkPassWanted()) {
+    // The progress feed cannot announce a bookmark either: every EPUB in scope asks.
+    pending.end();
+    releaseBatchBuffers();
+    folderBooks = makeUniqueNoThrow<FolderBookIterator>(scopePath());
+    if (!folderBooks) {
+      fail(tr(STR_KOREADER_SYNC_LOW_MEMORY));
+      return;
+    }
+    bookmarkPassStarted = true;
+    progressDone = progressTotal = 0;
+    LOG_INF("StatsSync", "Bookmark pass: free=%u maxAlloc=%u", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
     requestUpdate();
     return;
   }
@@ -416,7 +467,10 @@ void StatsUploadActivity::finishUpload() {
     }
     if (stats || clippings) syncState.save();
   }
-  const bool incomplete = failed || statsFailed || clippingsFailed || StatsUploadClient::failed(globalResult);
+  LOG_INF("StatsSync", "Bookmarks: changed=%u failed=%u", static_cast<unsigned>(bookmarksSynced),
+          static_cast<unsigned>(bookmarksFailed));
+  const bool incomplete =
+      failed || statsFailed || clippingsFailed || bookmarksFailed || StatsUploadClient::failed(globalResult);
   SyncLog::record("SYNC", "sync", 0, incomplete ? "incomplete" : "complete");
   closeTransfer();
   {
@@ -465,15 +519,11 @@ bool StatsUploadActivity::beginBookWalk() {
   progressDone = 0;
   folderBooks.reset();
   progressBooks.reset();
-  if (KOREADER_STORE.getSyncStats() || KOREADER_STORE.getSyncClippings()) {
-    // Stats and clippings may exist for a book with no saved EPUB position.
-    progressTotal = 0;
-    folderBooks = makeUniqueNoThrow<FolderBookIterator>(root);
-  } else {
-    progressTotal = preparedBookCount;
-    progressBooks = makeUniqueNoThrow<ProgressBookIterator>(root);
-  }
-  if (folderBooks || progressBooks) return true;
+  // Every book, not only those with a saved position: stats and clippings may exist
+  // without one, and a book never opened here takes the server's position.
+  progressTotal = 0;
+  folderBooks = makeUniqueNoThrow<FolderBookIterator>(root);
+  if (folderBooks) return true;
   fail(tr(STR_KOREADER_SYNC_LOW_MEMORY));
   return false;
 }
@@ -894,6 +944,118 @@ void StatsUploadActivity::pullStep() {
   loadPage();
 }
 
+void StatsUploadActivity::loadParkedChange(const std::string& document, const SyncParked::Entry& parked) {
+  const KOReaderProgress remote = parked.toProgress(document);
+  parkedChange = KOReaderProgressChange{};
+  parkedChange.document = document;
+  parkedChange.percentage = remote.percentage;
+  parkedChange.progress = remote.progress;
+  parkedChange.position = remote.position;
+  parkedChange.device = remote.device;
+  parkedChange.timestamp = remote.timestamp;
+}
+
+void StatsUploadActivity::adoptStep() {
+  std::string bookPath;
+  const auto step = folderBooks->next(bookPath);
+  if (step == FolderBookIterator::Result::Error) {
+    fail(tr(STR_FOLDER_SYNC_READ_FAILED));
+    return;
+  }
+  if (step == FolderBookIterator::Result::Done || SyncParked::empty()) {
+    adoptPassFinished = true;
+    folderBooks.reset();
+    finishUpload();
+    return;
+  }
+  if (step != FolderBookIterator::Result::Book || !FsHelpers::hasEpubExtension(bookPath)) return;
+  // A book with a position here was compared by the pull or the push already.
+  if (hasUsableSavedPosition(bookPath)) return;
+  // Hashing records the book in sync_ids.bin, so later pulls match it directly.
+  const std::string document = documentIdFor(bookPath);
+  SyncParked::Entry parked;
+  if (document.empty() || !SyncParked::find(document, parked)) return;
+  LOG_INF("StatsSync", "Parked position for a book with none here: %s", bookPath.c_str());
+  loadParkedChange(document, parked);
+  syncEpub(std::move(bookPath), &parkedChange);
+}
+
+bool StatsUploadActivity::bookmarkPassWanted() const {
+  return (scope == Scope::Library || scope == Scope::Folder) && BOOKORBIT_STORE.hasCredentials();
+}
+
+void StatsUploadActivity::bookmarkStep() {
+  std::string bookPath;
+  const auto step = folderBooks->next(bookPath);
+  if (step == FolderBookIterator::Result::Error) {
+    fail(tr(STR_FOLDER_SYNC_READ_FAILED));
+    return;
+  }
+  if (step == FolderBookIterator::Result::Done) {
+    bookmarkPassFinished = true;
+    folderBooks.reset();
+    bookmarkSession.reset();
+    finishUpload();
+    return;
+  }
+  if (step != FolderBookIterator::Result::Book || !FsHelpers::hasEpubExtension(bookPath)) return;
+  setCurrentBook(bookPath);
+  requestUpdate();
+  syncBookmarks(bookPath);
+}
+
+void StatsUploadActivity::syncBookmarks(const std::string& bookPath) {
+  // BookOrbit knows a book by its binary partial MD5 only (see BookOrbitSyncClient). The
+  // book's sync record caches that id when Document Matching uses the same one.
+  const std::string document = KOREADER_STORE.getMatchMethod() == DocumentMatchMethod::BINARY
+                                   ? documentIdFor(bookPath)
+                                   : KOReaderDocumentId::calculate(bookPath);
+  if (document.empty()) {
+    LOG_ERR("StatsSync", "Cannot compute the BookOrbit id: %s", bookPath.c_str());
+    RenderLock lock(*this);
+    ++bookmarksFailed;
+    return;
+  }
+  if (!bookmarkSession) {
+    // One TLS connection for the whole pass instead of a handshake per book. Opened
+    // here, after every other transfer of the run has closed its own.
+    bookmarkSession = makeUniqueNoThrow<BookOrbitSyncClient::Session>();
+    if (!bookmarkSession) {
+      fail(tr(STR_KOREADER_SYNC_LOW_MEMORY));
+      return;
+    }
+  }
+  BookOrbitBookmarkSync bookmarks(bookPath, document);
+  bookmarks.prepare(BookOrbitSyncClient::acceptsSidecarState());
+  if (!bookmarks.exchange()) {
+    RenderLock lock(*this);
+    ++bookmarksFailed;
+    return;
+  }
+  if (bookmarks.hasIncoming()) {
+    // Placing a received bookmark streams its chapter, so it needs the book's cache.
+    // That is not built here, beside the open TLS session: a book without one (never
+    // opened, and given no position by this sync) leaves them unacknowledged, and the
+    // server offers them again on the next sync.
+    std::shared_ptr<Epub> epub = makeUniqueNoThrow<Epub>(bookPath, "/.crosspoint");
+    if (epub) {
+      epub->setupCacheDir();
+      if (!epub->load(false, true)) epub.reset();
+    }
+    if (epub) {
+      bookmarks.applyIncoming(epub, renderer);
+    } else {
+      LOG_INF("StatsSync", "Book not prepared; its server bookmarks wait for a later sync: %s", bookPath.c_str());
+    }
+  }
+  if (bookmarks.changedAnything()) {
+    LOG_INF("StatsSync", "Bookmarks sent %u, added %u, removed %u: %s", static_cast<unsigned>(bookmarks.sent()),
+            static_cast<unsigned>(bookmarks.added()), static_cast<unsigned>(bookmarks.removed()), bookPath.c_str());
+    RenderLock lock(*this);
+    ++bookmarksSynced;
+  }
+}
+
 bool StatsUploadActivity::pushProgress(const std::string& bookPath) {
   // The pull already compared every book with a newer remote position, so the
   // push needs no per-book request. A book with a parked remote position (the
@@ -907,15 +1069,14 @@ bool StatsUploadActivity::pushProgress(const std::string& bookPath) {
   SyncParked::Entry parked;
   if (SyncParked::find(document, parked)) {
     LOG_INF("StatsSync", "Comparing with a parked remote position: %s", bookPath.c_str());
-    const KOReaderProgress remote = parked.toProgress(document);
-    parkedChange = KOReaderProgressChange{};
-    parkedChange.document = document;
-    parkedChange.percentage = remote.percentage;
-    parkedChange.progress = remote.progress;
-    parkedChange.position = remote.position;
-    parkedChange.device = remote.device;
-    parkedChange.timestamp = remote.timestamp;
+    loadParkedChange(document, parked);
     syncEpub(std::string(bookPath), &parkedChange);
+    return true;
+  }
+  if (hasPreparationKey(preparationUnavailableKeys, bookPath)) {
+    // A saved position that does not fit the book: nothing to push. The per-book sync takes
+    // the server's position when it lies past the book's end, and reports anything else.
+    syncEpub(std::string(bookPath));
     return true;
   }
   KOReaderProgress progress;
@@ -1089,6 +1250,14 @@ StatsUploadActivity::NextBook StatsUploadActivity::nextBook(std::string& bookPat
 }
 
 void StatsUploadActivity::uploadNext() {
+  if (adoptPassStarted && !adoptPassFinished) {
+    adoptStep();
+    return;
+  }
+  if (bookmarkPassStarted && !bookmarkPassFinished) {
+    bookmarkStep();
+    return;
+  }
   if (clippingPullStarted && !clippingPullFinished) {
     std::string bookPath;
     const auto step = folderBooks->next(bookPath);
@@ -1412,8 +1581,40 @@ KOReaderProgress progressFromChange(const KOReaderProgressChange& change, const 
 }
 }  // namespace
 
+uint32_t StatsUploadActivity::preparationKey(const std::string& bookPath) {
+  uint32_t key = 2166136261u;  // FNV-1a
+  for (const unsigned char byte : bookPath) {
+    key ^= byte;
+    key *= 16777619u;
+  }
+  return key;
+}
+
+bool StatsUploadActivity::hasPreparationKey(const std::vector<uint32_t>& keys, const std::string& bookPath) {
+  if (keys.empty()) return false;
+  const uint32_t key = preparationKey(bookPath);
+  return std::find(keys.begin(), keys.end(), key) != keys.end();
+}
+
+bool StatsUploadActivity::preparationFailed(const std::string& bookPath) const {
+  return hasPreparationKey(preparationFailedKeys, bookPath);
+}
+
 void StatsUploadActivity::syncEpub(std::string&& bookPath, const KOReaderProgressChange* remote) {
   setCurrentBook(bookPath);
+  if (!remote && preparationFailed(bookPath)) {
+    // It already failed with the most heap this sync will have; with WiFi up it would
+    // reload the whole EPUB with about half of that and fail the same way. Its stats
+    // and clippings need no EPUB, so they still go; its progress waits for a later sync.
+    LOG_INF("StatsSync", "Not retrying a book that failed preparation: %s", bookPath.c_str());
+    if (!uploadBookExtras(bookPath)) {
+      failBook(bookPath, extrasFailedParts | SyncPending::PROGRESS_BIT, extrasFailureReason);
+    } else {
+      failBook(bookPath, SyncPending::PROGRESS_BIT, tr(STR_SYNC_FAILED_MSG));
+    }
+    requestUpdate();
+    return;
+  }
   if (remote) {
     // The pull map can predate an external SD edit. Check the current book (including aliases)
     // before supplying a remote position to the child activity.
@@ -1423,6 +1624,7 @@ void StatsUploadActivity::syncEpub(std::string&& bookPath, const KOReaderProgres
       return;
     }
   }
+  bool positionHere = true;
   {
     // Rebuild missing metadata (for example after moving a book into Read),
     // but release it before the child makes TLS requests.
@@ -1432,39 +1634,17 @@ void StatsUploadActivity::syncEpub(std::string&& bookPath, const KOReaderProgres
       return;
     }
     EpubReaderUtils::Progress saved;
-    if (!EpubReaderUtils::loadProgress(*epub, saved) || !saved.hasPageCount || saved.pageCount < 1 ||
-        saved.pageNumber >= saved.pageCount) {
-      LOG_INF("StatsSync", "Skipping EPUB progress without usable saved position: %s", bookPath.c_str());
-      epub.reset();
-      if (remote) {
-        // Never opened here (or old progress): kept for a later comparison.
-        if (!keepRemote(*remote)) return;
-        {
-          RenderLock lock(*this);
-          ++skipped;
-        }
-        requestUpdate();
-        return;
-      }
-      if (!uploadBookExtras(bookPath)) {
-        failBook(bookPath, extrasFailedParts, extrasFailureReason);
-        requestUpdate();
-        return;
-      }
-      {
-        RenderLock lock(*this);
-        ++skipped;
-      }
-      bookDone(bookPath);
-      requestUpdate();
-      return;
-    }
-    // Refresh the panel only for books that will reach the network, not for
-    // every unread EPUB in a large Library.
-    if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
-      fail(tr(STR_SYNC_FAILED_MSG));
-      return;
-    }
+    positionHere = EpubReaderUtils::loadProgress(*epub, saved) && saved.hasPageCount && saved.pageCount >= 1 &&
+                   saved.pageNumber < saved.pageCount;
+  }
+  if (!positionHere) {
+    // Never opened here (or old progress): nothing to compare or upload, but the
+    // server's position, if it has one, is where to start this copy.
+    LOG_INF("StatsSync", "No usable saved position; taking the server's if any: %s", bookPath.c_str());
+  }
+  if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
+    fail(tr(STR_SYNC_FAILED_MSG));
+    return;
   }
 
   auto sync = makeUniqueNoThrow<KOReaderSyncActivity>(renderer, mappedInput, bookPath, KOREADER_STORE.getMatchMethod(),
@@ -1475,6 +1655,7 @@ void StatsUploadActivity::syncEpub(std::string&& bookPath, const KOReaderProgres
   }
   // The book syncs behind this screen: no per-book screen, no prompt mid-run.
   sync->setBackground();
+  if (!positionHere) sync->setAdoptOnly();
   // The pulled change replaces the per-book GET; it is compared with the local
   // position exactly as a fetched one would be.
   // `remote` points into pageChanges, which stays put until the whole page is
@@ -1674,7 +1855,10 @@ void StatsUploadActivity::render(RenderLock&&) {
   const char* confirmText = scope == Scope::Library        ? tr(STR_SYNC_ALL_CONFIRM)
                             : scope == Scope::ReadingStats ? tr(STR_SYNC_READING_STATS_CONFIRM)
                                                            : tr(STR_FOLDER_SYNC_CONFIRM);
-  const char* flowText = flow == Flow::FirstWalk || flow == Flow::Legacy
+  const char* flowText = bookmarkPassStarted && !bookmarkPassFinished   ? tr(STR_SYNCING_BOOKMARKS)
+                         : adoptPassStarted && !adoptPassFinished       ? tr(STR_CHECKING_FOR_UPDATES)
+                         : clippingPullStarted && !clippingPullFinished ? tr(STR_CHECKING_CLIPPINGS)
+                         : flow == Flow::FirstWalk || flow == Flow::Legacy
                              ? (scope == Scope::Library ? tr(STR_SYNCING_CARD_BOOKS) : tr(STR_SYNCING_FOLDER_BOOKS))
                          : flow == Flow::CatchUpStats ? tr(STR_SCANNING_READING_STATS)
                          : flow == Flow::CatchUpClippings || flow == Flow::PushClippings ? tr(STR_CHECKING_CLIPPINGS)
@@ -1686,10 +1870,10 @@ void StatsUploadActivity::render(RenderLock&&) {
                             : scope == Scope::Book       ? tr(STR_LOADING)
                                                          : flowText;
   const bool incomplete =
-      state == State::Failed ||
-      (state == State::Done && (failed || statsFailed || clippingsFailed || StatsUploadClient::failed(globalResult)));
+      state == State::Failed || (state == State::Done && (failed || statsFailed || clippingsFailed || bookmarksFailed ||
+                                                          StatsUploadClient::failed(globalResult)));
   const char* text =
-      state == State::Preparing ? tr(STR_LOADING)
+      state == State::Preparing ? tr(STR_SYNC_PREPARING_BOOKS)
       : asking                  ? confirmText
       : state == State::Ready || state == State::Preparing || state == State::Uploading || state == State::SyncingBook
           ? workingText
@@ -1723,6 +1907,13 @@ void StatsUploadActivity::render(RenderLock&&) {
   }
   if (state == State::Ready && autoStart) {
     // About to connect; there are no results to show yet.
+  } else if (state == State::Preparing) {
+    // Offline, before WiFi: no book is synced yet, so the sync counts would sit at 0.
+    char prepared[96];
+    snprintf(prepared, sizeof(prepared), tr(STR_SYNC_PREPARED_FORMAT), static_cast<unsigned>(preparedBooks),
+             static_cast<unsigned>(preparationFailedKeys.size()));
+    UITheme::drawCenteredWrappedText(renderer, area, UI_10_FONT_ID, detailY, prepared, 2, true, EpdFontFamily::REGULAR,
+                                     4);
   } else if (asking) {
     if (scope == Scope::Folder) {
       detailY += UITheme::drawCenteredWrappedText(renderer, area, UI_10_FONT_ID, detailY, path.c_str(), 3, true,
@@ -1769,6 +1960,17 @@ void StatsUploadActivity::render(RenderLock&&) {
     }
     if (scope != Scope::ReadingStats)
       rowY += UITheme::drawCenteredStatusRow(renderer, area, UI_10_FONT_ID, rowY, tr(STR_CLIPPINGS), clippingsText) + 8;
+    if (bookmarkPassWanted()) {
+      // Books whose bookmarks changed, either way.
+      char bookmarksCount[48];
+      if (bookmarksFailed == 0)
+        snprintf(bookmarksCount, sizeof(bookmarksCount), "%u", static_cast<unsigned>(bookmarksSynced));
+      else
+        snprintf(bookmarksCount, sizeof(bookmarksCount), "%u (%u %s)", static_cast<unsigned>(bookmarksSynced),
+                 static_cast<unsigned>(bookmarksFailed), tr(STR_FAILED_LOWER));
+      rowY +=
+          UITheme::drawCenteredStatusRow(renderer, area, UI_10_FONT_ID, rowY, tr(STR_BOOKMARKS), bookmarksCount) + 8;
+    }
     if (listFailures) {
       // Each failed book with what failed and why, as far as the screen allows.
       const int bottom = area.y + area.height - (mappedInput.hasTouchHardware() ? 90 : 60);

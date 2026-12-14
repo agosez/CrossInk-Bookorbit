@@ -69,6 +69,12 @@ class KOReaderSyncActivity final : public Activity {
     progressOnly = true;
   }
 
+  // Bulk sync of a book with no usable saved position here (never opened on this
+  // reader, or progress from an older build): take the server's position when
+  // there is one, and upload none. Nothing local can be lost, so no behavior
+  // setting asks first; a book the server holds nothing for only sends its extras.
+  void setAdoptOnly() { adoptOnly = true; }
+
   // A server position in this reader's layout, refined against the section
   // cache. `valid` is false when it cannot be mapped (re-optimize the EPUB).
   // Reads section caches, so the caller must keep the render task off the book.
@@ -124,11 +130,15 @@ class KOReaderSyncActivity final : public Activity {
   KOReaderPosition localProgress;
   bool localProgressDeferred = false;
   bool localPositionUnavailable = false;
+  // The saved chapter lies past this copy's last one: a position from another copy of the
+  // book, not the End of Book marker (which is the chapter count itself).
+  bool localPositionOutsideBook = false;
   bool restartBeforeNetwork = false;
   bool folderSync = false;
   bool includeGlobalStats = true;
   std::optional<KOReaderProgress> injectedRemote;
   bool progressOnly = false;
+  bool adoptOnly = false;
   bool syncSucceeded = false;
   bool progressSucceeded = false;
   bool progressFailed = false;
@@ -165,6 +175,8 @@ class KOReaderSyncActivity final : public Activity {
   void onWifiSelectionComplete(bool success);
   void performSync();
   void finishComparison(KOReaderSyncClient::Error result);
+  // setAdoptOnly(): apply the server's position, or settle the book without one.
+  void finishAdopt(KOReaderSyncClient::Error result);
   std::optional<KOReaderMetadata> preparedMetadata;
   void performUpload();
   bool uploadExtras();

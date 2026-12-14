@@ -135,16 +135,24 @@ void KOReaderCredentialStore::setCredentials(const std::string& user, const std:
   password = pass;
 }
 
+void KOReaderCredentialStore::setAccountOverride(AccountOverride account) {
+  ensureLoaded();
+  accountOverride = std::move(account);
+  overrideSupport = SyncServerSupport::UNSUPPORTED;
+  overrideActive = true;
+}
+
 std::string KOReaderCredentialStore::getMd5Password() const {
   ensureLoaded();
-  if (password.empty()) {
+  const std::string& pass = getPassword();
+  if (pass.empty()) {
     return "";
   }
 
   // Calculate MD5 hash of password using ESP32's MD5Builder
   MD5Builder md5;
   md5.begin();
-  md5.add(password.c_str());
+  md5.add(pass.c_str());
   md5.calculate();
 
   return md5.toString().c_str();
@@ -152,7 +160,7 @@ std::string KOReaderCredentialStore::getMd5Password() const {
 
 bool KOReaderCredentialStore::hasCredentials() const {
   ensureLoaded();
-  return !username.empty() && !password.empty();
+  return !getUsername().empty() && !getPassword().empty();
 }
 
 void KOReaderCredentialStore::setServerUrl(const std::string& url) {
@@ -162,6 +170,7 @@ void KOReaderCredentialStore::setServerUrl(const std::string& url) {
 
 std::string KOReaderCredentialStore::getBaseUrl() const {
   ensureLoaded();
+  if (overrideActive) return accountOverride.baseUrl;
   std::string url;
   if (serverUrl.empty()) {
     url = DEFAULT_SERVER_URL;
@@ -184,6 +193,7 @@ bool KOReaderCredentialStore::usesCrossPointSyncServer() const { return getBaseU
 
 SyncServerSupport KOReaderCredentialStore::getServerSupport() const {
   ensureLoaded();
+  if (overrideActive) return overrideSupport;
   const std::string base = getBaseUrl();
   if (base == DEFAULT_SERVER_URL) return SyncServerSupport::SUPPORTED;
   // A changed URL (from the device or the web portal) invalidates what was learned.
@@ -192,6 +202,10 @@ SyncServerSupport KOReaderCredentialStore::getServerSupport() const {
 
 void KOReaderCredentialStore::setServerSupport(const SyncServerSupport support) {
   ensureLoaded();
+  if (overrideActive) {
+    overrideSupport = support;  // learned for the override's server: never saved
+    return;
+  }
   std::string base = getBaseUrl();
   if (base == DEFAULT_SERVER_URL) return;  // Always supported; nothing to learn or persist.
   if (support == serverSupport && base == serverSupportUrl) return;

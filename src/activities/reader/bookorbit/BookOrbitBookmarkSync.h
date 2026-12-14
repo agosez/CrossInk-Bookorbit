@@ -27,8 +27,10 @@ class BookOrbitBookmarkSync {
 
   // Copies the batch to upload and builds the key set, before the exchange.
   void prepare(bool serverAcceptsSidecar);
-  // Uploads the batch and brings the server's changes down.
-  void exchange();
+  // Uploads the batch and brings the server's changes down. False only when the request
+  // failed (retried on the next sync); a server without the route, or one that does not
+  // know the book, is not a failure.
+  bool exchange();
 
   bool hasIncoming() const { return !incomingBookmarks.empty(); }
   // Streams each received bookmark's chapter to place it, in the lent framebuffer (see
