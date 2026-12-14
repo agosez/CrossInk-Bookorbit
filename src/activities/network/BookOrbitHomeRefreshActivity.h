@@ -5,6 +5,7 @@
 
 #include "BookOrbitDeviceScan.h"
 #include "activities/Activity.h"
+#include "activities/browser/bookorbit/BookOrbitCatalogDownload.h"
 
 class BookOrbitLibrarySync;
 class BookOrbitSyncActivity;
@@ -23,8 +24,12 @@ class BookOrbitSyncActivity;
  * Under the BookOrbit theme it also runs the card scan (BookOrbitDeviceScan), which can take
  * minutes on a card full of new books: the screen names each step with its count, and ends
  * on what the scan did.
+ *
+ * Before the other books are synced, the books in progress on another device and missing from
+ * the card are offered for download one by one, or downloaded without asking when Books Read
+ * Elsewhere says so (BookOrbitLibrarySync::offers()).
  */
-class BookOrbitHomeRefreshActivity final : public Activity {
+class BookOrbitHomeRefreshActivity final : public Activity, private BookOrbitCatalogDownload::Reporter {
  public:
   // Where the device goes once the sync is over.
   enum class Landing : uint8_t { Home, Reader };
@@ -46,6 +51,7 @@ class BookOrbitHomeRefreshActivity final : public Activity {
     Connecting,
     Scanning,
     SyncingBooks,
+    Downloading,
     BooksSummary,
     Refreshing,
     DecodingCovers,
@@ -58,7 +64,12 @@ class BookOrbitHomeRefreshActivity final : public Activity {
   // Puts the step's message on screen before the blocking work it announces.
   void showStep(State step);
   void runBookSync();
+  // Asks the server about the other books, then offers the ones read elsewhere.
   void runLibrary();
+  // The next book to offer, or the other books' sync once none is left.
+  void nextOffer();
+  void runDownload();
+  void finishLibrary();
   // The steps after the open book's, and after the other books'.
   void afterBook();
   void afterLibrary();
@@ -69,6 +80,11 @@ class BookOrbitHomeRefreshActivity final : public Activity {
   static void onScanProgress(void* context, BookOrbitDeviceScan::Step step, size_t done, size_t total);
   static void onLibraryBook(void* context, size_t done, size_t total);
   void setScanSummary(const BookOrbitDeviceScan::Summary& summary);
+
+  // BookOrbitCatalogDownload::Reporter, for the books read elsewhere.
+  void releaseForTransfer() override {}
+  void reportProgress(size_t downloaded, size_t total, bool redraw) override;
+  bool cancelRequested() override;
 
   std::unique_ptr<BookOrbitSyncActivity> bookSync;
   Landing landing;
@@ -82,6 +98,8 @@ class BookOrbitHomeRefreshActivity final : public Activity {
   bool scanPending = false;
   bool bookSyncPending = false;
   bool libraryPending = false;
+  bool downloadPending = false;
+  bool librarySyncPending = false;
   bool refreshPending = false;
   unsigned long failedAt = 0;
   unsigned long summaryAt = 0;
@@ -96,5 +114,10 @@ class BookOrbitHomeRefreshActivity final : public Activity {
   // The other books' sync: the book under way, then what it did.
   size_t booksDone = 0;
   size_t booksTotal = 0;
-  std::string bookLines[2];
+  std::string bookLines[3];
+  // The book read elsewhere being offered or downloaded, and the download's progress.
+  size_t offerIndex = 0;
+  std::string downloadTitle;
+  size_t downloadDone = 0;
+  size_t downloadTotal = 0;
 };

@@ -313,19 +313,27 @@ bool BookOrbitCatalogClient::fetchReadStatuses(const int64_t* bookIds, const siz
 }
 
 bool BookOrbitCatalogClient::fetchRecentlyRead(const size_t count,
-                                               void (*found)(int64_t bookId, uint32_t lastReadAt, void* context),
+                                               void (*found)(const BookOrbitBookInProgress& book, void* context),
                                                void* context) {
   if (!BOOKORBIT_STORE.hasCredentials() || count == 0 || found == nullptr) return false;
   JsonDocument filter;
-  bookOrbitSetFilter(filter, R"({"items":[{"id":true,"lastReadAt":true}]})");
+  bookOrbitSetFilter(
+      filter, R"({"items":[{"id":true,"lastReadAt":true,"progressPercentage":true,"title":true,"authors":true}]})");
   JsonDocument doc;
   if (!fetchJson(booksUrl(sectionBookQuery("continue-reading"), 1, static_cast<int>(count)), filter, doc)) {
     LOG_ERR("BookOrbit", "Books in progress unavailable");
     return false;
   }
   for (JsonObjectConst item : doc["items"].as<JsonArrayConst>()) {
-    const int64_t id = item["id"] | 0;
-    if (id > 0) found(id, parseUtcTimestamp(item["lastReadAt"] | ""), context);
+    BookOrbitBookInProgress book;
+    book.id = item["id"] | 0;
+    if (book.id <= 0) continue;
+    book.lastReadAt = parseUtcTimestamp(item["lastReadAt"] | "");
+    const float percent = item["progressPercentage"] | 0.0f;
+    book.percent = static_cast<int>(std::min(std::max(percent, 0.0f), 100.0f) + 0.5f);
+    book.title = item["title"] | "";
+    book.author = item["authors"][0] | "";
+    found(book, context);
   }
   return true;
 }
@@ -619,7 +627,7 @@ bool BookOrbitCatalogClient::fetchBookDetail(const int64_t bookId, BookOrbitBook
   JsonDocument filter;
   bookOrbitSetFilter(filter,
                      R"({"id":true,"title":true,"authors":true,"files":[{"id":true,"format":true,"sizeBytes":true,)"
-                     R"("devicePath":true,"downloadVariant":true}]})");
+                     R"("devicePath":true,"downloadVariant":true,"fileHash":true}]})");
   JsonDocument doc;
   if (!fetchJson(url, filter, doc)) return false;
 
@@ -640,6 +648,8 @@ bool BookOrbitCatalogClient::fetchBookDetail(const int64_t bookId, BookOrbitBook
     // The download request carries it as is: only the values the server's query accepts.
     const std::string_view variant = file["downloadVariant"] | "";
     if (variant == "original" || variant == "audioless_epub") entry.downloadVariant = variant;
+    const std::string_view hash = file["fileHash"] | "";
+    if (hash.size() == 32) entry.fileHash = hash;
     outDetail.files.push_back(std::move(entry));
   }
   return true;

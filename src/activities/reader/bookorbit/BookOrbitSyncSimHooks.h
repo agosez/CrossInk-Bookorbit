@@ -21,6 +21,9 @@ Choice scriptedChoice();
 bool updateScripted();
 // CROSSINK_SIM_BOOKORBIT_QUIT_AFTER_SYNC: a scripted run, which declines the update offer.
 bool runScripted();
+// CROSSINK_SIM_BOOKORBIT_DOWNLOAD: a scripted run downloads the books read elsewhere that a
+// sync of all books offers, instead of skipping them.
+bool downloadScripted();
 // Ends a scripted run where a sync settles, once its files and uploads are written: logs
 // "Simulator sync scenario finished (what=value)", or "(what)" for a negative value.
 void endRunIfScripted(const char* what, int value = -1);
@@ -28,6 +31,7 @@ void endRunIfScripted(const char* what, int value = -1);
 constexpr Choice scriptedChoice() { return Choice::None; }
 constexpr bool updateScripted() { return false; }
 constexpr bool runScripted() { return false; }
+constexpr bool downloadScripted() { return false; }
 inline void endRunIfScripted(const char*, int = -1) {}
 #endif
 

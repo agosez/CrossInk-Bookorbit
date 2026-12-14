@@ -31,6 +31,9 @@ struct BookOrbitCatalogFile {
   // EPUB. Naming it in the download takes the server's delivery route, which serves byte
   // ranges under a strong ETag (BookOrbit 3.4.0+). Empty on servers that predate the field.
   std::string downloadVariant;
+  // The file's KOReader document hash (partial MD5), the id its reading progress is kept
+  // under. Empty on servers that predate the field.
+  std::string fileHash;
 };
 
 /** One entry in a BookOrbit book listing. */
@@ -43,6 +46,15 @@ struct BookOrbitCatalogBook {
   // unknown) under the date-added sort.
   std::string series;
   uint32_t addedAt = 0;
+};
+
+/** A book of the catalog's Continue Reading, as BookOrbitCatalogClient::fetchRecentlyRead() passes it. */
+struct BookOrbitBookInProgress {
+  int64_t id = 0;
+  uint32_t lastReadAt = 0;  // UTC epoch seconds, 0 when never
+  int percent = 0;          // 0 to 100
+  const char* title = "";
+  const char* author = "";  // the first one
 };
 
 /** Where a letter starts in a listing sorted by title or author, as the server ranks it. */
@@ -195,10 +207,9 @@ class BookOrbitCatalogClient {
 
   /**
    * The account's books in progress, the last read first (the catalog's Continue Reading),
-   * up to count: `found` gets each one's id and when it was last read, as UTC epoch seconds.
-   * False when the request failed.
+   * up to count, each passed to `found`. False when the request failed.
    */
-  static bool fetchRecentlyRead(size_t count, void (*found)(int64_t bookId, uint32_t lastReadAt, void* context),
+  static bool fetchRecentlyRead(size_t count, void (*found)(const BookOrbitBookInProgress& book, void* context),
                                 void* context);
 
   /**

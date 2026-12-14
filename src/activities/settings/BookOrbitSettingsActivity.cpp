@@ -29,7 +29,7 @@
 namespace fui = freeink::ui;
 
 namespace {
-constexpr int MENU_ITEMS = 10;
+constexpr int MENU_ITEMS = 11;
 // The folder row reuses the OPDS strings: "Download Folder" and "SD Root" are
 // generic and already translated in every language file.
 const StrId menuNames[MENU_ITEMS] = {StrId::STR_USERNAME,
@@ -41,9 +41,11 @@ const StrId menuNames[MENU_ITEMS] = {StrId::STR_USERNAME,
                                      StrId::STR_SYNC_BEHAVIOR,
                                      StrId::STR_BOOKORBIT_SYNC_ON_SLEEP,
                                      StrId::STR_BOOKORBIT_SYNC_SCOPE,
+                                     StrId::STR_BOOKORBIT_READ_ELSEWHERE,
                                      StrId::STR_HOME};
 constexpr int SYNC_SCOPE_ROW = 8;
-constexpr int HOME_ROW = 9;
+constexpr int READ_ELSEWHERE_ROW = 9;
+constexpr int HOME_ROW = 10;
 // The Home page: the refresh of the lists Customize picks shelves from.
 constexpr int HOME_ITEMS = 1;
 constexpr int REFRESH_ROW = 0;
@@ -246,6 +248,10 @@ void BookOrbitSettingsActivity::handleSelection() {
     BOOKORBIT_STORE.setSyncAllBooks(!BOOKORBIT_STORE.getSyncAllBooks());
     BOOKORBIT_STORE.saveToFile();
     requestUpdate();
+  } else if (selectedIndex == READ_ELSEWHERE_ROW) {
+    BOOKORBIT_STORE.setDownloadReadElsewhere(!BOOKORBIT_STORE.getDownloadReadElsewhere());
+    BOOKORBIT_STORE.saveToFile();
+    requestUpdate();
   } else if (selectedIndex == HOME_ROW) {
     startActivityForResult(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInput, Page::Home),
                            [](const ActivityResult&) {});
@@ -328,6 +334,8 @@ void BookOrbitSettingsActivity::buildListScreen(UiApp::ScreenType& screen) {
     } else if (i == SYNC_SCOPE_ROW) {
       values[i] =
           BOOKORBIT_STORE.getSyncAllBooks() ? tr(STR_BOOKORBIT_SYNC_ALL_BOOKS) : tr(STR_BOOKORBIT_SYNC_CURRENT_BOOK);
+    } else if (i == READ_ELSEWHERE_ROW) {
+      values[i] = BOOKORBIT_STORE.getDownloadReadElsewhere() ? tr(STR_DOWNLOAD) : tr(STR_BOOKORBIT_READ_ELSEWHERE_ASK);
     } else if (i == HOME_ROW) {
       // A page of its own: no value.
     } else {
