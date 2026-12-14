@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "BookOrbitCredentialStore.h"
 #include "BookOrbitHomeSync.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
@@ -19,6 +20,7 @@
 #include "activities/reader/bookorbit/BookOrbitLibrarySync.h"
 #include "activities/reader/bookorbit/BookOrbitSyncActivity.h"
 #include "activities/reader/bookorbit/BookOrbitSyncSimHooks.h"
+#include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/SavedWifiConnect.h"
@@ -118,13 +120,89 @@ void BookOrbitHomeRefreshActivity::runLibrary() {
   showStep(State::SyncingBooks);
   // Set by the open book's sync when there was one.
   BookOrbitSyncEngine::setClock();
+  library->ask();
+  offerIndex = 0;
+  nextOffer();
+}
+
+void BookOrbitHomeRefreshActivity::nextOffer() {
+  const auto& offers = library->offers();
+  if (offerIndex >= offers.size()) {
+    state = State::SyncingBooks;
+    librarySyncPending = true;
+    return;
+  }
+  if (BOOKORBIT_STORE.getDownloadReadElsewhere() || BookOrbitSyncSimHooks::downloadScripted()) {
+    downloadPending = true;
+    return;
+  }
+  if (BookOrbitSyncSimHooks::runScripted()) {
+    library->skip(offerIndex++);
+    nextOffer();
+    return;
+  }
+  const BookOrbitLibrarySync::Offer& offer = offers[offerIndex];
+  char body[256];
+  snprintf(body, sizeof(body), tr(STR_BOOKORBIT_DOWNLOAD_OFFER_FORMAT), offer.percent);
+  auto prompt = std::make_unique<ConfirmationActivity>(renderer, mappedInput, offer.title, body);
+  prompt->setOptionLabels(StrId::STR_BOOKORBIT_SKIP, StrId::STR_DOWNLOAD);
+  startActivityForResult(std::move(prompt), [this](const ActivityResult& result) {
+    // Back skips it too: the prompt says a skipped book is not offered again.
+    if (result.isCancelled) {
+      library->skip(offerIndex++);
+      nextOffer();
+      return;
+    }
+    // Out of this callback: the transfer belongs on loop()'s stack.
+    downloadPending = true;
+  });
+}
+
+void BookOrbitHomeRefreshActivity::runDownload() {
+  {
+    // The render task may still be painting the step before.
+    RenderLock lock(*this);
+    downloadTitle = library->offers()[offerIndex].title;
+    downloadDone = downloadTotal = 0;
+  }
+  showStep(State::Downloading);
+  const BookOrbitLibrarySync::DownloadResult result = library->download(offerIndex, *this);
+  {
+    // A progress repaint may still be under way.
+    RenderLock lock(*this);
+    downloadTitle.clear();
+  }
+  if (result == BookOrbitLibrarySync::DownloadResult::Cancelled) {
+    // Back during a download: no more downloads this time, nothing remembered.
+    LOG_INF("BookOrbit", "Library sync: downloads cancelled");
+    offerIndex = library->offers().size();
+  } else {
+    offerIndex++;
+  }
+  nextOffer();
+}
+
+void BookOrbitHomeRefreshActivity::reportProgress(const size_t downloaded, const size_t total, const bool redraw) {
+  downloadDone = downloaded;
+  downloadTotal = total;
+  if (redraw) requestUpdate(true);
+}
+
+bool BookOrbitHomeRefreshActivity::cancelRequested() {
+  mappedInput.update();
+  return mappedInput.wasPressed(MappedInputManager::Button::Back) ||
+         mappedInput.wasReleased(MappedInputManager::Button::Back);
+}
+
+void BookOrbitHomeRefreshActivity::finishLibrary() {
+  // A prompt or a download took the screen.
+  if (!library->offers().empty()) showStep(State::SyncingBooks);
   library->run();
   const BookOrbitLibrarySync::Summary summary = library->summary();
   library.reset();
 
-  bookLines[0].clear();
-  bookLines[1].clear();
-  if (summary.synced + summary.failed + summary.postponed == 0) {
+  for (std::string& line : bookLines) line.clear();
+  if (summary.synced + summary.failed + summary.postponed + summary.downloaded == 0) {
     afterLibrary();
     return;
   }
@@ -135,6 +213,10 @@ void BookOrbitHomeRefreshActivity::runLibrary() {
   if (summary.postponed > 0) {
     snprintf(line, sizeof(line), tr(STR_BOOKORBIT_BOOKS_POSTPONED_FORMAT), static_cast<int>(summary.postponed));
     bookLines[1] = line;
+  }
+  if (summary.downloaded > 0) {
+    snprintf(line, sizeof(line), tr(STR_BOOKORBIT_BOOKS_DOWNLOADED_FORMAT), static_cast<int>(summary.downloaded));
+    bookLines[2] = line;
   }
   // Held for a moment before the Home's refresh or the restart.
   state = State::BooksSummary;
@@ -259,6 +341,16 @@ void BookOrbitHomeRefreshActivity::loop() {
     runLibrary();
     return;
   }
+  if (downloadPending) {
+    downloadPending = false;
+    runDownload();
+    return;
+  }
+  if (librarySyncPending) {
+    librarySyncPending = false;
+    finishLibrary();
+    return;
+  }
   if (refreshPending) {
     refreshPending = false;
     runRefresh();
@@ -273,8 +365,10 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
   char line[96];
   const char* status = tr(STR_LOADING);
   const std::string* lines = nullptr;
+  size_t lineCount = 2;
   size_t done = 0;
   size_t total = 0;
+  bool percent = false;
   switch (state) {
     case State::Connecting:
       break;
@@ -307,9 +401,18 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
       done = booksDone;
       total = booksTotal;
       break;
+    case State::Downloading:
+      status = tr(STR_DOWNLOADING);
+      lines = &downloadTitle;
+      lineCount = 1;
+      done = downloadDone;
+      total = downloadTotal;
+      percent = true;
+      break;
     case State::BooksSummary:
       status = tr(STR_BOOKORBIT_BOOKS_SYNCED);
       lines = bookLines;
+      lineCount = 3;
       break;
     case State::Refreshing:
       status = tr(STR_HOME_FETCHING_STATS);
@@ -341,7 +444,13 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
   int y = screen.y + screen.height / 2 - 40;
   y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, status, 3, true, EpdFontFamily::BOLD) + gap;
   if (total > 0) {
-    snprintf(line, sizeof(line), "%u / %u", static_cast<unsigned>(done), static_cast<unsigned>(total));
+    if (percent) {
+      // In 64 bits: a file past 42 MB overflows a 32-bit product.
+      const uint64_t share = static_cast<uint64_t>(done) * 100 / total;
+      snprintf(line, sizeof(line), "%u%%", static_cast<unsigned>(std::min<uint64_t>(share, 100)));
+    } else {
+      snprintf(line, sizeof(line), "%u / %u", static_cast<unsigned>(done), static_cast<unsigned>(total));
+    }
     UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, y, line);
     y += lineHeight + gap;
     const int barWidth = screen.width / 2;
@@ -349,7 +458,7 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
                         done, total);
     y += PROGRESS_BAR_HEIGHT + gap;
   }
-  for (size_t i = 0; lines != nullptr && i < 2; i++) {
+  for (size_t i = 0; lines != nullptr && i < lineCount; i++) {
     if (lines[i].empty()) continue;
     y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, lines[i].c_str(), 3) + gap;
   }

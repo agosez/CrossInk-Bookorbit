@@ -59,6 +59,9 @@ FRESH_BOOK = {
     "sync_all_listed": 61,
     "sync_all_no_book": 62,
     "sync_all_kept": 63,
+    "sync_all_download": 64,
+    "sync_all_download_sleep": 65,
+    "sync_all_left_here": 66,
 }
 
 

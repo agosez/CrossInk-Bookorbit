@@ -125,6 +125,13 @@ With the BookOrbit Home theme, BookOrbit Sync, from the menu or a shortcut, does
 - books of your reading history that another device read further since their last sync from the reader (books downloaded from the catalog), or that have highlights from another device waiting;
 - books downloaded from the catalog that another device is reading, among the 18 books in progress you read most recently. One you never opened on the reader is not opened by the sync: it opens where the other device left it the first time you open it.
 
+Those books in progress that are not on the card yet can come to it. **Settings → System → BookOrbit Sync → Books Read Elsewhere** decides how:
+
+- **Ask First**, the default: BookOrbit Sync asks about each one, showing how far you got. **Download** downloads it to the catalog's download folder; **Skip** (or Back) means the book is never offered again, though the catalog still has it. Sync on Sleep downloads nothing, as nobody is there to answer.
+- **Download**: BookOrbit Sync and Sync on Sleep download them without asking.
+
+Up to 3 such books are offered per sync. A book you last read on the reader and then removed from the card stays removed. A downloaded book opens where the other device left it.
+
 The other books on the card are left alone. Their positions follow the Smart sync rules, as with Sync on Sleep: when those rules cannot decide (both sides moved, or the book was never synced from this reader), the position stays as it is until you sync that book from the book itself. Highlights, bookmarks and reading sessions sync either way. BookOrbit Sync ends on a summary of the books synced, the ones that failed and the ones waiting for your choice. Up to 20 books are synced at a time, and the rest follow with the next sync.
 
 ### Syncing when the device goes to sleep

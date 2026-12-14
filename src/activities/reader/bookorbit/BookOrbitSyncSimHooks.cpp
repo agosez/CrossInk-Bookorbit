@@ -20,6 +20,8 @@ bool updateScripted() { return std::getenv("CROSSINK_SIM_BOOKORBIT_UPDATE") != n
 
 bool runScripted() { return std::getenv("CROSSINK_SIM_BOOKORBIT_QUIT_AFTER_SYNC") != nullptr; }
 
+bool downloadScripted() { return std::getenv("CROSSINK_SIM_BOOKORBIT_DOWNLOAD") != nullptr; }
+
 void endRunIfScripted(const char* what, const int value) {
   if (!runScripted()) return;
   if (value < 0) {

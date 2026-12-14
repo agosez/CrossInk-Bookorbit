@@ -307,6 +307,23 @@ def write_change_journal(path: Path, book_paths: list[str]) -> None:
     path.write_bytes(payload + struct.pack("<I", _sync_file_crc(payload)))
 
 
+def write_skipped_books(path: Path, book_ids: list[int]) -> None:
+    """/.crosspoint/bookorbit_skipped.bin (docs/file-formats.md): the catalog books a sync of
+    all books no longer offers for download, oldest first."""
+    payload = bytes([1]) + b"".join(struct.pack("<q", book_id) for book_id in book_ids)
+    path.write_bytes(payload + struct.pack("<I", _sync_file_crc(payload)))
+
+
+def read_skipped_books(path: Path) -> list[int]:
+    if not path.exists():
+        return []
+    raw = path.read_bytes()
+    payload = raw[:-4]
+    assert struct.unpack("<I", raw[-4:])[0] == _sync_file_crc(payload), f"{path.name}: checksum mismatch"
+    assert payload[0] == 1, f"{path.name}: version {payload[0]}"
+    return [struct.unpack_from("<q", payload, offset)[0] for offset in range(1, len(payload), 8)]
+
+
 def read_change_journal(path: Path) -> list[str]:
     if not path.exists():
         return []

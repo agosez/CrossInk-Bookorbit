@@ -185,6 +185,24 @@ A book is added whatever the KOReader sync account says, unlike
 of it to send. An in-app move or delete renames or removes its entry. A list
 that reaches 64 books drops the oldest; one that cannot be read starts over.
 
+## `/.crosspoint/bookorbit_skipped.bin` (version 1)
+
+The catalog books a sync of all books no longer offers for download as books in
+progress on another device, oldest first: the ones the user skipped, and the
+ones last read on this device and since removed from the card. Books Read
+Elsewhere set to Download does not download them either. Written with the
+crash-safe pattern and trailing CRC32 of the [sync files](#sync-files).
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| version | `uint8` | `1` |
+| entries | repeated | until the CRC, at most 64 |
+| entry.bookId | `int64` | the book's catalog id |
+| crc | `uint32` | |
+
+A list that reaches 64 books drops the oldest; one that cannot be read starts
+over.
+
 ## `/.crosspoint/home_carousel_cache_<index>.bin`
 
 ### Version 7

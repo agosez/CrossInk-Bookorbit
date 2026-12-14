@@ -41,6 +41,7 @@ class BookOrbitCredentialStore : public PersistableStore<BookOrbitCredentialStor
   BookOrbitSyncBehavior syncBehavior = BookOrbitSyncBehavior::ASK_EVERY_TIME;
   bool syncOnSleep = false;
   bool syncAllBooks = false;
+  bool downloadReadElsewhere = false;
   // Discover over Recently Added, the Library page before shelves could be chosen.
   BookOrbitHomeShelfSource homeShelves[HOME_SHELF_COUNT] = {{BookOrbitHomeShelfKind::DISCOVER, {}, {}},
                                                             {BookOrbitHomeShelfKind::RECENTLY_ADDED, {}, {}}};
@@ -100,6 +101,17 @@ class BookOrbitCredentialStore : public PersistableStore<BookOrbitCredentialStor
   bool getSyncAllBooks() const {
     ensureLoaded();
     return syncAllBooks;
+  }
+
+  // Books Read Elsewhere, under All Books: the books in progress on another device and not on
+  // the card are downloaded without asking, by the sleep sync too. Off: a manual sync asks.
+  void setDownloadReadElsewhere(const bool enabled) {
+    ensureLoaded();
+    downloadReadElsewhere = enabled;
+  }
+  bool getDownloadReadElsewhere() const {
+    ensureLoaded();
+    return downloadReadElsewhere;
   }
 
   // What the BookOrbit Home's Library page lists until it is customised: index 0 is the

@@ -6,13 +6,25 @@
 
 #include <utility>
 
+#include "BookOrbitCredentialStore.h"
 #include "BookOrbitDeviceScan.h"
 #include "BookOrbitHomeSync.h"
 #include "BookOrbitSyncSimHooks.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "activities/browser/bookorbit/BookOrbitCatalogDownload.h"
 #include "components/UITheme.h"
 #include "network/SavedWifiConnect.h"
+
+namespace {
+// A download behind the sleep screen: nothing drawn, and the wake press cancels it.
+class QuietDownload final : public BookOrbitCatalogDownload::Reporter {
+ public:
+  void releaseForTransfer() override {}
+  void reportProgress(size_t, size_t, bool) override {}
+  bool cancelRequested() override { return sleepSyncWakeRequested(); }
+};
+}  // namespace
 
 BookOrbitSleepSyncActivity::BookOrbitSleepSyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                        const std::string& epubPath,
@@ -58,7 +70,17 @@ void BookOrbitSleepSyncActivity::loop() {
       engine->closeSession();
     }
     // A book that failed most likely failed for the server or the network: the others wait too.
-    if (library && outcome != Outcome::Failed && !library->run()) wake();
+    if (library && outcome != Outcome::Failed) {
+      if (!library->ask()) wake();
+      // Nobody can be asked here: the books read elsewhere come only when the setting says so.
+      if (BOOKORBIT_STORE.getDownloadReadElsewhere()) {
+        QuietDownload reporter;
+        for (size_t i = 0; i < library->offers().size(); i++) {
+          if (library->download(i, reporter) == BookOrbitLibrarySync::DownloadResult::Cancelled) wake();
+        }
+      }
+      if (!library->run()) wake();
+    }
   } else if (wakeRequested()) {
     wake();
   } else {
