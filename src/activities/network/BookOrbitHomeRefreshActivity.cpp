@@ -2,7 +2,6 @@
 
 #include <Arduino.h>
 #include <GfxRenderer.h>
-#include <HalClock.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -68,24 +67,38 @@ void BookOrbitHomeRefreshActivity::connect() {
     BookOrbitDeviceScan::prepare(nullptr, &progress);
   }
   // The other books' list, from the card's files: before Wi-Fi too.
-  if (library) library->prepare(bookSync ? bookSync->bookPath() : std::string());
+  if (library) {
+    // Not under the scan's last step, which may still be on screen.
+    if (state != State::Preparing) showStep(State::Preparing);
+    library->prepare(bookSync ? bookSync->bookPath() : std::string());
+  }
   // As the book sync does on its own, before Wi-Fi takes its share of the heap.
   if (bookSync || library) sdFontSystem.releaseLoadedFont(renderer);
-  // Shown again if the Wi-Fi screen hands back before the refresh starts.
-  state = State::Connecting;
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
-                         [this](const ActivityResult& result) {
-                           if (result.isCancelled) {
-                             land();
-                             return;
-                           }
-                           // Out of this callback: the session belongs on loop()'s stack.
-                           if (bookSync) {
-                             bookSyncPending = true;
-                           } else {
-                             afterBook();
-                           }
-                         });
+  // What the screen says when the Wi-Fi screen hands back.
+  state = State::SettingClock;
+  auto wifi = std::make_unique<WifiSelectionActivity>(renderer, mappedInput);
+  wifi->leaveClockToCaller();
+  startActivityForResult(std::move(wifi), [this](const ActivityResult& result) {
+    if (result.isCancelled) {
+      land();
+      return;
+    }
+    // Out of this callback, like the steps after it.
+    clockPending = true;
+  });
+}
+
+void BookOrbitHomeRefreshActivity::runClock() {
+  // The sync's one request for the time: the steps after it read the date, and the book syncs
+  // find the clock set (setClock() runs once per boot). The Wi-Fi screen left the clock alone,
+  // so WallClock sees how far it had drifted.
+  showStep(State::SettingClock);
+  BookOrbitSyncEngine::setClock();
+  if (bookSync) {
+    bookSyncPending = true;
+  } else {
+    afterBook();
+  }
 }
 
 void BookOrbitHomeRefreshActivity::afterBook() {
@@ -118,8 +131,6 @@ void BookOrbitHomeRefreshActivity::runLibrary() {
   libraryRan = true;
   sdFontSystem.releaseForNetwork(renderer);
   showStep(State::SyncingBooks);
-  // Set by the open book's sync when there was one.
-  BookOrbitSyncEngine::setClock();
   library->ask();
   offerIndex = 0;
   nextOffer();
@@ -289,10 +300,7 @@ void BookOrbitHomeRefreshActivity::runRefresh() {
   sdFontSystem.releaseForNetwork(renderer);
   showStep(State::Refreshing);
 
-  // The snapshot's age and the reading days depend on the date. WifiSelectionActivity has
-  // just set the system clock on a board without a clock chip; a board with one only asks
-  // NTP once, so its system clock is set here.
-  if (halClock.isAvailable()) halClock.syncSystemTimeFromNTP();
+  // The snapshot's age and the reading days depend on the date, set after Wi-Fi (runClock()).
   WallClock::checkpoint();
 
   BookOrbitHomeSync home(renderer, nullptr);
@@ -329,6 +337,11 @@ void BookOrbitHomeRefreshActivity::loop() {
   if (scanPending) {
     scanPending = false;
     connect();
+    return;
+  }
+  if (clockPending) {
+    clockPending = false;
+    runClock();
     return;
   }
   if (bookSyncPending) {
@@ -371,7 +384,11 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
   // "N / M" above the bar; a download's bar says it with the percentage it draws itself.
   bool countAbove = true;
   switch (state) {
-    case State::Connecting:
+    case State::Preparing:
+      status = tr(STR_BOOKORBIT_FINDING_BOOKS);
+      break;
+    case State::SettingClock:
+      status = tr(STR_SYNCING_TIME);
       break;
     case State::Scanning:
       switch (scanStep) {

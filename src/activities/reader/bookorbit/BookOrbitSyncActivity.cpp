@@ -257,7 +257,8 @@ void BookOrbitSyncActivity::onWifiSelectionComplete(const bool success) {
   {
     RenderLock lock(*this);
     state = SYNCING;
-    statusMessage = tr(STR_SYNCING_TIME);
+    // The Home sync set the clock before this book's turn: the engine starts on the hash.
+    statusMessage = inHomeSync ? tr(STR_CALC_HASH) : tr(STR_SYNCING_TIME);
   }
   requestUpdate(true);
 
@@ -332,7 +333,10 @@ void BookOrbitSyncActivity::onEnter() {
   }
 
   LOG_DBG("BookOrbit", "Launching WifiSelectionActivity...");
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+  auto wifi = std::make_unique<WifiSelectionActivity>(renderer, mappedInput);
+  // The engine sets the clock first thing (BookOrbitSyncEngine::setClock()).
+  wifi->leaveClockToCaller();
+  startActivityForResult(std::move(wifi),
                          [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }
 
