@@ -368,7 +368,8 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
   size_t lineCount = 2;
   size_t done = 0;
   size_t total = 0;
-  bool percent = false;
+  // "N / M" above the bar; a download's bar says it with the percentage it draws itself.
+  bool countAbove = true;
   switch (state) {
     case State::Connecting:
       break;
@@ -407,7 +408,7 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
       lineCount = 1;
       done = downloadDone;
       total = downloadTotal;
-      percent = true;
+      countAbove = false;
       break;
     case State::BooksSummary:
       status = tr(STR_BOOKORBIT_BOOKS_SYNCED);
@@ -443,24 +444,21 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
                  tr(STR_BOOKORBIT_SYNC));
   int y = screen.y + screen.height / 2 - 40;
   y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, status, 3, true, EpdFontFamily::BOLD) + gap;
-  if (total > 0) {
-    if (percent) {
-      // In 64 bits: a file past 42 MB overflows a 32-bit product.
-      const uint64_t share = static_cast<uint64_t>(done) * 100 / total;
-      snprintf(line, sizeof(line), "%u%%", static_cast<unsigned>(std::min<uint64_t>(share, 100)));
-    } else {
-      snprintf(line, sizeof(line), "%u / %u", static_cast<unsigned>(done), static_cast<unsigned>(total));
-    }
-    UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, y, line);
-    y += lineHeight + gap;
-    const int barWidth = screen.width / 2;
-    GUI.drawProgressBar(renderer, Rect{screen.x + (screen.width - barWidth) / 2, y, barWidth, PROGRESS_BAR_HEIGHT},
-                        done, total);
-    y += PROGRESS_BAR_HEIGHT + gap;
-  }
+  // Above the bar, as the catalog's download screen has the title: the theme's bar writes its
+  // percentage just under itself, where a line would overlap it.
   for (size_t i = 0; lines != nullptr && i < lineCount; i++) {
     if (lines[i].empty()) continue;
     y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, lines[i].c_str(), 3) + gap;
+  }
+  if (total > 0) {
+    if (countAbove) {
+      snprintf(line, sizeof(line), "%u / %u", static_cast<unsigned>(done), static_cast<unsigned>(total));
+      UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, y, line);
+      y += lineHeight + gap;
+    }
+    const int barWidth = screen.width / 2;
+    GUI.drawProgressBar(renderer, Rect{screen.x + (screen.width - barWidth) / 2, y, barWidth, PROGRESS_BAR_HEIGHT},
+                        done, total);
   }
   renderer.displayBuffer();
 }
