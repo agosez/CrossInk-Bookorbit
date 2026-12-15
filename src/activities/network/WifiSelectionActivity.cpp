@@ -832,7 +832,7 @@ void WifiSelectionActivity::checkConnectionStatus() {
           SETTINGS.saveToFile();
         }
       }
-    } else {
+    } else if (!clockLeftToCaller) {
       // No RTC to hold the time: the status-bar clock reads the system clock, which
       // only NTP sets. Refresh it on every connection rather than once — the
       // RC-oscillator-backed clock drifts, and a clock loss leaves it unset entirely.

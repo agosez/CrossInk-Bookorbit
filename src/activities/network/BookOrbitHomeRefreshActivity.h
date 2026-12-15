@@ -48,7 +48,8 @@ class BookOrbitHomeRefreshActivity final : public Activity, private BookOrbitCat
 
  private:
   enum class State {
-    Connecting,
+    Preparing,
+    SettingClock,
     Scanning,
     SyncingBooks,
     Downloading,
@@ -61,6 +62,8 @@ class BookOrbitHomeRefreshActivity final : public Activity, private BookOrbitCat
 
   // Runs the scan's and the other books' offline half, then joins Wi-Fi.
   void connect();
+  // Sets the clock, once Wi-Fi is up, for every step after it.
+  void runClock();
   // Puts the step's message on screen before the blocking work it announces.
   void showStep(State step);
   void runBookSync();
@@ -94,8 +97,9 @@ class BookOrbitHomeRefreshActivity final : public Activity, private BookOrbitCat
   bool bookSyncRan = false;
   bool libraryRan = false;
 
-  State state = State::Connecting;
+  State state = State::Preparing;
   bool scanPending = false;
+  bool clockPending = false;
   bool bookSyncPending = false;
   bool libraryPending = false;
   bool downloadPending = false;

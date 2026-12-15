@@ -100,6 +100,8 @@ class WifiSelectionActivity final : public Activity {
   // Whether we are attempting to auto-connect or auto-scan saved networks.
   bool autoConnecting = false;
   bool tearDownWifiOnExit = false;
+  // See leaveClockToCaller().
+  bool clockLeftToCaller = false;
 
   // True when the user stopped auto-connect and asked to see the scan result.
   bool manualNetworkListRequested = false;
@@ -177,6 +179,10 @@ class WifiSelectionActivity final : public Activity {
  public:
   explicit WifiSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool autoConnect = true,
                                  bool useReaderButtonHints = false);
+  // For a caller that asks NTP itself as soon as this hands back, measuring the clock's drift for
+  // WallClock: the request this makes on a board without a clock chip would only delay it, and
+  // leave it no drift to measure.
+  void leaveClockToCaller() { clockLeftToCaller = true; }
   void onEnter() override;
   void onExit() override;
   void loop() override;
