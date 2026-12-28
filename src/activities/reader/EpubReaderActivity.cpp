@@ -2964,6 +2964,9 @@ void EpubReaderActivity::onEnter() {
     }
     // Then a position CrossPoint left for this very file.
     if (!hasProgress) hasProgress = EpubReaderUtils::loadProgressForReader(*epub, progress);
+    // The reader's own position comes back unchecked: one past this copy's last chapter opens
+    // the book as on a first opening.
+    if (hasProgress && !EpubReaderUtils::chapterFitsBook(*epub, progress)) hasProgress = false;
     if (hasProgress) {
       progressLoaded = true;
       currentSpineIndex = progress.spineIndex;

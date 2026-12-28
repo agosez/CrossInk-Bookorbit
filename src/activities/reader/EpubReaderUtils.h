@@ -113,11 +113,21 @@ inline bool loadProgress(const Epub& epub, Progress& progress, const char* modul
   return loadProgress(epub.getPath(), epub.getCachePath(), progress, moduleName);
 }
 
+// A saved chapter past the End of Book marker (the chapter count) comes from another copy of
+// the book, with more chapters. Opening there would show End of Book, so the reader opens
+// such a book as on a first opening.
+inline bool chapterFitsBook(const Epub& epub, const Progress& progress) {
+  const int spineCount = epub.getSpineItemsCount();
+  if (progress.spineIndex <= spineCount) return true;
+  LOG_ERR("ERS", "Saved chapter %d is past this copy's %d; opening from the start", progress.spineIndex, spineCount);
+  return false;
+}
+
 // On reader entry only, recover a compatible CrossPoint position without
 // adopting its layout cache or touching its files. Existing CrossInk slots in
 // either home (even damaged ones) are not replaced by an older external snapshot here.
 inline bool loadProgressForReader(const Epub& epub, Progress& progress) {
-  if (loadProgress(epub, progress)) return true;
+  if (loadProgress(epub, progress)) return chapterFitsBook(epub, progress);
   const auto& cachePath = epub.getCachePath();
   const std::string nativePath = cachePath + "/progress.bin";
   if (Storage.exists(nativePath.c_str()) || Storage.exists((nativePath + ".bak").c_str())) return false;
