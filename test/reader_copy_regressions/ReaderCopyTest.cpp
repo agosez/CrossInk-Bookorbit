@@ -159,6 +159,9 @@ bool loadProgressForReader(Epub& epub, Progress& progress) {
   progress.spineIndex = crossPointSpine;
   return true;
 }
+// The test book's chapter count; the End of Book marker equals it.
+int chapterCount = 10;
+bool chapterFitsBook(const Epub&, const Progress& progress) { return progress.spineIndex <= chapterCount; }
 }  // namespace EpubReaderUtils
 struct Renderer {};
 namespace BookOrbitKeptPosition {
@@ -284,6 +287,13 @@ int main() {
   crossPointOpening.restore();
   assert(crossPointOpening.currentSpineIndex == 4 && crossPointOpening.epub->guideReads == 0);
   EpubReaderUtils::crossPointSpine = -1;
+  // A saved chapter past this copy's end opens the book as on a first opening.
+  EpubReaderUtils::saved = {};
+  EpubReaderUtils::saved.spineIndex = EpubReaderUtils::chapterCount + 1;
+  EpubReaderUtils::valid = true;
+  Reader pastEnd;
+  pastEnd.restore();
+  assert(pastEnd.currentSpineIndex == 2 && pastEnd.epub->guideReads == 1);
   EpubReaderUtils::valid = false;
   Reader fresh;
   fresh.restore();

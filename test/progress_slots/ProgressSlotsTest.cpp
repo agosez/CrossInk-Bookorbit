@@ -150,3 +150,15 @@ TEST_F(CrossPointProgressTest, RejectsMalformedAndOutOfRangeLegacyPositions) {
   ASSERT_TRUE(EpubReaderUtils::loadProgressForReader(epub, loaded));
   EXPECT_EQ(loaded.spineIndex, epub.getSpineItemsCount());
 }
+
+TEST_F(CrossPointProgressTest, OpensFromTheStartWhenTheSavedChapterIsPastTheBook) {
+  // A position kept from another copy of the book, with more chapters than this one's 10.
+  ASSERT_TRUE(EpubReaderUtils::saveProgress(epub, 11, 3, 16));
+  EXPECT_TRUE(EpubReaderUtils::loadProgress(epub, loaded));  // background callers still read it
+  put(sourcePath, {1, 0, 5, 0});
+  EXPECT_FALSE(EpubReaderUtils::loadProgressForReader(epub, loaded));  // and CrossPoint's stays out
+  // The End of Book marker, one past the last chapter, is a position of its own.
+  ASSERT_TRUE(EpubReaderUtils::saveProgress(epub, 10, 0, 1));
+  ASSERT_TRUE(EpubReaderUtils::loadProgressForReader(epub, loaded));
+  EXPECT_EQ(loaded.spineIndex, 10);
+}
