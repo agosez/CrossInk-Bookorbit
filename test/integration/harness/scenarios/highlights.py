@@ -10,8 +10,8 @@ import time
 
 from formats import local_highlight, read_boa_store, read_clipping_store, write_boa_store, write_clipping_store
 from kosync import KosyncDevice, kodatetime
-from server import (FRESH_BOOK, annotation_adds, load_seed, offered_annotation_texts, peer_device,
-                    server_accepts_sidecar_state, sim_device, verify_device)
+from server import (FRESH_BOOK, annotation_adds, clear_book_highlights, load_seed, offered_annotation_texts,
+                    peer_device, server_accepts_sidecar_state, sim_device, verify_device)
 from sim import run_simulator, sd_card, sync
 
 
@@ -116,6 +116,7 @@ def scenario_highlight_pull_backlog() -> None:
     clipping timestamp of its own there, or it would take another's position record."""
     manifest, books = load_seed()
     book = books[FRESH_BOOK["highlight_pull_backlog"]]
+    clear_book_highlights(manifest, book["hash"])
     now = int(time.time())
     count = 20  # two full batches of 8, then a partial one
     texts = [f"Pulled backlog {now} #{i}" for i in range(count)]
@@ -126,9 +127,8 @@ def scenario_highlight_pull_backlog() -> None:
         fs.open_book(book)
         output = sync(fs, "upload", timeout_s=120)
         clippings = read_clipping_store(fs.clippings_store(book["hash"]))
-        # What landed, not `count`: a server that ran this scenario before offers its earlier
-        # highlights again to the fresh device copy, and they land too.
-        assert f"Highlights received +{len(clippings)} -0, sent +0 -0" in output, \
+        assert len(clippings) == count, f"{len(clippings)} clippings on the device, {count} sent"
+        assert f"Highlights received +{count} -0, sent +0 -0" in output, \
             "the summary does not count what was received"
         missing = [t for t in texts if t not in {c["text"] for c in clippings}]
         assert not missing, f"{len(missing)} of {count} server highlights not on the device: {missing}"

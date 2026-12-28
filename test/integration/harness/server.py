@@ -183,6 +183,66 @@ def reset_sim_bookmarks(manifest: dict, book_hash: str) -> None:
             {"serverId": d["serverId"], "status": "applied"} for d in deletes])
 
 
+def remove_unseeded_books(manifest: dict, library: list[dict]) -> None:
+    """Delete the books the seed did not put on the server, such as those a hardware kit
+    uploaded to the same stack, so counts compared with the seed's library hold. Only
+    seed/seed.py uploads books (titled after their file until the metadata scan names
+    them), plus the audiobook it records by id. Deleting a book also removes its file,
+    which lives in the server's own data volume, not in this checkout."""
+    admin = AdminClient(BASE_URL)
+    admin.login(manifest["user"]["username"], manifest["user"]["password"])
+    seeded = {b["title"] for b in library} | {Path(b["file"]).stem for b in library}
+    kept_ids = {manifest["non_epub"]["audiobook_id"], manifest["non_epub"]["mixed_id"]}
+    extra: dict[int, str] = {}
+    page = 0
+    while True:
+        result = request_json("POST", admin.api("/books/query"), admin._headers(),
+                              {"pagination": {"page": page, "size": 200}}, ok=(200, 201))
+        items = result.get("items", [])
+        extra.update({int(i["id"]): i.get("title", "") for i in items
+                      if i.get("title") not in seeded and int(i["id"]) not in kept_ids})
+        page += 1
+        if not items or page * 200 >= int(result.get("total", 0)):
+            break
+    if extra:
+        print(f"  (removing {len(extra)} books the seed did not add: {sorted(extra.values())})")
+        request_json("DELETE", admin.api("/books"), admin._headers(), {"bookIds": sorted(extra)}, ok=(200, 204))
+
+
+def clear_book_highlights(manifest: dict, book_hash: str) -> None:
+    """Delete every highlight the server holds for this book, and the simulator's links to
+    them, so a scenario that counts what lands on a fresh device copy starts from nothing.
+    Otherwise each run's highlights are offered again to the next run's copy, and once they
+    pass the reader's 256 clippings per book the newest ones no longer fit. Impersonates the
+    simulator: it takes every page of adds and deletions the server has for it (acknowledging
+    a page lets the next one through), which leaves it linked to every live highlight; an
+    empty key set it calls complete then deletes them all."""
+    sim = sim_device(manifest, auth=True)
+    for _ in range(100):
+        result = sim.exchange_annotations(book_hash, keys=[], keys_complete=False, changes=[])["results"][0]
+        adds, deletes = result["toApply"]["add"], result["toApply"]["delete"]
+        if adds or deletes:
+            sim.exchange_annotations_ack({
+                "deviceId": sim.device_id,
+                "deviceModel": sim.device_model,
+                "pluginVersion": sim.plugin_version,
+                "books": [{"hash": book_hash,
+                           "applied": [{"serverId": a["serverId"], "version": a["version"], "status": "applied"}
+                                       for a in adds],
+                           "deleted": [{"serverId": d["serverId"], "status": "applied"} for d in deletes]}],
+            })
+        if not result.get("more") or not (adds or deletes):
+            break
+    else:
+        raise AssertionError(f"the server kept offering highlight pages for book {book_hash}")
+    # A server that knows sidecar states takes an empty set from a lost copy as nothing to
+    # delete; "known" says this one is the device's real, emptied store.
+    sidecar = "known" if server_accepts_sidecar_state(sim) else None
+    sim.exchange_annotations(book_hash, keys=[], keys_complete=True, changes=[], sidecar_state=sidecar)
+    left = annotation_adds(verify_device(manifest, "hlclear"), book_hash)
+    assert not left, f"{len(left)} highlights survived the cleanup of book {book_hash}"
+
+
 @contextlib.contextmanager
 def server_with_failing_progress():
     """A local stand-in for the server, yielding its URL: it forwards every request to the

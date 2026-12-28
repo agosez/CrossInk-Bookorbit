@@ -15,7 +15,8 @@ import re
 from pathlib import Path
 
 from formats import book_listings, listings_by_key, read_progress_bin, write_progress_bin
-from server import DROP, load_seed, server_cutting_downloads, sim_device, stall, want_to_read_epubs
+from server import (DROP, load_seed, remove_unseeded_books, server_cutting_downloads, sim_device, stall,
+                    want_to_read_epubs)
 from sim import CATALOG_ROOT, TO_CATALOG, SimFs, presses, run_simulator, sd_card
 
 BOOT_TARGET_BOOKORBIT_DOWNLOAD = 34  # NetworkBootTarget::BOOKORBIT_DOWNLOAD, src/SilentRestart.h
@@ -86,6 +87,7 @@ def scenario_catalog_libraries_browse() -> None:
     Also proves the root's section counts: the dashboard fetch is cached with
     the listings. The seed has a single library holding every book."""
     manifest, books = load_seed()
+    remove_unseeded_books(manifest, books)
 
     with sd_card(manifest) as fs:  # no open book: boots to home
         script = ";".join([
