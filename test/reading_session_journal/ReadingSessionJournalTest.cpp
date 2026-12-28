@@ -328,3 +328,42 @@ TEST_F(Journal, LegacyRecordsUploadWithUnknownEndpoints) {
   EXPECT_EQ(rows[0].startProgressPermille, UNKNOWN_PROGRESS);
   EXPECT_EQ(rows[0].endProgressPermille, UNKNOWN_PROGRESS);
 }
+
+TEST_F(Journal, UtcStartAndEndStayInvariantAcrossTimezoneOffsets) {
+  struct Case {
+    uint8_t offsetQ;
+    int16_t expectedMinutes;
+    uint8_t startDay;
+    uint8_t startHour;
+    uint8_t startMinute;
+    uint8_t endDay;
+    uint8_t endHour;
+    uint8_t endMinute;
+  };
+  // Same UTC instant: 2026-10-02 01:00:00 UTC -> +60s reading interval.
+  const Case cases[] = {
+      {36, -180, 1, 22, 0, 1, 22, 1},  // UTC-3:00
+      {48, 0, 2, 1, 0, 2, 1, 1},       // UTC+0:00
+      {62, 210, 2, 4, 30, 2, 4, 31},   // UTC+3:30
+  };
+  uint64_t expectedStartedAt = 0;
+  for (const auto& c : cases) {
+    SCOPED_TRACE(static_cast<int>(c.offsetQ));
+    Storage.reset();
+    Session s;
+    s.start(dt(c.startHour, c.startMinute, 0, c.startDay), c.offsetQ);
+    ASSERT_TRUE(s.accept("/book.epub", dt(c.endHour, c.endMinute, 0, c.endDay), c.offsetQ, 60));
+    ASSERT_TRUE(s.flush());
+    std::vector<Record> rows;
+    ASSERT_TRUE(uploadPending(collect, &rows));
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_EQ(rows[0].utcOffsetMinutes, c.expectedMinutes);
+    EXPECT_EQ(rows[0].seconds, 60u);
+    if (expectedStartedAt == 0) {
+      expectedStartedAt = rows[0].startedAt;
+    } else {
+      EXPECT_EQ(rows[0].startedAt, expectedStartedAt);
+    }
+    EXPECT_EQ(rows[0].endedAt, expectedStartedAt + 60u);
+  }
+}

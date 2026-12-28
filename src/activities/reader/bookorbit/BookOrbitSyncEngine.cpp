@@ -34,8 +34,16 @@ namespace {
 // used to carry hand-rolled copies of that discipline.
 void syncTimeWithNTP() {
 #ifndef SIMULATOR
-  if (!halClock.syncSystemTimeFromNTP()) {
+  // A clock chip is set too: the restart that ends a sync reads the time back from it.
+  const bool hasRtc = halClock.isAvailable();
+  if (!(hasRtc ? halClock.syncFromNTP() : halClock.syncSystemTimeFromNTP())) {
     LOG_DBG("BookOrbit", "NTP sync unavailable, using fallback");
+    return;
+  }
+  if (hasRtc && (!SETTINGS.clockHasBeenSynced || !SETTINGS.clockDateHasBeenSynced)) {
+    SETTINGS.clockHasBeenSynced = 1;
+    SETTINGS.clockDateHasBeenSynced = 1;
+    SETTINGS.saveToFile();
   }
 #endif
 }

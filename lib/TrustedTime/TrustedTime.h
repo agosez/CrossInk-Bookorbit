@@ -14,12 +14,16 @@
 // it into the system clock at boot, so time only ever moves forward across
 // power cycles.
 //
+// The floor never lowers, even when SNTP shows that a fast RTC raised it past
+// real time: an expired loan stays expired. The system clock is then restored
+// from a baseline of its own, which SNTP alone can move back.
+//
 // The floor can lag real time while the device sits powered off; it can never
 // run behind a moment the device has already seen. Enforcement that needs a
 // trustworthy "now" uses trustedNow() and fails closed when it returns 0.
 namespace trustedtime {
 
-// Restore the persisted floor into the system clock. Call once at boot,
+// Restore the persisted clock baseline into the system clock. Call once at boot,
 // before anything reads time().
 void init();
 
