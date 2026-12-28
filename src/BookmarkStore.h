@@ -105,6 +105,9 @@ class BookmarkStore {
 
   struct RenameMigration {
     std::string sourceCurrentPath;
+    std::string sourceSyncPath;
+    std::string destinationSyncPath;
+    bool syncGuardStaged = false;
     std::string sourceLegacyPath;
     std::string destinationCurrentPath;
     std::string destinationLegacyPath;
@@ -137,6 +140,14 @@ class BookmarkStore {
   bool relocateBookmark(size_t index, float progress, uint16_t paragraphIndex);
   bool hasBookmarkForPage(uint16_t spineIndex, float pageProgress, int pageCount);
   const BookmarkRecords& getBookmarks() const { return bookmarks; }
+
+  // Foreground sync uses a separate instance, outside the reader lifetime.
+  bool applySyncedBookmark(const Bookmark& bookmark);
+  void updateSyncedSnippet(size_t index, const char* snippet);
+  bool flushSyncChanges();
+  bool hasDurableSyncSnapshot() const;
+  static std::string syncStatePath(const std::string& filePath);
+  static bool syncBlockedByMove(const std::string& filePath);
 
   // Flush to disk if dirty. Called automatically by add/remove; also call from reader onExit().
   void saveToFile();

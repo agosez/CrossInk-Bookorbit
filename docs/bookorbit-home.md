@@ -251,8 +251,9 @@ shelves, Catalog, Authors, Series) need a BookOrbit account.
 The web portal's **Home Screen** tab has English labels, but the reader supplies the
 names of pages, widgets and shelves in its own language. On the reader, the Customize
 menus follow the reader's language, except in Belarusian, Bulgarian, Kazakh, Persian,
-Russian and Ukrainian. Their language packs are nearly at the reader's 64 KB limit, so
-only the **Customize** entry is translated, and the menus behind it are in English.
+Russian and Ukrainian. Their language packs are at the reader's 64 KB limit, so the menus
+behind the **Customize** entry are in English. In Ukrainian that entry is in English too,
+and in Bulgarian the whole Home theme is.
 
 ## Where the data comes from
 

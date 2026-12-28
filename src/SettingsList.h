@@ -619,13 +619,14 @@ inline SettingInfo buildSideButtonActionSetting(const StrId nameId, uint8_t Cros
 // ACTION-type entries and entries without a key are device-only.
 //
 // UI consumers own their descriptors; persistence visits and releases each entry.
-// The count is this fork's: upstream's 112 common entries less its five two-finger and
+// The count is this fork's: upstream's 113 common entries less its five two-finger and
 // eight Sync Server account entries, plus the seven BookOrbit ones, the clock latch
 // toggle and the release-candidate update toggle. Publisher Fonts is compiled only on
 // scalable-font builds; ten entries (nine two-finger and edge gestures, and Word Hold
 // Action) only for touch devices; the eight Sync Server account entries only with its
 // build switch; Two-tone Text AA only on the EEGO A4.
-// getBaseSettingsCapacity() adds the four persisted IMU entries and the slide switch.
+// getBaseSettingsCapacity() adds the four persisted IMU entries, the three Dark Mode schedule
+// entries and the slide switch.
 #if CROSSINK_APP_CAP_KOREADER_SYNC
 inline constexpr size_t BASE_SETTINGS_KOREADER_ENTRIES = 8;
 #else
@@ -641,7 +642,7 @@ inline constexpr size_t BASE_SETTINGS_EEGO_ENTRIES = 1;
 #else
 inline constexpr size_t BASE_SETTINGS_EEGO_ENTRIES = 0;
 #endif
-inline constexpr size_t BASE_SETTINGS_CAPACITY = 108 + BASE_SETTINGS_SCALABLE_FONT_ENTRIES +
+inline constexpr size_t BASE_SETTINGS_CAPACITY = 109 + BASE_SETTINGS_SCALABLE_FONT_ENTRIES +
                                                  (CROSSINK_APP_CAP_TOUCH ? 10 : 0) + BASE_SETTINGS_KOREADER_ENTRIES +
                                                  BASE_SETTINGS_EEGO_ENTRIES;
 
@@ -655,7 +656,7 @@ inline size_t getBaseSettingsCapacity() {
   // The four tilt entries are inserted on every board, sensor or not, so saved tilt
   // preferences survive a failed probe; counting them only with a sensor made the list
   // outgrow its reserve and double its capacity for the life of the process.
-  return BASE_SETTINGS_CAPACITY + 4 + SLIDE_SWITCH_SETTINGS_COUNT;
+  return BASE_SETTINGS_CAPACITY + 7 + SLIDE_SWITCH_SETTINGS_COUNT;
 }
 
 using SettingVisitor = void (*)(SettingInfo&&, void*);
@@ -1090,7 +1091,7 @@ inline std::vector<SettingInfo> buildControlsSideButtonSettingsList(const std::v
 
 inline std::vector<SettingInfo> buildGroupedDisplaySettingsList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> displaySettings;
-  displaySettings.reserve(10);
+  displaySettings.reserve(10 + (SETTINGS.slideSwitchControlsDarkMode() ? 0 : SETTINGS.darkModeScheduleEnabled ? 3 : 1));
 
   auto addDisplaySetting = [&](StrId nameId) {
     const auto it = std::find_if(allSettings.begin(), allSettings.end(),
@@ -1108,6 +1109,13 @@ inline std::vector<SettingInfo> buildGroupedDisplaySettingsList(const std::vecto
   displaySettings.push_back(SettingInfo::Action(StrId::STR_SCREEN_CALIBRATION, SettingAction::ScreenCalibration));
   addDisplaySetting(StrId::STR_REFRESH_FREQ);
   addDisplaySetting(StrId::STR_READER_DARK_MODE);
+  if (!SETTINGS.slideSwitchControlsDarkMode()) {
+    addDisplaySetting(StrId::STR_DARK_MODE_SCHEDULE);
+    if (SETTINGS.darkModeScheduleEnabled) {
+      addDisplaySetting(StrId::STR_DARK_MODE_ON_AT);
+      addDisplaySetting(StrId::STR_DARK_MODE_OFF_AT);
+    }
+  }
   addDisplaySetting(StrId::STR_UI_THEME);
   if (SETTINGS.supportsLibraryFileBrowserSwap()) {
     addDisplaySetting(StrId::STR_SWAP_LIBRARY_FILE_BROWSER);
@@ -1166,6 +1174,9 @@ inline std::vector<SettingInfo> buildSystemSettingsParentList(const std::vector<
   systemSettings.push_back(SettingInfo::Submenu(StrId::STR_SYSTEM_FILES_CACHE, SettingAction::SystemFilesCache));
   systemSettings.push_back(SettingInfo::Submenu(StrId::STR_READING_STATS, SettingAction::SystemReadingStats));
   systemSettings.push_back(SettingInfo::Submenu(StrId::STR_SYSTEM_ADVANCED, SettingAction::SystemAdvanced));
+  if (deviceSupportsChargePreparation())
+    systemSettings.push_back(
+        SettingInfo::Action(StrId::STR_PREPARE_BOOKS_CHARGING, SettingAction::PrepareBooksCharging));
   systemSettings.push_back(SettingInfo::Action(StrId::STR_WIFI_NETWORKS, SettingAction::Network));
 #if CROSSINK_APP_CAP_KOREADER_SYNC
   systemSettings.push_back(SettingInfo::Action(StrId::STR_SYNC_SERVER, SettingAction::KOReaderSync));
@@ -1188,8 +1199,16 @@ inline std::vector<SettingInfo> buildSystemSettingsParentList(const std::vector<
 
 inline std::vector<SettingInfo> buildSystemAdvancedSettingsList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> settings;
-  settings.reserve(1);
+#if FREEINK_DEVICE_EEGO_A4
+  settings.reserve(3);
+#else
+  settings.reserve(2);
+#endif
   addSettingByKey(settings, allSettings, "wifiTransmitPower");
+  addSettingByKey(settings, allSettings, "batteryLogging");
+#if FREEINK_DEVICE_EEGO_A4
+  settings.push_back(SettingInfo::Action(StrId::STR_EEGO_DISPLAY_CALIBRATION, SettingAction::EegoDisplayCalibration));
+#endif
   return settings;
 }
 

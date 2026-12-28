@@ -149,6 +149,16 @@ bool loadProgress(Epub&, Progress& progress) {
   progress = saved;
   return valid;
 }
+// The spine of a position CrossPoint left for the file, -1 for none. Read only when
+// CrossInk has none.
+int crossPointSpine = -1;
+bool loadProgressForReader(Epub& epub, Progress& progress) {
+  if (loadProgress(epub, progress)) return true;
+  if (crossPointSpine < 0) return false;
+  progress = {};
+  progress.spineIndex = crossPointSpine;
+  return true;
+}
 }  // namespace EpubReaderUtils
 struct AppState {
   uint16_t pendingBookmarkSpine = UINT16_MAX;
@@ -163,6 +173,7 @@ struct Reader {
   float pendingSpineProgress = -1;
   uint16_t pendingParagraphIndex = UINT16_MAX, pendingClippingIndex = UINT16_MAX;
   bool pendingPercentJump = false, pendingRelayoutReposition = false;
+  bool pendingSavedPositionResume = false, resumePageBuildAfterRestart = false;
   int cachedChapterPageNumber = -1, cachedChapterTotalPageCount = -1;
   unsigned cachedVisibleTextOffset = 0;
   void restore();
@@ -241,6 +252,13 @@ int main() {
       assert(!offset || reader.cachedVisibleTextOffset == 12);
     }
   }
+  EpubReaderUtils::valid = false;
+  // A position CrossPoint left comes before the guide.
+  EpubReaderUtils::crossPointSpine = 4;
+  Reader crossPointOpening;
+  crossPointOpening.restore();
+  assert(crossPointOpening.currentSpineIndex == 4 && crossPointOpening.epub->guideReads == 0);
+  EpubReaderUtils::crossPointSpine = -1;
   EpubReaderUtils::valid = false;
   Reader fresh;
   fresh.restore();

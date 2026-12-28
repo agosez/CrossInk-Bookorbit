@@ -7,7 +7,7 @@ on; for everything inherited from upstream, see the
 
 ## [Unreleased]
 
-Based on CrossInk v2.0.0.
+Based on CrossInk v2.1.0.
 
 ### Added
 
@@ -16,6 +16,8 @@ Based on CrossInk v2.0.0.
 ### Changed
 
 - With the BookOrbit Home theme, **BookOrbit Sync** and the Home's BookOrbit tile now run the same sync, the one Sync on Sleep already runs: first the open book (position, reading stats, highlights and bookmarks), then the Home's statistics and shelves and the scan for books copied to the card, on a single connection. Until now BookOrbit Sync left the Home as it was, and the tile left the book alone. The tile still brings you back to Home, and BookOrbit Sync to the book; without an open book, BookOrbit Sync now refreshes the Home instead of opening its settings, which stay in **Settings**. With the other themes, BookOrbit Sync still syncs the book alone.
+- **BookOrbit Sync** started from a book's Frontlight drawer no longer reopens the drawer when the sync ends, as CrossInk v2.1.0 now does for its own Book Sync.
+- In Belarusian, Bulgarian, Kazakh, Persian, Russian and Ukrainian, more of this fork's text now shows in English: CrossInk v2.1.0's new text takes the room left in their language packs, which must stay under 64 KB on the reader. Bulgarian keeps none of this fork's translations, the BookOrbit Home theme included; the five others keep the shorter labels and lose the longest messages first, such as server errors, sync progress and the highlight and bookmark counts.
 
 ### Fixed
 

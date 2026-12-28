@@ -49,6 +49,9 @@ class HalFile {
     return true;
   }
   size_t fileSize() const { return data_ ? data_->bytes.size() : 0; }
+  int available() const {
+    return data_ ? static_cast<int>(data_->bytes.size() - std::min(cursor_, data_->bytes.size())) : 0;
+  }
   explicit operator bool() const { return static_cast<bool>(data_); }
 
  private:

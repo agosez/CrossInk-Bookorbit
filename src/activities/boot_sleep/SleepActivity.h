@@ -3,6 +3,7 @@
 #include <string>
 #include <utility>
 
+#include "ChargingBookPreparation.h"
 #include "activities/Activity.h"
 
 class Bitmap;
@@ -18,21 +19,32 @@ class SleepActivity final : public Activity {
   explicit SleepActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool canSnapshotOverlayBackground,
                          std::string currentBookPath = {}, bool fromTimeout = false,
                          GfxRenderer::Orientation sleepPopupOrientation = GfxRenderer::Orientation::Portrait,
-                         SleepScreenPass pass = SleepScreenPass::Normal)
+                         bool preserveSleepFrame = false, SleepScreenPass pass = SleepScreenPass::Normal)
       : Activity("Sleep", renderer, mappedInput),
         canSnapshotOverlayBackground(canSnapshotOverlayBackground),
         currentBookPath(std::move(currentBookPath)),
         fromTimeout(fromTimeout),
         sleepPopupOrientation(sleepPopupOrientation),
+        preserveSleepFrame(preserveSleepFrame),
         pass(pass) {}
   void onEnter() override;
   void showSleepPopup();
+  void paintSleepScreen();
+  bool needsPreparationSnapshot() const;
+  void finishChargingScreen(bool showedIndicator) { cleanPreparationFrame = showedIndicator; }
+  void setChargingPreparation(ChargingBookPreparation* job) { preparation = job; }
+  void discardSavedBackground() {
+    quickResumeBackgroundAvailable = false;
+    overlayBackgroundAvailable = false;
+  }
+  void render(RenderLock&&) override {
+    if (preparation) preparation->render(renderer, preserveSleepFrame ? nullptr : this);
+  }
   // Whether this screen is independent of the outgoing activity's saves.
   bool rendersBeforeExit() const;
   bool hasMonochromeFrame() const { return monochromeFrame; }
 
  private:
-  void renderSleepScreen();
   bool rendersQuickResume() const;
   void recordOverlayBackground() const;
   void recordRandomImage() const;
@@ -40,6 +52,11 @@ class SleepActivity final : public Activity {
 #ifdef SIMULATOR
   friend struct UpstreamFeatureSmokeTest;
 #endif
+  mutable std::string preparationArtwork;          // Reuse a shuffled image for the final sleep frame.
+  ChargingBookPreparation* preparation = nullptr;  // Borrowed only while goToSleep waits.
+  void drawIndexingLabel() const;
+  void displayMonochromeSleepScreen() const;
+  void copySleepGrayPlane() const;
   void renderDefaultSleepScreen() const;
   void renderCustomSleepScreen() const;
   bool renderCustomSleepBmp(const std::string& path) const;
@@ -63,9 +80,12 @@ class SleepActivity final : public Activity {
   // Redraw only: the recorded overlay background is already in the frame buffer.
   bool overlayBackgroundLoaded = false;
   bool overlayBackgroundAvailable = false;
+  bool quickResumeBackgroundAvailable = true;
   bool sleepPopupShown = false;
+  bool cleanPreparationFrame = false;
   std::string currentBookPath;
   bool fromTimeout = false;
   GfxRenderer::Orientation sleepPopupOrientation = GfxRenderer::Orientation::Portrait;
+  bool preserveSleepFrame;
   SleepScreenPass pass = SleepScreenPass::Normal;
 };
