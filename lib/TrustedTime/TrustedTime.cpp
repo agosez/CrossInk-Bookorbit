@@ -49,6 +49,10 @@ constexpr int64_t MIN_ADVANCE_SECS = 60;
 
 constexpr const char* PREFS_NAMESPACE = "cptime";
 constexpr const char* PREFS_KEY = "floor";
+// The clock's own baseline, present only while SNTP has shown the floor to be ahead of real
+// time (a clock chip that ran fast raised it). The floor stays where it is for loan expiry;
+// the system clock is restored from this instead, until real time catches up with the floor.
+constexpr const char* PREFS_CLOCK_KEY = "clock";
 
 // Latest time this boot has seen (or restored from NVS). trustedNow() never
 // reports earlier, so a backward clock step (a bad SNTP answer, a manual set)
@@ -88,31 +92,64 @@ int64_t raiseFloor(const int64_t value) {
 }
 
 #ifndef SIMULATOR
-int64_t readFloor() {
+int64_t readEpoch(const char* key) {
   Preferences prefs;
   if (!prefs.begin(PREFS_NAMESPACE, /*readOnly=*/true)) return 0;
-  const int64_t value = prefs.getLong64(PREFS_KEY, 0);
+  const int64_t value = prefs.getLong64(key, 0);
   prefs.end();
   return value;
 }
 
-void writeFloor(const int64_t value) {
+void writeEpoch(const char* key, const int64_t value) {
   Preferences prefs;
   if (!prefs.begin(PREFS_NAMESPACE, /*readOnly=*/false)) return;
-  prefs.putLong64(PREFS_KEY, value);
+  prefs.putLong64(key, value);
   prefs.end();
 }
 
 #else
 // Host wall time is the simulator clock; never change the computer clock.
-int64_t readFloor() { return 0; }
-void writeFloor(int64_t) {}
+int64_t readEpoch(const char*) { return 0; }
+void writeEpoch(const char*, int64_t) {}
 #endif
+
+int64_t readFloor() { return readEpoch(PREFS_KEY); }
+
+// The earliest time the system clock may restart from: the floor, unless SNTP corrected it.
+int64_t readClockBaseline() {
+  const int64_t baseline = readEpoch(PREFS_CLOCK_KEY);
+  return baseline >= MIN_VALID_EPOCH ? baseline : readFloor();
+}
+
+// Persists a time the clock has reached. Call with persistedFloorLock held.
+void persist(const int64_t now, const bool fromSntp) {
+  const int64_t floor = readFloor();
+  const int64_t baseline = readEpoch(PREFS_CLOCK_KEY);
+  const bool corrected = baseline >= MIN_VALID_EPOCH;
+  if (now - floor >= MIN_ADVANCE_SECS) {
+    writeEpoch(PREFS_KEY, now);
+    if (corrected) writeEpoch(PREFS_CLOCK_KEY, 0);  // past the floor again: one value serves both
+    return;
+  }
+  // Only SNTP may move the baseline back; everything else only advances it.
+  const bool behind = now <= (corrected ? baseline : floor) - MIN_ADVANCE_SECS;
+  if ((fromSntp && behind) || (corrected && now - baseline >= MIN_ADVANCE_SECS)) {
+    writeEpoch(PREFS_CLOCK_KEY, now);
+  }
+}
+
+void noteTime(const bool fromSntp) {
+  std::lock_guard<std::mutex> lock(persistedFloorLock);
+  const int64_t now = static_cast<int64_t>(time(nullptr));
+  if (!plausibleEpoch(now)) return;
+  raiseFloor(now);
+  persist(now, fromSntp);
+}
 
 // SNTP sync callback (lwIP task context; Preferences/NVS is mutex-guarded).
 void onTimeSynced(struct timeval* time) {
   markWallClock(time && plausibleEpoch(time->tv_sec));
-  note();
+  noteTime(/*fromSntp=*/true);
 }
 
 #ifndef SIMULATOR
@@ -167,35 +204,30 @@ void init() {
   const int64_t floor = readFloor();
   if (floor < MIN_VALID_EPOCH) return;
   raiseFloor(floor);
-  if (static_cast<int64_t>(time(nullptr)) < floor) {
-    // Cold boot reset the clock; resume from the floor so time keeps moving
+  const int64_t baseline = readClockBaseline();
+  if (static_cast<int64_t>(time(nullptr)) < baseline) {
+    // Cold boot reset the clock; resume from the baseline so time keeps moving
     // forward across power cycles instead of restarting at epoch 0.
-    timeval tv = {static_cast<time_t>(floor), 0};
+    timeval tv = {static_cast<time_t>(baseline), 0};
 #ifndef SIMULATOR
     settimeofday(&tv, nullptr);
-    // The floor protects expiry checks; it's not necessarily today's wall time.
+    // The baseline is the last time seen; it's not necessarily today's wall time.
     markWallClock(false);
 #endif
-    LOG_DBG("TIME", "Clock restored to persisted floor");
+    LOG_DBG("TIME", "Clock restored to persisted baseline");
   }
 }
 
-void note() {
-  std::lock_guard<std::mutex> lock(persistedFloorLock);
-  const int64_t now = static_cast<int64_t>(time(nullptr));
-  if (now < MIN_VALID_EPOCH) return;
-  raiseFloor(now);
-  if (now - readFloor() >= MIN_ADVANCE_SECS) writeFloor(now);
-}
+void note() { noteTime(/*fromSntp=*/false); }
 
 void adopt(const int64_t epoch) {
   std::lock_guard<std::mutex> lock(persistedFloorLock);
   // Out of range: leave the clock and the floor exactly as they are.
   if (epoch < MIN_VALID_EPOCH || epoch > MAX_VALID_EPOCH) return;
-  // Compared against the persisted floor, not the in-RAM one: boot calls this
+  // Compared against the persisted baseline, not the in-RAM floor: boot calls this
   // before init(), so the in-RAM floor is still empty and the persisted value is
   // the only record of a time this device has already lived through.
-  const int64_t stored = readFloor();
+  const int64_t stored = readClockBaseline();
   if (stored >= MIN_VALID_EPOCH && epoch - stored > MAX_RTC_LEAD_SECS) return;
   // Deep sleep keeps the system clock, so a wake arrives with a live clock and
   // an empty floor while the RTC may be the older reading: whichever is newer
@@ -210,7 +242,7 @@ void adopt(const int64_t epoch) {
   settimeofday(&tv, nullptr);
   if (candidate == epoch) markWallClock(plausibleEpoch(epoch));
 #endif
-  if (candidate - readFloor() >= MIN_ADVANCE_SECS) writeFloor(candidate);
+  persist(candidate, /*fromSntp=*/false);
 }
 
 void startSync() {

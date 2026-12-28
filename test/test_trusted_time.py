@@ -41,15 +41,25 @@ inline void configTzTime(const char* tz, const char*) {
 #include <cstdint>
 // Stands in for the NVS floor: keeps the last written value for the process so
 // init()'s restore and adopt()'s wear guard are observable.
+#include <cstring>
 inline int64_t storedFloor = 0;
+inline int64_t storedClock = 0;
 struct Preferences {
   bool begin(const char*, bool) { return true; }
-  int64_t getLong64(const char*, int64_t value) { return value ? value : storedFloor; }
-  void putLong64(const char*, int64_t v) { storedFloor = v; }
+  static int64_t& slot(const char* key) { return strcmp(key, "clock") == 0 ? storedClock : storedFloor; }
+  int64_t getLong64(const char* key, int64_t value) { return value ? value : slot(key); }
+  void putLong64(const char* key, int64_t v) { slot(key) = v; }
   void end() {}
 };
 ''',
     "Logging.h": '#pragma once\n#define LOG_DBG(...) ((void)0)\n#define LOG_ERR(...) ((void)0)\n',
+    "esp_attr.h": '#pragma once\n#define RTC_NOINIT_ATTR\n',
+    "esp_system.h": r'''
+#pragma once
+enum esp_reset_reason_t { ESP_RST_POWERON = 1, ESP_RST_SW = 3, ESP_RST_DEEPSLEEP = 8 };
+inline esp_reset_reason_t resetReason = ESP_RST_POWERON;
+inline esp_reset_reason_t esp_reset_reason() { return resetReason; }
+''',
     "esp_netif.h": r'''
 #pragma once
 #include <Arduino.h>
@@ -203,6 +213,97 @@ int main() {
 }
 '''
 
+# A clock chip that ran fast, then a sync that corrects it. Includes TrustedTime.cpp so the
+# clock can be simulated and each boot can start with an empty in-RAM floor.
+FAST_RTC_CHECK = r'''
+#include <cassert>
+#include <cstdint>
+#include <ctime>
+#include <sys/time.h>
+inline time_t clockNow = 0;
+inline time_t simTime(time_t* out) {
+  if (out) *out = clockNow;
+  return clockNow;
+}
+#include <Arduino.h>
+#undef settimeofday
+inline int simSetTime(const timeval* tv, const void*) {
+  clockNow = tv->tv_sec;
+  return 0;
+}
+#define time(arg) simTime(arg)
+#define settimeofday simSetTime
+#include "TrustedTime.cpp"
+
+constexpr int64_t UTC = 1798243200;  // 2026-12-26 00:00:00 UTC
+constexpr int64_t FAST = UTC + 3 * 3600;
+
+void boot(const esp_reset_reason_t reason, const int64_t rtc) {
+  resetReason = reason;
+  if (reason == ESP_RST_POWERON) clockNow = 0;
+  trustedtime::ramFloor = 0;
+  trustedtime::initWallClock();
+  trustedtime::adopt(rtc);
+  trustedtime::init();
+}
+
+// What SNTP does on an answer: set the clock, then call back.
+void sntpAnswers(const int64_t epoch) {
+  clockNow = epoch;
+  timeval tv = {static_cast<time_t>(epoch), 0};
+  trustedtime::onTimeSynced(&tv);
+}
+
+int main() {
+  // The fast chip sets the clock, and raises the floor with it.
+  boot(ESP_RST_POWERON, FAST);
+  assert(clockNow == FAST && storedFloor == FAST && storedClock == 0);
+
+  // Without an answer nothing moves back, nor with one that is no date.
+  completed = false;
+  assert(!trustedtime::syncNow(200));
+  sntpAnswers(1000);
+  sntpAnswers(4102444800LL);
+  assert(storedFloor == FAST && storedClock == 0);
+  // A clock merely found behind does not move the baseline back either.
+  clockNow = UTC;
+  trustedtime::note();
+  assert(storedFloor == FAST && storedClock == 0);
+
+  // An answer corrects the clock; loans still see the latest time the reader has seen.
+  sntpAnswers(UTC + 30);
+  assert(storedClock == UTC + 30 && storedFloor == FAST);
+  assert(trustedtime::trustedNow() == FAST);
+
+  // The restart that ends the sync, with the chip set: the Home's snapshot is 2 s old.
+  clockNow = UTC + 32;
+  boot(ESP_RST_SW, UTC + 32);
+  assert(clockNow == UTC + 32 && trustedtime::wallNow() == UTC + 32);
+  assert(trustedtime::trustedNow() == FAST);
+
+  // The X3 cuts its power in sleep: a wake is a cold boot, and starts from the chip.
+  clockNow = UTC + 600;
+  trustedtime::note();
+  assert(storedClock == UTC + 600);
+  boot(ESP_RST_POWERON, UTC + 1200);
+  assert(clockNow == UTC + 1200 && storedClock == UTC + 1200 && storedFloor == FAST);
+
+  // A chip behind the last time seen is still overruled.
+  boot(ESP_RST_POWERON, UTC);
+  assert(clockNow == UTC + 1200 && trustedtime::wallNow() == 0);
+
+  // A second answer may move the baseline back again.
+  sntpAnswers(UTC + 700);
+  assert(storedClock == UTC + 700 && storedFloor == FAST);
+
+  // Real time passes the floor: a single value serves again.
+  clockNow = FAST + 60;
+  trustedtime::note();
+  assert(storedFloor == FAST + 60 && storedClock == 0);
+  assert(trustedtime::trustedNow() == FAST + 60);
+}
+'''
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="trusted-time-test-") as directory:
@@ -218,4 +319,11 @@ if __name__ == "__main__":
             "-o", str(work / "check"),
         ], check=True)
         subprocess.run([str(work / "check")], check=True)
+        (work / "fast_rtc_check.cpp").write_text(FAST_RTC_CHECK)
+        subprocess.run([
+            "c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+            f"-I{work}", f"-I{ROOT / 'lib/TrustedTime'}",
+            str(work / "fast_rtc_check.cpp"), "-o", str(work / "fast_rtc_check"),
+        ], check=True)
+        subprocess.run([str(work / "fast_rtc_check")], check=True)
     print("TrustedTime clock and timezone checks passed")
