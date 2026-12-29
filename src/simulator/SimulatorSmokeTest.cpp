@@ -6324,8 +6324,9 @@ class SimulatorSmokeTest {
     }
     // The counts are two past upstream's: this fork's BookOrbit actions sit after its last one.
     if (CrossPointSettings::HOME_READER != 36 || CrossPointSettings::SELECT_CHAPTER != 38 ||
-        CrossPointSettings::SHORT_PWRBTN_COUNT != 43 || CrossPointSettings::BOOKORBIT_COLLECTIONS != 42 || CrossPointSettings::CHORD_HOME_READER != 32 ||
-        CrossPointSettings::CHORD_SELECT_CHAPTER != 34 || CrossPointSettings::POWER_CHORD_ACTION_COUNT != 39) {
+        CrossPointSettings::SHORT_PWRBTN_COUNT != 43 || CrossPointSettings::BOOKORBIT_COLLECTIONS != 42 ||
+        CrossPointSettings::CHORD_HOME_READER != 32 || CrossPointSettings::CHORD_SELECT_CHAPTER != 34 ||
+        CrossPointSettings::POWER_CHORD_ACTION_COUNT != 39) {
       fail("Home/Reader changed persisted shortcut IDs or counts");
     }
     if (CrossPointSettings::BOOKORBIT_SYNC != 41 || CrossPointSettings::CHORD_BOOKORBIT_SYNC != 37 ||

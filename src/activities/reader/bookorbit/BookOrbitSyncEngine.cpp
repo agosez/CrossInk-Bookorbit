@@ -14,6 +14,7 @@
 #include <ctime>
 #include <utility>
 
+#include "BookOrbitAckedMarks.h"
 #include "BookOrbitChangeJournal.h"
 #include "BookOrbitCollections.h"
 #include "BookOrbitCredentialStore.h"
@@ -229,8 +230,11 @@ bool BookOrbitSyncEngine::exchangeReadingData() {
   exchangesDone = BookOrbitStatsQueue::queuedCount(BookContentId::bookStateDir(epubPath)) == 0 &&
                   (copyRefused || (highlightsExchanged && bookmarks.finished()));
 
-  BookOrbitCollections::acknowledgeMarks(epubPath, documentHash, highlightsExchanged && highlights.localChangesSent(),
-                                         bookmarks.localChangesSent());
+  // Only the collection sync's deletions ask for it.
+  if (BookOrbitCollections::configured()) {
+    BookOrbitAckedMarks::record(documentHash, highlightsExchanged && highlights.localChangesSent(),
+                                bookmarks.localChangesSent());
+  }
   showExchangeSummaries();
   if (woken()) return false;
   // While the session is open: the offer at the end of the sync needs the book to download.

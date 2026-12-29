@@ -2490,8 +2490,9 @@ void setup() {
       case NetworkBootTarget::BOOKORBIT_HOME_SHELVES: {
         auto shelves = makeUniqueNoThrow<BookOrbitSettingsActivity>(
             renderer, mappedInputManager,
-            (snapshotPayload & BOOKORBIT_HOME_SHELVES_PAYLOAD_PICK_COLLECTIONS) != 0 ? BookOrbitSettingsActivity::Page::Collections
-                                                                  : BookOrbitSettingsActivity::Page::Home,
+            (snapshotPayload & BOOKORBIT_HOME_SHELVES_PAYLOAD_PICK_COLLECTIONS) != 0
+                ? BookOrbitSettingsActivity::Page::Collections
+                : BookOrbitSettingsActivity::Page::Home,
             /*networkBoot=*/true);
         if (shelves) {
           activityManager.replaceActivity(std::move(shelves));

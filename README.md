@@ -134,6 +134,21 @@ Up to 3 such books are offered per sync. A book you last read on the reader and 
 
 The other books on the card are left alone. Their positions follow the Smart sync rules, as with Sync on Sleep: when those rules cannot decide (both sides moved, or the book was never synced from this reader), the position stays as it is until you sync that book from the book itself. Highlights, bookmarks and reading sessions sync either way. BookOrbit Sync ends on a summary of the books synced, the ones that failed and the ones waiting for your choice. Up to 20 books are synced at a time, and the rest follow with the next sync.
 
+### Keeping collections on the card
+
+**Settings → System → BookOrbit Sync → BookOrbit: Sync Collections** keeps the EPUBs of the collections and SmartScopes you choose on the card. Tick them under **Collection** and **SmartScope**, then **Save**, or **Sync now** to start at once. The same sync can be bound to a button shortcut in **Settings → Controls** or added to the **Quick Actions**; it never runs by itself.
+
+Each sync downloads the books the card is missing and updates the copies whose file changed on the server, with their highlights, bookmarks and position carried over, then says how many it downloaded, removed and left for the next sync. A book that fails is named and does not hold up the others. Back stops the sync; what it already downloaded stays, and the next one goes on from there. While a book is in a chosen collection, deleting it from the card only lasts until the next sync.
+
+**Delete on Removal** is off by default: a book that leaves your collections stays on the card. Turned on, the sync also deletes the copy it had downloaded of a book that is in none of the chosen collections any more, whether you took it out in BookOrbit or unticked the collection. It never deletes:
+
+- a copy it did not download itself: one you copied over USB, sent from another app or downloaded from the catalog;
+- the book you last had open;
+- a book with progress, highlights, bookmarks or reading sessions BookOrbit does not have yet: it goes at a later sync, once a BookOrbit Sync of that book has sent them;
+- anything, when a book failed during the same sync.
+
+A deleted book's highlights, bookmarks, position and reading statistics stay on the card for the day it comes back, and **Books Read Elsewhere** does not offer it again. A copy already on the card is recognised when it is where the catalog would download it, or once the BookOrbit Home has scanned the card; any other is downloaded a second time.
+
 ### Syncing when the device goes to sleep
 
 Turn on **Settings → System → BookOrbit Sync → Sync on Sleep** and the device syncs the book you last had open every time it goes to sleep, whether from the power button, the sleep timer or a Quick Lock timeout. The sleep screen goes up first. The device then joins a saved Wi-Fi network (the last one used first, then any other saved network in range), runs a full sync behind that screen, draws the sleep screen again and finishes going to sleep. Nothing else is shown. The second refresh is there because the sleep screen loses some contrast while the sync runs behind it; a Quick Resume screen comes back in plain black and white, without the smoothed text the reader draws.

@@ -381,6 +381,27 @@ def read_download_index(path: Path, server_url: str) -> list[tuple[int, str, int
 # --- catalog list cache (/.crosspoint/bookorbit_lists/*.json, BookOrbitCatalogListCache) --
 
 
+def read_collection_members(path: Path) -> dict[int, dict]:
+    """The collection sync's record (docs/file-formats.md, collections_<hash>/members.bin):
+    each member book's copy on the card, by catalog id."""
+    raw = path.read_bytes()
+    magic, count = struct.unpack_from("<4sI", raw)
+    assert magic == b"BOC1", magic
+    record = struct.Struct("<qqIB5H")
+    strings = 8 + count * record.size
+    members = {}
+    for i in range(count):
+        book, file, offset, downloaded, *lengths = record.unpack_from(raw, 8 + i * record.size)
+        fields = {"file": file, "downloaded": bool(downloaded)}
+        at = strings + offset
+        for name, length in zip(("path", "variant", "version", "local_hash", "remote_hash"), lengths):
+            fields[name] = raw[at:at + length].decode()
+            at += length
+        assert book not in members, f"book {book} recorded twice"
+        members[book] = fields
+    return members
+
+
 def read_list_caches(folder: Path) -> list[dict]:
     return [json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))]
 

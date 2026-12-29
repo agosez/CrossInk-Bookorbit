@@ -189,8 +189,8 @@ that reaches 64 books drops the oldest; one that cannot be read starts over.
 
 The catalog books a sync of all books no longer offers for download as books in
 progress on another device, oldest first: the ones the user skipped, and the
-ones last read on this device and since removed from the card. Books Read
-Elsewhere set to Download does not download them either. Written with the
+ones last read on this device and since removed from the card, the collection
+sync's own deletions included. Books Read Elsewhere set to Download does not download them either. Written with the
 crash-safe pattern and trailing CRC32 of the [sync files](#sync-files).
 
 | Field | Type | Notes |
@@ -202,6 +202,44 @@ crash-safe pattern and trailing CRC32 of the [sync files](#sync-files).
 
 A list that reaches 64 books drops the oldest; one that cannot be read starts
 over.
+
+## `/.crosspoint/collections_<hash>/`
+
+The BookOrbit collection sync's files for one account. The hash is the MD5 of
+the server URL, a line feed and the username, so another account starts from
+nothing and finds its files again when it comes back.
+
+### `sources.json`
+
+The chosen collections and SmartScopes: `version` (`1`), `server`, `user`,
+`deleteOnRemoval` (false when missing) and `sources`, a list of `kind`
+(`collections` or `smart-scopes`), `id` (a decimal string) and `name`. A file
+of another account or version is refused.
+
+### `members.bin` (`BOC1`)
+
+The books of those collections and their copies on the card, as the last sync
+left them. It is read one record at a time and never held in RAM. The file is
+rewritten whole at the end of a sync, one that stopped midway included: the
+books it did not get to keep their record. A sync that cannot list every source
+leaves it alone.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| magic | `char[4]` | `BOC1` |
+| count | `uint32` | |
+| records | repeated `count` times | 31 bytes each |
+| record.bookId | `int64` | the book's catalog id |
+| record.fileId | `int64` | its EPUB's id |
+| record.offset | `uint32` | of its strings, from the end of the records |
+| record.downloaded | `uint8` | `1` when the sync put this copy on the card, and may delete it |
+| record.lengths | `uint16[5]` | of its strings, in the order below |
+| strings | bytes | path (at most 319), delivery variant (19), content version (39), hash of the copy on the card (32), hash of the server's file (32) |
+
+The copy's hash is empty when an unrelated file holds the book's place. A copy
+whose hash is no longer the recorded one is never deleted.
+
+`plan.tmp` in the same folder is the listing of the sync under way.
 
 ## `/.crosspoint/home_carousel_cache_<index>.bin`
 
@@ -1306,6 +1344,26 @@ Binary layout:
 - `[25-40]` `timeOfDaySeconds[4]` (`uint32_t` LE each)
 - `[41-68]` `dayOfWeekSeconds[7]` (`uint32_t` LE each)
 - `[69-72]` `estimatedTimeLeftSeconds` (`uint32_t` LE, `0` means unavailable)
+
+## `bookorbit_acked.bin` (version 1)
+
+What the BookOrbit server has of a book's highlights and bookmarks, in the
+book's content-keyed state directory (`/.crosspoint/book_<contentHash>/`). A
+BookOrbit sync of the book writes it once it has sent everything, only when
+collections to sync are configured. The collection sync reads it before it
+deletes a book: a store whose bytes changed since holds something BookOrbit
+does not have. Written with the crash-safe pattern and trailing CRC32 of the
+[sync files](#sync-files).
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| version | `uint8` | `1` |
+| highlights | `uint16` length + bytes | MD5 of the highlight store, in hexadecimal; empty for no store |
+| bookmarks | `uint16` length + bytes | MD5 of the bookmark store, likewise |
+| crc | `uint32` | |
+
+A missing file stands for a book without either store; an unreadable one keeps
+the book on the card.
 
 ## `bookorbit_annotations.bin`
 

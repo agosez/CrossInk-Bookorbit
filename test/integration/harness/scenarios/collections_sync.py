@@ -7,10 +7,11 @@ import hashlib
 import json
 import re
 import struct
+from contextlib import contextmanager
 from pathlib import Path
 
-from formats import (read_bookmark_store, read_download_index, write_bob_store, write_bookmark_store,
-                     write_download_index, write_progress_bin)
+from formats import (read_bookmark_store, read_collection_members, read_download_index, read_skipped_books,
+                     write_bob_store, write_bookmark_store, write_download_index, write_progress_bin)
 from kosync import partial_md5
 from scenarios.home import home_snapshot_header
 from server import load_seed, rewrite_book_file, server_rewriting_requests, sim_device
@@ -42,6 +43,55 @@ def scenario_collection_picker_lazy_load() -> None:
             assert output.count("Entering activity: WifiSelection") == 1
 
 
+SHORTCUT = "3000:POWER:120"
+# Logged once the run has written everything it had to.
+RUN_OVER = "Collection sync over"
+
+
+class CollectionCard:
+    """A card whose collection sync is set up, on the seeded server seen through `rewrite`."""
+
+    def __init__(self, fs, url: str, manifest: dict) -> None:
+        self.fs, self.url, self.manifest = fs, url, manifest
+        user = manifest["kosync"]["username"]
+        self.folder = fs.crosspoint / ("collections_" + hashlib.md5(f"{url}\n{user}".encode()).hexdigest())
+        self.snapshot = self.folder / "members.bin"
+
+    def choose(self, *sources: dict, delete: bool) -> None:
+        self.folder.mkdir(exist_ok=True)
+        (self.folder / "sources.json").write_text(json.dumps({
+            "version": 1, "server": self.url, "user": self.manifest["kosync"]["username"],
+            "deleteOnRemoval": delete,
+            "sources": [dict(kind="collections", id=str(s["id"]), name=s["name"]) for s in sources]}))
+
+    def run(self, timeout_s: int = 60) -> str:
+        output = run_simulator(self.fs, SHORTCUT, choice="none", timeout_s=timeout_s, until=RUN_OVER)
+        assert RUN_OVER in output, "the collection sync never ended"
+        return output
+
+    def members(self) -> dict[int, dict]:
+        return read_collection_members(self.snapshot)
+
+
+@contextmanager
+def collection_card(manifest: dict, rewrite):
+    with sd_card(manifest) as fs, server_rewriting_requests(rewrite) as url:
+        fs.update_bookorbit(serverUrl=url)
+        fs.write_settings(uiTheme=UI_THEME_BOOKORBIT, shortPwrBtn=SHORT_PWRBTN_BOOKORBIT_COLLECTIONS)
+        yield CollectionCard(fs, url, manifest)
+
+
+def shelf_books(manifest: dict) -> list[int]:
+    """The seeded collection's EPUBs, in the order a sync takes them: by id."""
+    page = sim_device(manifest).catalog_page(size=50, format="epub", collectionId=manifest["collection"]["id"])
+    return sorted(book["id"] for book in page["items"])
+
+
+def seeded_file(manifest: dict, book_id: int) -> dict:
+    title = sim_device(manifest).catalog_book_detail(book_id)["title"]
+    return next(b for b in manifest["collection"]["books"] if title in (b["title"], Path(b["file"]).stem))
+
+
 def scenario_collection_sync_membership() -> None:
     """The dedicated action reconciles selected sources and preserves the snapshot on failure.
     Refreshing Home scans the card without installing collection members."""
@@ -63,18 +113,14 @@ def scenario_collection_sync_membership() -> None:
     changed_id = shelf[1]
     catalog_title = server.catalog_book_detail(changed_id)["title"]
     changed = seed_books[catalog_title]
-    shortcut = "3000:POWER:120"
     requested_lists = []
     failure = None
-    legacy = False
 
     def rewrite(path):
         if "/plugin/catalog/sections/" in path:
             requested_lists.append(path.split("/sections/")[1].split("?")[0])
         if failure and failure in path:
             return None
-        if legacy and "/plugin/version" in path:
-            return "/api/v1/koreader/plugin/absent-version"
         if "/plugin/catalog/manifest?" in path and ("collectionId=" in path or "smartScopeId=" in path):
             return path.replace("size=12&", "size=2&")
         return path
@@ -83,40 +129,45 @@ def scenario_collection_sync_membership() -> None:
         fs.update_bookorbit(serverUrl=url)
         fs.write_settings(uiTheme=UI_THEME_BOOKORBIT, shortPwrBtn=SHORT_PWRBTN_BOOKORBIT_COLLECTIONS)
 
-        def run(timeout=12, script=None, action=shortcut):
-            return run_simulator(fs, action, choice="none", timeout_s=timeout, after_reboot_script=script)
+        def run(timeout=60, script=None, action=SHORTCUT, until=RUN_OVER):
+            return run_simulator(fs, action, choice="none", timeout_s=timeout, after_reboot_script=script, until=until)
 
         # The root stays offline, and Back discards the deletion toggle.
-        output = run(script="3500:DOWN:120;4100:DOWN:120;4700:CONFIRM:120;5300:BACK:120")
+        output = run(12, script="3500:DOWN:120;4100:DOWN:120;4700:CONFIRM:120;5300:BACK:120", until=None)
         assert "Entering activity: BookOrbitSettings" in output and "Entering activity: WifiSelection" not in output
         assert not requested_lists and not list(fs.crosspoint.glob("collections_*/sources.json"))
 
-        # Select an entry in each group, turn deletion off, then save.
+        # Select an entry in each group, turn deletion on, then save.
         events = ("CONFIRM", "CONFIRM", "BACK", "DOWN", "CONFIRM", "CONFIRM", "BACK", "DOWN", "CONFIRM", "DOWN", "CONFIRM")
-        run(18, ";".join(f"{3500 + 600 * i}:{event}:120" for i, event in enumerate(events)))
+        run(18, ";".join(f"{3500 + 600 * i}:{event}:120" for i, event in enumerate(events)), until=None)
         assert requested_lists == ["collections", "smart-scopes"], requested_lists
         selection, = fs.crosspoint.glob("collections_*/sources.json")
         snapshot = selection.with_name("members.bin")
         saved = json.loads(selection.read_text())
         assert [source["kind"] for source in saved["sources"]] == ["collections", "smart-scopes"]
-        assert saved["sources"][1] == sources[1] and saved["deleteOnRemoval"] is False
+        assert saved["sources"][1] == sources[1] and saved["deleteOnRemoval"] is True
+
+        # Older selections and the rest of this scenario leave it to its default: off.
+        del saved["deleteOnRemoval"]
 
         def select(entries):
             selection.write_text(json.dumps(dict(saved, sources=entries)))
 
         select(sources)
         sideload = fs.place(LIBRARY / manual["file"], "/Read/manual.epub")
-        run(22, action=HOME_TILE_SYNC)
+        run(22, action=HOME_TILE_SYNC, until=None)
         assert home_snapshot_header(fs) is not None and not snapshot.exists(), "Home should refresh without collection sync"
         assert {book for book, _, _ in read_download_index(fs.download_index, url) if book in expected} == {shelf[0]}
-        output = run(22)
+        output = run()
         paths = {book: fs.path(path) for book, path, _ in read_download_index(fs.download_index, url) if book in expected}
         assert set(paths) == expected and sideload in paths.values()
         assert f"{len(expected) - 1} downloaded · 0 removed · 0 deferred" in output
         assert f"{sources[1]['name']} (2/2)" in output and "Already synced" not in output
 
         baseline, local = snapshot.read_bytes(), paths[changed_id]
-        assert struct.unpack_from("<4sI", baseline) == (b"BOC1", len(expected))
+        members = read_collection_members(snapshot)
+        assert {book for book, member in members.items() if not member["downloaded"]} == {shelf[0]}, members
+        assert set(members) == expected
         old_copy, old_hash = local.read_bytes(), partial_md5(local)
         write_progress_bin(fs.book_state_dir(local) / "progress.bin", 2, 1, 8)
         write_bookmark_store(fs.bookmarks_store(old_hash), changed["title"], changed["author"],
@@ -125,31 +176,32 @@ def scenario_collection_sync_membership() -> None:
         before = read_bookmark_store(fs.bookmarks_store(old_hash))
         rewrite_book_file(manifest, changed)
 
-        for failure, timeout in (("cursor=", 12), ("/plugin/catalog/files/", 18)):
-            output = run(timeout)
-            assert "Collection sync stopped" in output and "0 downloaded · 0 removed" in output
+        for failure, outcome in (("cursor=", "0 deferred Sync failed"),
+                                 ("/plugin/catalog/files/", f"1 deferred Download failed: {catalog_title}")):
+            output = run()
+            assert f"0 downloaded · 0 removed · {outcome}" in output
             assert "Getting progress:" not in output and all(path.exists() for path in paths.values())
             assert snapshot.read_bytes() == baseline and local.read_bytes() == old_copy
         failure = None
 
-        assert "1 downloaded · 0 removed · 0 deferred" in run(22)
+        assert "1 downloaded · 0 removed · 0 deferred" in run()
         current_hash = partial_md5(local)
         assert current_hash != old_hash
         assert (fs.book_state_dir(local) / "progress.bin").read_bytes() == struct.pack("<HHH", 2, 1, 8)
         assert read_bookmark_store(fs.bookmarks_store(current_hash)) == before
         # A stale USB copy depends on a batched match, even while later jobs can download immediately.
+        # The seeded file: the server outdates it for good, but takes a copy from between two re-runs.
         snapshot.unlink()
-        local.write_bytes(old_copy)
+        local.write_bytes((LIBRARY / changed["file"]).read_bytes())
         missing = paths[shelf[-1]]
         missing.unlink()
-        output = run(15)
+        output = run()
         assert "2 downloaded · 0 removed · 0 deferred" in output and partial_md5(local) == current_hash
         assert missing.is_file()
         assert f"{catalog_title} 2/{len(shelf)}" in output
         shelf_heading = re.escape(f"{sources[0]['name']} (1/2) ")
         positions = [int(n) for n in re.findall(shelf_heading + rf"[^\n]+ (\d+)/{len(shelf)}$", output, re.MULTILINE)]
         assert positions and positions[-1] == len(shelf) and positions == sorted(positions), positions
-        fs.write_sync_marker(current_hash, 1700000000, (2, 1, 8))
 
         # Removing one of the overlapping sources leaves all books in the other.
         select(sources[1:])
@@ -160,56 +212,143 @@ def scenario_collection_sync_membership() -> None:
         baseline = snapshot.read_bytes()
 
         select([dict(sources[0], id="2147483647")])
-        assert "Unavailable " + sources[0]["name"] in run()
+        assert "Unavailable: " + sources[0]["name"] in run()
         assert snapshot.read_bytes() == baseline and all(path.exists() for path in paths.values())
 
         # A completed sync with deletion off forgets departures without removing their EPUBs.
         select([])
         assert "0 downloaded · 0 removed · 0 deferred" in run()
-        assert struct.unpack_from("<4sI", snapshot.read_bytes()) == (b"BOC1", 0)
+        assert not read_collection_members(snapshot)
         assert all(path.exists() for path in paths.values())
 
-        # Restore membership and exercise the deletion default for older selections.
-        del saved["deleteOnRemoval"]
-        snapshot.write_bytes(baseline)
-        resume = local
-        replaced, pending, *owned = (path for path in paths.values() if path not in (sideload, resume))
-        # A different book at the old path remains a collision. The identified USB copy is eligible.
-        replaced.write_bytes(sideload.read_bytes())
-        fs.set_open_book("/" + resume.relative_to(fs.fs).as_posix())
-        progress = fs.book_state_dir(pending) / "progress.bin"
-        write_progress_bin(progress, 4, 1, 10)
-        legacy = True
-        empty = manifest["empty_collection"]
-        select([dict(kind="collections", id=str(empty["id"]), name=empty["name"])])
-        output = run()
-        assert f"0 downloaded · {len(owned) + 1} removed · 3 deferred" in output
-        assert f"Delete · {sideload.name}" in output and "Already synced" not in output
-        assert not sideload.exists() and all(p.exists() for p in (replaced, pending, progress, resume))
-        assert all(not path.exists() for path in owned)
 
-        # Per-book sync acknowledges new bookmarks even after the download index forgets the EPUB.
-        pending_hash = partial_md5(pending)
-        pending_path = "/" + pending.relative_to(fs.fs).as_posix()
-        write_download_index(fs.download_index, url,
-                             [entry for entry in read_download_index(fs.download_index, url) if entry[1] != pending_path],
-                             version=2)
-        epoch = 1700000001
-        bookmarks = fs.bookmarks_store(pending_hash)
-        write_bookmark_store(bookmarks, "", "", pending_path,
+def scenario_collection_sync_removal() -> None:
+    """With Delete on Removal, a book that leaves the collections takes the copy the sync had
+    downloaded with it, on a server without the manifest too. The user's own copy, the open
+    book, a file put in its place and reading the server does not have all stay."""
+    manifest, _ = load_seed()
+    shelf, empty = manifest["collection"], manifest["empty_collection"]
+    books = shelf_books(manifest)
+    own_id, open_id, unsent_id, replaced_id, gone_id = books[:5]
+    legacy = refuse_bookmarks = False
+
+    def rewrite(path):
+        if legacy and "/plugin/version" in path:
+            return "/api/v1/koreader/plugin/absent-version"
+        return None if refuse_bookmarks and "/plugin/bookmarks/exchange" in path else path
+
+    with collection_card(manifest, rewrite) as card:
+        fs = card.fs
+        own = fs.place(LIBRARY / seeded_file(manifest, own_id)["file"], "/Read/manual.epub")
+        # As the Home's scan of the card records it.
+        write_download_index(fs.download_index, card.url, [(own_id, "/Read/manual.epub", own.stat().st_size)], version=2)
+        card.choose(shelf, delete=True)
+        assert f"{len(books) - 1} downloaded · 0 removed · 0 deferred" in card.run()
+        members = card.members()
+        assert [book for book in books if not members[book]["downloaded"]] == [own_id], members
+        paths = {book: fs.path(member["path"]) for book, member in members.items()}
+        sd_paths = {book: member["path"] for book, member in members.items()}
+
+        fs.set_open_book(sd_paths[open_id])
+        paths[replaced_id].write_bytes(own.read_bytes())
+        unsent_hash, epoch = partial_md5(paths[unsent_id]), 1700000001
+        bookmarks = fs.bookmarks_store(unsent_hash)
+        progress = fs.book_state_dir(paths[unsent_id]) / "progress.bin"
+        write_progress_bin(progress, 2, 1, 10)
+        fs.write_sync_marker(unsent_hash, 1700000000, (2, 1, 10))
+        write_bookmark_store(bookmarks, "", "", sd_paths[unsent_id],
                              [{"spine": 2, "timestamp": epoch, "paragraph": 1, "snippet": "Local bookmark"}])
-        write_bob_store(fs.bookmark_sync_store(pending_hash), 0, [{
-            "timestamp": epoch, "identityEpoch": epoch, "spine": 2, "pos": "/body/DocFragment[3]/body/p[1]/text().0",
-        }])
-        fs.set_open_book(pending_path)
-        fs.update_settings(shortPwrBtn=SHORT_PWRBTN_BOOKORBIT_SYNC)
-        sync(fs, "upload", timeout_s=22)
-        assert hashlib.md5(bookmarks.read_bytes()).hexdigest().encode() in snapshot.read_bytes()
+        write_bob_store(fs.bookmark_sync_store(unsent_hash), 0, [{
+            "timestamp": epoch, "identityEpoch": epoch, "spine": 2, "pos": "/body/DocFragment[3]/body/p[1]/text().0"}])
 
-        # Once the pending progress is acknowledged too, an explicit clear can release its EPUB.
-        fs.set_open_book("/" + resume.relative_to(fs.fs).as_posix())
+        card.choose(empty, delete=True)
+        legacy = True
+        output = card.run()
+        assert f"0 downloaded · {len(books) - 4} removed · 2 deferred Kept for reading" in output
+        assert not paths[gone_id].exists()
+        assert all(paths[book].exists() for book in (own_id, open_id, unsent_id, replaced_id))
+        assert set(card.members()) == {open_id, unsent_id}
+        skipped = read_skipped_books(fs.crosspoint / "bookorbit_skipped.bin")
+        assert gone_id in skipped and unsent_id not in skipped, skipped
+
+        # A sync the server refuses bookmarks from does not release the book; one that sends them does,
+        # its file unknown to the download index included.
+        write_download_index(fs.download_index, card.url,
+                             [e for e in read_download_index(fs.download_index, card.url) if e[0] != unsent_id], version=2)
+        acked = fs.state_dir(unsent_hash) / "bookorbit_acked.bin"
+        fs.set_open_book(sd_paths[unsent_id])
+        fs.update_settings(shortPwrBtn=SHORT_PWRBTN_BOOKORBIT_SYNC)
+        refuse_bookmarks = True
+        sync(fs, "upload")
+        digest = hashlib.md5(bookmarks.read_bytes()).hexdigest().encode()
+        assert not acked.exists() or digest not in acked.read_bytes()
+        refuse_bookmarks = False
+        sync(fs, "upload")
+        assert hashlib.md5(bookmarks.read_bytes()).hexdigest().encode() in acked.read_bytes()
+
+        fs.set_open_book(sd_paths[open_id])
         fs.update_settings(shortPwrBtn=SHORT_PWRBTN_BOOKORBIT_COLLECTIONS)
-        fs.write_sync_marker(pending_hash, 1700000000, (4, 1, 10))
-        select([])
-        assert "0 downloaded · 1 removed · 1 deferred" in run()
-        assert not pending.exists() and all(p.exists() for p in (replaced, progress, resume))
+        marker = fs.read_sync_marker(unsent_hash)
+        assert marker, "the book's sync left no marker"
+        output = card.run()
+        assert "0 downloaded · 1 removed · 1 deferred" in output
+        assert not paths[unsent_id].exists() and bookmarks.exists(), "its bookmarks outlive the book"
+
+
+def scenario_collection_sync_failures() -> None:
+    """A book that cannot be downloaded leaves the others alone and holds the deletions back; a
+    server gone mid-run stops it without losing track of the copies already downloaded."""
+    manifest, _ = load_seed()
+    server = sim_device(manifest)
+    shelf = manifest["collection"]
+    books = shelf_books(manifest)
+    broken_id, hidden_id = books[2], books[-1]
+    detail = server.catalog_book_detail(broken_id)
+    broken_file = f"/plugin/catalog/files/{detail['files'][0]['id']}/"
+    broken = hidden = imported = False
+    downloads_left = None
+
+    def rewrite(path):
+        nonlocal downloads_left, imported
+        if downloads_left is not None:
+            if "/plugin/catalog/files/" in path:
+                downloads_left -= 1
+            if downloads_left < 0:
+                return None
+        if broken and broken_file in path:
+            return None
+        if "/plugin/catalog/manifest?" in path and "collectionId=" in path:
+            if hidden and f"ids={hidden_id}" in path:
+                return path.replace(f"collectionId={shelf['id']}", f"collectionId={manifest['empty_collection']['id']}")
+            path = path.replace("size=12&", "size=2&")
+            if hidden and "ids=" not in path:
+                path += "&ids=" + ",".join(str(book) for book in books if book != hidden_id)
+            if "cursor=" in path and not imported:
+                # The library changes between two pages of the listing, and its version with it.
+                imported = True
+                rewrite_book_file(manifest, seeded_file(manifest, books[0]))
+        return path
+
+    with collection_card(manifest, rewrite) as card:
+        card.choose(shelf, delete=True)
+        # The server disappears after two books: what it did give is on record as the sync's.
+        imported, downloads_left = True, 2
+        output = card.run(90)
+        assert "Collection sync stopped" in output and "2 downloaded · 0 removed · 2 deferred Sync failed" in output
+        members = card.members()
+        assert set(members) == set(books[:2]) and all(m["downloaded"] for m in members.values()), members
+
+        imported, downloads_left, broken = False, None, True
+        output = card.run(90)
+        assert imported, "the listing never reached its second page"
+        assert "removed · 1 deferred Download failed: " + detail["title"] in output
+        members = card.members()
+        assert set(members) == set(books) - {broken_id} and all(m["downloaded"] for m in members.values()), members
+
+        # Out of the collection while another book fails: nothing goes. Then it does.
+        hidden = True
+        path = card.fs.path(members[hidden_id]["path"])
+        assert "0 removed · 1 deferred" in card.run(90) and path.exists() and hidden_id in card.members()
+        broken = False
+        assert "1 downloaded · 1 removed · 0 deferred" in card.run() and not path.exists()
+        assert set(card.members()) == set(books) - {hidden_id}

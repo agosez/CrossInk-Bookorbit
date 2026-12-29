@@ -13,7 +13,7 @@ namespace BookOrbitCollections {
 using Sources = std::vector<BookOrbitHomeShelfSource>;
 struct Selection {
   Sources sources;
-  bool deleteOnRemoval = true;
+  bool deleteOnRemoval = false;
 };
 enum class Load { Missing, Ready, Failed };
 bool configured();
@@ -32,16 +32,19 @@ class Reporter : public BookOrbitCatalogDownload::Reporter {
   virtual void collectionProgress(const char* source, size_t number, size_t total, Action action, const char* title,
                                   BookPosition book = {}) = 0;
 };
-enum class Result { Complete, Failed, Cancelled, Full, Conflict, Protected, Unavailable };
+// BookFailed: the run went through, but one or more books could not be downloaded.
+enum class Result { Complete, Failed, BookFailed, Cancelled, Full, Conflict, Protected, Unavailable };
 struct Summary {
   unsigned downloaded = 0;
   unsigned removed = 0;
-  unsigned deferred = 0;
+  unsigned deferred = 0;  // left for the next sync: failed, in conflict, or kept for unsent reading
+  unsigned failed = 0;    // those of them that could not be checked or downloaded
   Result result = Result::Complete;
-  std::string sourceName;
+  std::string subject;  // the collection or the first book the result is about, when there is one
   size_t sourcesChecked = 0;
 };
-// After the per-book exchange, remember which local data the server has seen.
-void acknowledgeMarks(const std::string& path, const std::string& hash, bool highlights, bool bookmarks);
+// Brings the card in line with the chosen collections: downloads and updates their books, then,
+// when Delete on Removal is on and nothing failed, deletes the copies it had downloaded of the
+// books that left them. A book that fails is left for the next run.
 Summary run(Reporter& reporter);
 }  // namespace BookOrbitCollections
