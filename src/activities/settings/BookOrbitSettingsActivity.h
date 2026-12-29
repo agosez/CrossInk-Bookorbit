@@ -73,7 +73,7 @@ class BookOrbitSettingsActivity final : public Activity {
   std::unique_ptr<uint16_t[]> selectedRows;
   size_t selectedSourceCount = 0;
   size_t firstScope = 0;
-  bool deleteOnRemoval = true;
+  bool deleteOnRemoval = false;
   size_t sourceOffset() const;
   void connectForOptions();
   void setSourcePage(SourcePage next);  // Caller holds RenderLock.

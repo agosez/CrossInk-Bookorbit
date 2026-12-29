@@ -233,7 +233,9 @@ def sd_card(manifest: dict, download_folder: str = ""):
 
 def run_simulator(fs: SimFs, input_script: str, choice: str, timeout_s: int,
                   wake_into_reader: bool = False, after_reboot_script: str | None = None,
-                  extra_env: dict[str, str] | None = None) -> str:
+                  extra_env: dict[str, str] | None = None, until: str | None = None) -> str:
+    """One run, its output returned. It ends with a scripted QUIT, one of the sync hooks, or
+    timeout_s; `until` ends it as soon as the firmware logs that text, once its work is done."""
     env = os.environ.copy()
     env.update(extra_env or {})
     env.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -256,13 +258,19 @@ def run_simulator(fs: SimFs, input_script: str, choice: str, timeout_s: int,
     signal_number = 0
     with log_path.open("w") as log:
         try:
-            result = subprocess.run([str(PROGRAM)], cwd=fs.root, env=env,
-                                    stdout=log, stderr=subprocess.STDOUT, timeout=timeout_s)
-            signal_number = -result.returncode if result.returncode < 0 else 0
+            process = subprocess.Popen([str(PROGRAM)], cwd=fs.root, env=env, stdout=log, stderr=subprocess.STDOUT)
+            deadline = time.monotonic() + timeout_s
+            while until and process.poll() is None and until not in log_path.read_text(errors="replace"):
+                if time.monotonic() > deadline:
+                    break
+                time.sleep(0.2)
+            returncode = process.wait(timeout=0 if until else timeout_s)
+            signal_number = -returncode if returncode < 0 else 0
         except subprocess.TimeoutExpired:
             # Scenarios end via a scripted QUIT; a timeout is survivable as long
             # as the sync had time to finish — the assertions decide.
             subprocess.run(["pkill", "-9", "-f", str(PROGRAM)], check=False)
+            process.wait()
     output = log_path.read_text(errors="replace")
     if VERBOSE:
         print(output)

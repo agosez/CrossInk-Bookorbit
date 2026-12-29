@@ -31,6 +31,8 @@ const char* resultText(const Result result) {
   switch (result) {
     case Result::Failed:
       return tr(STR_SYNC_FAILED_MSG);
+    case Result::BookFailed:
+      return tr(STR_DOWNLOAD_FAILED);
     case Result::Cancelled:
       return tr(STR_NEARBY_TRANSFER_CANCELLED);
     case Result::Full:
@@ -159,7 +161,7 @@ void BookOrbitCollectionSyncActivity::runSync() {
     RenderLock lock(*this);
     summaryLines[0] = upToDate ? tr(STR_ALREADY_SYNCED) : line;
     summaryLines[1] = resultText(summary.result);
-    if (!summary.sourceName.empty()) summaryLines[1] += " " + summary.sourceName;
+    if (!summary.subject.empty()) summaryLines[1] += ": " + summary.subject;
   }
   LOG_INF("Collections", "%s %s", summaryLines[0].c_str(), summaryLines[1].c_str());
   LOG_INF("Collections", "Collection sync over (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
@@ -208,8 +210,7 @@ void BookOrbitCollectionSyncActivity::render(RenderLock&&) {
       UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, y, tr(STR_LOADING), true, EpdFontFamily::BOLD);
       break;
     case State::Failed:
-      UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, y, tr(STR_SYNC_FAILED_MSG), true,
-                                EpdFontFamily::BOLD);
+      UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, y, tr(STR_SYNC_FAILED_MSG), true, EpdFontFamily::BOLD);
       break;
     case State::Summary:
       for (const std::string& line : summaryLines) {
@@ -229,8 +230,7 @@ void BookOrbitCollectionSyncActivity::render(RenderLock&&) {
       if (transferTotal > 0) {
         // The bar writes its own percentage under itself.
         const int barWidth = screen.width / 2;
-        GUI.drawProgressBar(renderer,
-                            Rect{screen.x + (screen.width - barWidth) / 2, y, barWidth, PROGRESS_BAR_HEIGHT},
+        GUI.drawProgressBar(renderer, Rect{screen.x + (screen.width - barWidth) / 2, y, barWidth, PROGRESS_BAR_HEIGHT},
                             transferDone, transferTotal);
       }
       break;

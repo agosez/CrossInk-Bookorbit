@@ -19,14 +19,20 @@
 #include "BookOrbitCollectionSnapshot.h"
 #include "BookOrbitCredentialStore.h"
 #include "BookOrbitDownloadIndex.h"
+#include "BookOrbitSkippedBooks.h"
 #include "BookOrbitSyncClient.h"
 #include "BookmarkStore.h"
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "RecentBooksStore.h"
 #include "activities/browser/bookorbit/BookOrbitCatalogDownload.h"
 #include "activities/reader/EpubReaderUtils.h"
+#include "activities/reader/bookorbit/BookOrbitAckedMarks.h"
 #include "activities/reader/bookorbit/BookOrbitSyncMarkerFile.h"
+#include "sync/BookSyncFile.h"
+#include "sync/SyncPending.h"
+#include "util/BookCacheUtils.h"
 #include "util/BookContentId.h"
 #include "util/BookUpdateMigration.h"
 
@@ -34,6 +40,11 @@ namespace BookOrbitCollections {
 namespace {
 using Kind = BookOrbitHomeShelfKind;
 constexpr char TAG[] = "Collections";
+// From this many failures in a row, the server has to answer a plain request for the run to go
+// on: a lost connection would fail every book left, a few broken ones must not hide the others.
+constexpr unsigned FAILURES_BEFORE_PROBE = 2;
+// And from this many the run stops even so.
+constexpr unsigned MAX_FAILURES_IN_A_ROW = 8;
 
 std::string directory() {
   MD5Builder hash;
@@ -79,7 +90,7 @@ struct Job {
   int64_t book = 0;
   int64_t file = 0;
   uint32_t previous = 0;  // One-based record number in the committed snapshot, or zero.
-  char title[96] = {};  // Display title in the same-boot SD plan; only one job is resident.
+  char title[96] = {};    // Display title in the same-boot SD plan; only one job is resident.
   char version[40] = {};
   char path[320] = {};
   char variant[20] = {};
@@ -91,49 +102,14 @@ const char* filename(const char* path) {
   return slash ? slash + 1 : path;
 }
 
-bool fingerprint(const std::string& path, std::string& out) {
-  HalFile file;
-  if (!Storage.openFileForRead(TAG, path, file)) return false;
-  MD5Builder digest;
-  digest.begin();
-  uint8_t bytes[256];
-  uint64_t left = file.fileSize64();
-  bool ok = true;
-  while (ok && left) {
-    const size_t count = std::min<uint64_t>(left, sizeof(bytes));
-    ok = file.read(bytes, count) == static_cast<int>(count);
-    if (ok) digest.add(bytes, count);
-    left -= count;
-  }
-  file.close();
-  if (!ok) return false;
-  digest.calculate();
-  out = digest.toString().c_str();
-  return true;
-}
-
-// An empty store can also carry a pending deletion. Compare the live file with
-// the bytes last acknowledged for this device's complete set of keys.
-bool markDigest(const std::string& path, std::string& digest) {
-  if (Storage.exists((path + ".tmp").c_str()) || Storage.exists((path + ".rename.bak").c_str())) return false;
-  if (Storage.exists(path.c_str())) return fingerprint(path, digest);
-  const auto backup = path + ".bak";
-  if (Storage.exists(backup.c_str())) return fingerprint(backup, digest);
-  digest.clear();
-  return true;
-}
-
-bool readingPending(const std::string& path, const std::string& hash, const Member& member) {
+// Reading the server may not have yet: deleting the EPUB would strand it.
+bool readingPending(const std::string& path, const std::string& hash) {
   if (strcasecmp(path.c_str(), APP_STATE.openEpubPath.c_str()) == 0) return true;
   // Older firmware stored marks by filename. The reader migrates them on open.
   if (ClippingStore::hasStoredStateForFilePath(path, "epub") || BookmarkStore::hasStoredStateForFilePath(path, "epub"))
     return true;
+  if (!BookOrbitAckedMarks::upToDate(hash)) return true;
   const auto state = BookContentId::stateDirNameForHash(hash);
-  if (hash.empty()) return true;
-  std::string current;
-  if (!markDigest(ClippingStore::storePathForHash(hash), current) || current != member.highlights ||
-      !markDigest(BookmarkStore::storePathForHash(hash), current) || current != member.bookmarks)
-    return true;
   for (const auto& dir : {state, Epub::cachePathForFilePath(path, "/.crosspoint")}) {
     if (Storage.exists((dir + "/bookorbit_stats.bin").c_str())) return true;
     const auto progressPath = dir + "/progress.bin";
@@ -208,12 +184,29 @@ struct Run {
   HalFile plan;
   Job job;
   size_t jobs = 0;
+  // Where the run stands, for carryOver(): plan entries before `settled` and departed members
+  // before `departuresSettled` are done with, the rest keep the record they had.
+  size_t settled = 0;
+  uint32_t departuresSettled = 0;
+  bool sourcesConfirmed = false;
+  unsigned failedInARow = 0;
   std::vector<size_t> ends;  // End of each source in the plan. Manifest IDs are sorted within each source.
 
   bool stop() {
     if (!reporter.cancelRequested()) return false;
     summary.result = Result::Cancelled;
     return true;
+  }
+  void setTitle(const std::string& title) {
+    const size_t n = utf8SafeTruncateBuffer(title.c_str(), std::min(title.size(), sizeof(job.title) - 1));
+    memcpy(job.title, title.c_str(), n);
+    job.title[n] = 0;
+  }
+  // The first thing that went wrong is the one named at the end.
+  void note(Result result, const char* subject = "") {
+    if (summary.result != Result::Complete) return;
+    summary.result = result;
+    summary.subject = subject;
   }
   bool describe(const BookOrbitBookDetail& detail, const BookOrbitCatalogFile& file) {
     const auto path = BookOrbitCatalogDownload::destination(detail, file);
@@ -222,9 +215,7 @@ struct Run {
         file.contentVersion.size() >= sizeof(job.version) || file.downloadVariant.size() >= sizeof(job.variant) ||
         file.fileHash.size() >= sizeof(job.partialHash))
       return false;
-    const size_t n = utf8SafeTruncateBuffer(detail.title.c_str(), std::min(detail.title.size(), sizeof(job.title) - 1));
-    memcpy(job.title, detail.title.c_str(), n);
-    job.title[n] = 0;
+    setTitle(detail.title);
     job.file = file.id;
     strcpy(job.version, file.contentVersion.c_str());
     strcpy(job.path, path.c_str());
@@ -237,7 +228,9 @@ struct Run {
     if (run.stop()) return false;
     run.job = {};
     run.job.book = detail.id;
-    if (file.id && !run.describe(detail, file)) return false;
+    // One the plan cannot hold keeps no file: install() asks for its details, and counts it as
+    // failed if they are no better, without stopping the others.
+    if (file.id && !run.describe(detail, file)) run.setTitle(detail.title);
     if (run.plan.write(&run.job, sizeof(Job)) != sizeof(Job)) return false;
     ++run.jobs;
     return true;
@@ -294,38 +287,46 @@ struct Run {
     const size_t source = std::upper_bound(ends.begin(), ends.end(), index) - ends.begin();
     const size_t start = source ? ends[source - 1] : 0;
     reporter.collectionProgress(selection.sources[source].name, source + 1, selection.sources.size(), action,
-                                job.title[0] ? job.title : filename(job.path), {index - start + 1, ends[source] - start});
+                                job.title[0] ? job.title : filename(job.path),
+                                {index - start + 1, ends[source] - start});
   }
 
-  bool download(const std::string& path, std::string& hash, size_t index) {
-    if (!BookOrbitCatalogDownload::makeFolders(path)) return false;
+  // Stop ends the run: cancelled, full card, or a plan or snapshot that cannot be read or written.
+  enum class Outcome { Done, BookFailed, Stop };
+
+  Outcome download(const std::string& path, std::string& hash, size_t index) {
+    if (!BookOrbitCatalogDownload::makeFolders(path)) return Outcome::BookFailed;
     reportBook(index, Action::Transferring);
     const BookOrbitCatalogDownload::ExpectedCopy expected{hash.c_str(), job.partialHash};
     const auto error = BookOrbitCatalogDownload::transfer(job.book, job.file, job.variant, path, reporter, &expected);
-    if (error != HttpDownloader::OK) {
-      if (error == HttpDownloader::ABORTED) summary.result = Result::Cancelled;
-      if (error == HttpDownloader::INSUFFICIENT_SPACE) summary.result = Result::Full;
-      return false;
+    if (error == HttpDownloader::ABORTED || error == HttpDownloader::INSUFFICIENT_SPACE) {
+      summary.result = error == HttpDownloader::ABORTED ? Result::Cancelled : Result::Full;
+      summary.subject.clear();
+      return Outcome::Stop;
     }
+    if (error != HttpDownloader::OK) return Outcome::BookFailed;
     ++summary.downloaded;
+    failedInARow = 0;
     hash = *job.partialHash ? std::string(job.partialHash) : KOReaderDocumentId::calculate(path);
-    return !hash.empty();
+    return hash.empty() ? Outcome::BookFailed : Outcome::Done;
   }
 
-  bool install(size_t index, const Match* pending = nullptr) {
-    if (job.previous) {
-      if (!snapshot.read(job.previous - 1, previous) || previous.book != job.book) return false;
-    } else {
-      previous = {};
-    }
+  // Checks one planned book, and downloads it when the card has no current copy. A copy only the
+  // server can identify is queued instead, with the books after it (pending is null).
+  Outcome install(size_t index, const Match* pending) {
+    previous = {};
+    if (job.previous && (!snapshot.read(job.previous - 1, previous) || previous.book != job.book)) return Outcome::Stop;
     if (!job.file) {
       BookOrbitBookDetail detail;
       BookOrbitCatalogFile file;
-      if (!BookOrbitCatalogClient::fetchBookDetail(job.book, detail, /*requireId=*/true) || detail.id != job.book ||
-          !BookOrbitCatalogDownload::findEpubFile(detail, file) || !describe(detail, file))
-        return false;
+      if (!BookOrbitCatalogClient::fetchBookDetail(job.book, detail, /*requireId=*/true) || detail.id != job.book)
+        return Outcome::BookFailed;
+      if (!BookOrbitCatalogDownload::findEpubFile(detail, file) || !describe(detail, file)) {
+        LOG_ERR(TAG, "Book %lld has no EPUB this reader can place", static_cast<long long>(job.book));
+        return Outcome::BookFailed;
+      }
       // Keep the legacy detail for a batched hash check.
-      if (!plan.seekSet(index * sizeof(job)) || plan.write(&job, sizeof(job)) != sizeof(job)) return false;
+      if (!plan.seekSet(index * sizeof(job)) || plan.write(&job, sizeof(job)) != sizeof(job)) return Outcome::Stop;
     }
 
     // While gathering matches the displayed book stays at the front of the queue.
@@ -335,18 +336,20 @@ struct Run {
     bool indexed = BookOrbitDownloadIndex::lookup(job.book, path);
     if (!indexed) {
       if (!previous.path.empty() && !Storage.exists(previous.path.c_str()) && !DownloadFileSwap::recover(previous.path))
-        return false;
+        return Outcome::BookFailed;
       path = !previous.path.empty() && Storage.exists(previous.path.c_str()) ? previous.path : job.path;
     }
+    bool downloaded = previous.downloaded;
     for (;;) {
-      if (!FilePublication::isSafeDestination(path.c_str()) || !FsHelpers::hasEpubExtension(path)) return false;
-      if (!Storage.exists(path.c_str()) && !DownloadFileSwap::recover(path)) return false;
+      if (!FilePublication::isSafeDestination(path.c_str()) || !FsHelpers::hasEpubExtension(path))
+        return Outcome::BookFailed;
+      if (!Storage.exists(path.c_str()) && !DownloadFileSwap::recover(path)) return Outcome::BookFailed;
       Copy state = Copy::Missing;
       hash.clear();
       if (Storage.exists(path.c_str())) {
         if (BookUpdateMigration::pending(path)) BookUpdateMigration::begin(path, false);
         hash = KOReaderDocumentId::calculate(path);
-        if (hash.empty() || (match && hash != match->hash)) return false;
+        if (hash.empty() || (match && hash != match->hash)) return Outcome::BookFailed;
         state = compare(hash, match);
       }
       if (!pending && (queued || state == Copy::Unknown)) {
@@ -354,12 +357,12 @@ struct Run {
         entry = {};
         entry.index = index;
         if (state == Copy::Unknown) strcpy(entry.hash, hash.c_str());
-        return true;
+        return Outcome::Done;
       }
       if (state == Copy::Unknown) {
         Match other{};
         strcpy(other.hash, hash.c_str());
-        if (!identifyCopies(&other, 1)) return false;
+        if (!identifyCopies(&other, 1)) return Outcome::BookFailed;
         state = compare(hash, &other);
       }
       if (state == Copy::Current) {
@@ -367,15 +370,18 @@ struct Run {
         break;
       }
       if (state == Copy::Missing || state == Copy::Update) {
-        if (!download(path, hash, index)) return false;
+        const auto outcome = download(path, hash, index);
+        if (outcome != Outcome::Done) return outcome;
+        // An update leaves the copy whose it was.
+        if (state == Copy::Missing) downloaded = true;
         break;
       }
+      // An unrelated file has this path: what the sync had put there is gone.
+      downloaded = false;
       if (path == job.path) {
         ++summary.deferred;
-        summary.result = Result::Conflict;
-        if (previous.book) return snapshot.append(previous);
-        // Keep the membership even when its destination has an unrelated file.
-        // An empty local hash makes removal verify the file with the server.
+        note(Result::Conflict, job.title);
+        if (previous.book) return snapshot.append(previous) ? Outcome::Done : Outcome::Stop;
         hash.clear();
         break;
       }
@@ -384,25 +390,51 @@ struct Run {
       indexed = false;
       match = nullptr;
     }
-    if (previous.localHash != hash) {
-      previous.highlights.clear();
-      previous.bookmarks.clear();
-    }
     previous.book = job.book;
     previous.file = job.file;
+    previous.downloaded = downloaded;
     previous.variant = job.variant;
     previous.version = job.version;
     previous.remoteHash = job.partialHash;
     previous.localHash = hash;
     previous.path = path;
-    return snapshot.append(previous);
+    return snapshot.append(previous) ? Outcome::Done : Outcome::Stop;
+  }
+
+  // install(), a book's failure being its own: its record stays as it was and the run goes on,
+  // unless the server is gone. False: the run stops.
+  bool settle(size_t index, const Match* pending = nullptr) {
+    const auto outcome = install(index, pending);
+    if (outcome == Outcome::Stop) return false;
+    if (outcome == Outcome::Done) return true;
+    if (queued && !pending) {
+      // Books before it still wait for the server's answer: it takes its turn after them, so that
+      // `settled` splits the plan in two.
+      auto& entry = batch[queued++];
+      entry = {};
+      entry.index = index;
+      return true;
+    }
+    LOG_ERR(TAG, "Book %lld failed: %s", static_cast<long long>(job.book), job.path);
+    ++summary.failed;
+    ++summary.deferred;
+    note(Result::BookFailed, job.title);
+    if (previous.book && !snapshot.append(previous)) return false;
+    if (++failedInARow < FAILURES_BEFORE_PROBE) return true;
+    bool supported;
+    if (failedInARow < MAX_FAILURES_IN_A_ROW && !stop() && BookOrbitCatalogClient::hasCollectionManifest(supported))
+      return true;
+    LOG_ERR(TAG, "%u books failed in a row, the rest wait for the next sync", failedInARow);
+    settled = index + 1;
+    return false;
   }
 
   bool flushMatches() {
     if (!queued) return true;
     if (!identifyCopies(batch, queued)) return false;
     for (size_t i = 0; i < queued; ++i) {
-      if (stop() || !loadJob(batch[i].index) || !install(batch[i].index, &batch[i])) return false;
+      if (stop() || !loadJob(batch[i].index) || !settle(batch[i].index, &batch[i])) return false;
+      settled = batch[i].index + 1;
     }
     queued = 0;
     return true;
@@ -415,17 +447,23 @@ struct Run {
     for (const auto& selected : selection.sources) {
       if (std::none_of(available.begin(), available.end(), [&](const auto& s) { return selected.sameAs(s); })) {
         summary.result = Result::Unavailable;
-        summary.sourceName = selected.name;
+        summary.subject = selected.name;
         return false;
       }
     }
     return true;
   }
 
+  // A member no chosen collection lists any more. False stops the run, with the member kept.
   bool evict(const Member& member) {
-    const int64_t book = member.book;
+    // The user's own copy stays on the card; it is only no longer followed.
+    if (!member.downloaded) return true;
+    // Before the first deletion: a collection that is gone also lists nothing.
+    if (!sourcesConfirmed && !checkSources()) return false;
+    sourcesConfirmed = true;
     // Look up an absence against the server again before touching the EPUB. In
     // particular an offset-paged legacy listing may shift while it is being read.
+    const int64_t book = member.book;
     for (const auto& source : selection.sources) {
       bool present = false;
       auto found = [](const BookOrbitBookDetail&, const BookOrbitCatalogFile&, void* ctx) {
@@ -435,44 +473,52 @@ struct Run {
       if (stop() || !BookOrbitCatalogClient::visitCollection(source, manifest, book, found, &present)) return false;
       if (present) return snapshot.append(member);
     }
-    if (!checkSources()) return false;
     std::string path;
     if (!BookOrbitDownloadIndex::lookup(book, path)) path = member.path;
-    if (!FilePublication::isSafeDestination(path.c_str()) || !FsHelpers::hasEpubExtension(path)) return false;
-    // Another selected catalog entry can resolve to the very same EPUB.
+    if (!FilePublication::isSafeDestination(path.c_str()) || !FsHelpers::hasEpubExtension(path)) return true;
+    // Another catalog book's download took this file over.
     int64_t indexedBook;
-    if (BookOrbitDownloadIndex::bookIdForPath(path, indexedBook) && indexedBook != book) {
-      size_t wanted;
-      if (!locate(indexedBook, ends.size(), wanted)) return false;
-      if (wanted != jobs) return true;
-    }
-    if (!Storage.exists(path.c_str()) && !DownloadFileSwap::recover(path)) return false;
+    if (BookOrbitDownloadIndex::bookIdForPath(path, indexedBook) && indexedBook != book) return true;
+    if (!Storage.exists(path.c_str()) && !DownloadFileSwap::recover(path)) return keep(member);
     if (!Storage.exists(path.c_str())) return true;
     if (BookUpdateMigration::pending(path)) BookUpdateMigration::begin(path, false);
     const auto hash = KOReaderDocumentId::calculate(path);
-    if (hash.empty()) return false;
+    if (hash.empty()) return keep(member);
     if (hash != member.localHash) {
-      Match match{};
-      strcpy(match.hash, hash.c_str());
-      if (!identifyCopies(&match, 1)) return false;
-      if (match.book != book) {
-        ++summary.deferred;
-        summary.result = Result::Conflict;
-        return true;
-      }
+      LOG_INF(TAG, "Not the copy this sync downloaded, it stays: %s", path.c_str());
+      return true;
     }
-    if (readingPending(path, hash, member)) {
-      ++summary.deferred;
-      summary.result = Result::Protected;
-      return snapshot.append(member);
+    if (readingPending(path, hash)) {
+      note(Result::Protected);
+      return keep(member);
     }
     reporter.collectionProgress("", 0, selection.sources.size(), Action::Removing, filename(path.c_str()));
-    if (stop() || !Storage.remove(path.c_str())) return false;
-    std::string stale;
-    BookOrbitDownloadIndex::lookup(book, stale);
-    library::invalidateLibraryIndex();
+    if (stop()) return false;
+    if (!Storage.remove(path.c_str())) {
+      LOG_ERR(TAG, "Cannot delete %s", path.c_str());
+      return keep(member);
+    }
+    LOG_INF(TAG, "Deleted %s, out of the chosen collections", path.c_str());
     ++summary.removed;
+    forget(book, path);
     return true;
+  }
+  bool keep(const Member& member) {
+    ++summary.deferred;
+    return snapshot.append(member);
+  }
+  // What the card remembers of a deleted book by its path. Its highlights, bookmarks, position and
+  // reading stats stay, for the day it comes back.
+  static void forget(int64_t book, const std::string& path) {
+    std::string stale;
+    BookOrbitDownloadIndex::lookup(book, stale);  // drops the entry, its file being gone
+    // Else a sync of all books would offer it again while another device reads it.
+    BookOrbitSkippedBooks::add(book);
+    RECENT_BOOKS.removeByPath(path);
+    SyncPending::removePath(path);
+    BookSyncFile::onDeleted(path);
+    clearBookCache(path);
+    library::invalidateLibraryIndex();
   }
 
   // Only IDs are read during lookup. Older catalogs order by title, so those
@@ -503,22 +549,57 @@ struct Run {
 
   // Associate each old member with the first source that still wants it. The
   // record number lives only in the SD plan, so the union never has to fit in RAM.
-  bool walkPrevious(bool prune) {
+  bool linkPrevious() {
+    for (uint32_t n = 0; n < snapshot.count; ++n) {
+      size_t index;
+      if (stop() || !snapshot.read(n, previous) || !locate(previous.book, ends.size(), index)) return false;
+      const uint32_t record = n + 1;
+      if (index != jobs && (!plan.seekSet(index * sizeof(Job) + offsetof(Job, previous)) ||
+                            plan.write(&record, sizeof(record)) != sizeof(record)))
+        return false;
+    }
+    return true;
+  }
+
+  bool installAll() {
+    size_t index = 0;
+    for (size_t source = 0; source < ends.size(); ++source) {
+      for (; index < ends[source]; ++index) {
+        size_t duplicate;
+        if (stop() || !loadJob(index) || !locate(job.book, manifest ? source : source + 1, duplicate, index))
+          return false;
+        if (duplicate == jobs && !settle(index)) return false;
+        if (queued == BATCH_SIZE && !flushMatches()) return false;
+        if (!queued) settled = index + 1;
+      }
+    }
+    if (!flushMatches()) return false;
+    settled = jobs;  // the last entries may be repeats of an earlier collection's
+    return true;
+  }
+
+  bool prune() {
     for (uint32_t n = 0; n < snapshot.count; ++n) {
       size_t index;
       if (stop() || !snapshot.read(n, previous) || !locate(previous.book, ends.size(), index)) return false;
       if (index == jobs) {
-        if (prune) {
-          reporter.collectionProgress("", 0, selection.sources.size(), Action::Checking,
-                                      filename(previous.path.c_str()));
-          if (!evict(previous)) return false;
-        }
-      } else if (!prune) {
-        const uint32_t record = n + 1;
-        if (!plan.seekSet(index * sizeof(Job) + offsetof(Job, previous)) ||
-            plan.write(&record, sizeof(record)) != sizeof(record))
-          return false;
+        reporter.collectionProgress("", 0, selection.sources.size(), Action::Checking, filename(previous.path.c_str()));
+        if (!evict(previous)) return false;
       }
+      departuresSettled = n + 1;
+    }
+    return true;
+  }
+
+  // The members this run did not get to keep their record. Without it a stopped run would lose
+  // track of the books it did download: the next one would take them for the user's own.
+  bool carryOver() {
+    if (settled >= jobs && departuresSettled >= snapshot.count) return true;
+    for (uint32_t n = 0; n < snapshot.count; ++n) {
+      size_t index;
+      if (!snapshot.read(n, previous) || !locate(previous.book, ends.size(), index)) return false;
+      const bool done = index == jobs ? n < departuresSettled : index < settled;
+      if (!done && !snapshot.append(previous)) return false;
     }
     return true;
   }
@@ -536,7 +617,7 @@ struct Run {
       reporter.collectionProgress(source.name, ends.size() + 1, selection.sources.size(), Action::Checking, "");
       ok = BookOrbitCatalogClient::visitCollection(source, manifest, 0, stage, this);
       if (!ok) {
-        summary.sourceName = source.name;
+        summary.subject = source.name;
         if (HttpDownloader::lastHttpStatus == 403 || HttpDownloader::lastHttpStatus == 404)
           summary.result = Result::Unavailable;
         break;
@@ -548,18 +629,19 @@ struct Run {
     if (ok) {
       plan = Storage.open(scratch.c_str(), O_RDWR);
       ok = plan && plan.fileSize64() == static_cast<uint64_t>(jobs) * sizeof(Job) && snapshot.open() &&
-           walkPrevious(false) && snapshot.stage();
+           linkPrevious() && snapshot.stage();
     }
-    size_t index = 0;
-    for (size_t source = 0; ok && source < ends.size(); ++source) {
-      for (; ok && index < ends[source]; ++index) {
-        size_t duplicate;
-        ok = !stop() && loadJob(index) && locate(job.book, manifest ? source : source + 1, duplicate, index) &&
-             (duplicate != jobs || install(index));
-        if (ok && queued == BATCH_SIZE) ok = flushMatches();
+    if (ok) {
+      ok = installAll();
+      // Deletions only follow a run that saw every book through.
+      if (ok && !summary.failed) {
+        if (selection.deleteOnRemoval)
+          ok = prune();
+        else
+          departuresSettled = snapshot.count;
       }
+      ok = carryOver() && snapshot.publish() && ok;
     }
-    if (ok) ok = flushMatches() && (!selection.deleteOnRemoval || walkPrevious(true)) && !stop() && snapshot.publish();
     plan.close();
     Storage.remove(scratch.c_str());
     return ok;
@@ -578,7 +660,7 @@ Load load(Selection& selection) {
       !doc["sources"].is<JsonArray>())
     return Load::Failed;
   if (!doc["deleteOnRemoval"].isUnbound() && !doc["deleteOnRemoval"].is<bool>()) return Load::Failed;
-  selection.deleteOnRemoval = doc["deleteOnRemoval"] | true;
+  selection.deleteOnRemoval = doc["deleteOnRemoval"] | false;
   if (!reserveSources(selection.sources, doc["sources"].size())) return Load::Failed;
   for (JsonObjectConst row : doc["sources"].as<JsonArrayConst>()) {
     BookOrbitHomeShelfSource source;
@@ -636,50 +718,24 @@ std::unique_ptr<uint16_t[]> options(Sources& available, const Sources& selected)
   return order;
 }
 
-void acknowledgeMarks(const std::string& path, const std::string& hash, bool highlights, bool bookmarks) {
-  if ((!highlights && !bookmarks) || hash.empty()) return;
-  Snapshot snapshot(directory());
-  if (!snapshot.open() || !snapshot.count) return;
-  int64_t id;
-  const bool indexed = BookOrbitDownloadIndex::bookIdForPath(path, id);
-  Member member;
-  uint32_t row = 0;
-  for (; row < snapshot.count; ++row) {
-    if (!snapshot.read(row, member)) return;
-    if (member.localHash == hash && (indexed ? member.book == id : member.path == path)) break;
-  }
-  if (row == snapshot.count) return;
-  const auto update = [](const std::string& store, std::string& saved) {
-    std::string digest;
-    if (!markDigest(store, digest) || saved == digest) return false;
-    saved = std::move(digest);
-    return true;
-  };
-  const bool updatedHighlights = highlights && update(ClippingStore::storePathForHash(hash), member.highlights);
-  const bool updatedBookmarks = bookmarks && update(BookmarkStore::storePathForHash(hash), member.bookmarks);
-  if (!updatedHighlights && !updatedBookmarks) return;
-  Member updated = std::move(member);
-  bool ok = snapshot.stage();
-  for (uint32_t i = 0; ok && i < snapshot.count; ++i) {
-    ok = i == row ? snapshot.append(updated) : snapshot.read(i, member) && snapshot.append(member);
-  }
-  if (!ok || !snapshot.publish()) LOG_ERR(TAG, "Could not record acknowledged marks for %s", path.c_str());
-}
-
 Summary run(Reporter& reporter) {
   // Keep the transfer descriptor and source list off the loop task's network stack.
   auto work = makeUniqueNoThrow<Run>(reporter);
   if (!work) {
     LOG_ERR(TAG, "Cannot allocate collection sync workspace");
-    return {0, 0, 0, Result::Failed, {}};
+    Summary failed;
+    failed.result = Result::Failed;
+    return failed;
   }
   if (!work->execute()) {
-    LOG_ERR(TAG, "Collection sync stopped (source=%s)", work->summary.sourceName.c_str());
-    if (reporter.cancelRequested())
+    LOG_ERR(TAG, "Collection sync stopped (at %s)", work->summary.subject.c_str());
+    if (reporter.cancelRequested()) {
       work->summary.result = Result::Cancelled;
-    else if (work->summary.result != Result::Unavailable && work->summary.result != Result::Full &&
-             work->summary.result != Result::Cancelled)
+      work->summary.subject.clear();
+    } else if (work->summary.result != Result::Unavailable && work->summary.result != Result::Full &&
+               work->summary.result != Result::Cancelled) {
       work->summary.result = Result::Failed;
+    }
   }
   return std::move(work->summary);
 }

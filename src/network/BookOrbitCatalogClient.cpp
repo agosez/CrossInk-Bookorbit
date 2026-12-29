@@ -629,7 +629,8 @@ bool BookOrbitCatalogClient::fetchSectionEntries(const std::string& sectionId, c
   return true;
 }
 
-bool BookOrbitCatalogClient::fetchBookDetail(const int64_t bookId, BookOrbitBookDetail& outDetail, const bool requireId) {
+bool BookOrbitCatalogClient::fetchBookDetail(const int64_t bookId, BookOrbitBookDetail& outDetail,
+                                             const bool requireId) {
   outDetail = BookOrbitBookDetail{};
   if (!BOOKORBIT_STORE.hasCredentials()) return false;
 
@@ -702,13 +703,13 @@ bool BookOrbitCatalogClient::hasCollectionManifest(bool& supported) {
 }
 
 bool BookOrbitCatalogClient::visitCollection(const BookOrbitHomeShelfSource& source, const bool manifest,
-                                            const int64_t onlyBook, CollectionVisitor visit, void* context) {
+                                             const int64_t onlyBook, CollectionVisitor visit, void* context) {
   constexpr int size = 12;
   const char* filterKey = source.kind == BookOrbitHomeShelfKind::COLLECTION ? "&collectionId=" : "&smartScopeId=";
   const std::string params = filterKey + urlEncode(source.id) + (onlyBook ? "&ids=" + std::to_string(onlyBook) : "");
   const std::string base = BOOKORBIT_STORE.getBaseUrl() + "/plugin/catalog/" + (manifest ? "manifest" : "books") +
                            "?format=epub&size=" + std::to_string(size) + params;
-  std::string cursor, version;
+  std::string cursor;
   int64_t lastId = 0;
   BookOrbitCollectionPage sequence;
   for (int page = 1;; ++page) {
@@ -732,9 +733,8 @@ bool BookOrbitCatalogClient::visitCollection(const BookOrbitHomeShelfSource& sou
       if (!doc["hasNext"].is<bool>() || !doc["restartRequired"].is<bool>() || doc["restartRequired"].as<bool>() ||
           !doc["manifestVersion"].is<const char*>() || items.size() > size)
         return false;
-      const std::string nextVersion = doc["manifestVersion"].as<const char*>();
-      if (nextVersion.empty() || (page > 1 && version != nextVersion)) return false;
-      version = nextVersion;
+      // The version may change between two pages (a book imported meanwhile): pages follow the
+      // immutable book ids, and the server asks for a restart when it needs one.
     } else if (!doc["page"].is<int>() || !doc["size"].is<int>() || !doc["total"].is<int>() ||
                doc["size"].as<int>() > size || !sequence.accept(doc["page"], doc["size"], doc["total"], items.size()) ||
                (!doc["hasNext"].isNull() &&
@@ -757,7 +757,6 @@ bool BookOrbitCatalogClient::visitCollection(const BookOrbitHomeShelfSource& sou
           file.downloadVariant = f["downloadVariant"] | "";
           break;
         }
-        if (file.id <= 0) return false;
       }
       if (!visit(detail, file, context)) return false;
     }

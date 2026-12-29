@@ -12,11 +12,10 @@ namespace BookOrbitCollections {
 namespace {
 constexpr char MAGIC[] = "BOC1";
 constexpr size_t HEADER_BYTES = 8;   // magic and uint32 count
-constexpr size_t RECORD_BYTES = 34;  // two int64 IDs, uint32 string offset, seven uint16 lengths
-constexpr size_t LIMITS[] = {319, 19, 39, 32, 32, 32, 32};
-constexpr std::string Member::* FIELDS[] = {&Member::path,      &Member::variant,    &Member::version,
-                                            &Member::localHash, &Member::remoteHash, &Member::highlights,
-                                            &Member::bookmarks};
+constexpr size_t RECORD_BYTES = 31;  // two int64 IDs, uint32 string offset, uint8 downloaded, five uint16 lengths
+constexpr size_t LIMITS[] = {319, 19, 39, 32, 32};
+constexpr std::string Member::* FIELDS[] = {&Member::path, &Member::variant, &Member::version, &Member::localHash,
+                                            &Member::remoteHash};
 constexpr size_t FIELD_COUNT = sizeof(FIELDS) / sizeof(FIELDS[0]);
 }  // namespace
 
@@ -51,11 +50,13 @@ bool Snapshot::stage() {
 bool Snapshot::read(uint32_t index, Member& member) {
   uint16_t lengths[FIELD_COUNT];
   uint32_t offset;
+  uint8_t downloaded;
   if (index >= count || !input.seek64(HEADER_BYTES + uint64_t(index) * RECORD_BYTES) ||
       !serialization::tryReadPod(input, member.book) || !serialization::tryReadPod(input, member.file) ||
-      !serialization::tryReadPod(input, offset) || !serialization::tryReadPod(input, lengths) || member.book <= 0 ||
-      member.file <= 0)
+      !serialization::tryReadPod(input, offset) || !serialization::tryReadPod(input, downloaded) ||
+      !serialization::tryReadPod(input, lengths) || member.book <= 0 || member.file <= 0)
     return false;
+  member.downloaded = downloaded != 0;
   const uint64_t start = HEADER_BYTES + uint64_t(count) * RECORD_BYTES + offset;
   if (!input.seek64(start)) return false;
   for (size_t i = 0; i < FIELD_COUNT; ++i) {
@@ -72,6 +73,10 @@ bool Snapshot::read(uint32_t index, Member& member) {
 bool Snapshot::append(const Member& member) {
   uint16_t lengths[FIELD_COUNT];
   const uint32_t offset = strings.position();
+  const uint8_t downloaded = member.downloaded ? 1 : 0;
+  // Until the whole record is down.
+  const bool usable = intact;
+  intact = false;
   for (size_t i = 0; i < FIELD_COUNT; ++i) {
     const auto& value = member.*FIELDS[i];
     if (value.size() > LIMITS[i]) return false;
@@ -79,14 +84,16 @@ bool Snapshot::append(const Member& member) {
     if (!value.empty() && strings.write(value.data(), value.size()) != value.size()) return false;
   }
   if (!serialization::tryWritePod(output, member.book) || !serialization::tryWritePod(output, member.file) ||
-      !serialization::tryWritePod(output, offset) || !serialization::tryWritePod(output, lengths))
+      !serialization::tryWritePod(output, offset) || !serialization::tryWritePod(output, downloaded) ||
+      !serialization::tryWritePod(output, lengths))
     return false;
   ++written;
-  return true;
+  intact = usable;
+  return intact;
 }
 
 bool Snapshot::publish() {
-  if (!strings.sync() || !strings.seekSet(0)) return false;
+  if (!intact || !strings.sync() || !strings.seekSet(0)) return false;
   uint8_t buffer[256];
   size_t left = strings.size();
   while (left) {

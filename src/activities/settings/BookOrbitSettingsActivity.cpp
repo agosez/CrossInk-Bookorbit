@@ -322,7 +322,8 @@ void BookOrbitSettingsActivity::handleSelection() {
       topIndex = 0;
       requestUpdate();
     } else {
-      silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_SHELVES, BOOKORBIT_HOME_SHELVES_PAYLOAD_PICK_COLLECTIONS);
+      silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_SHELVES,
+                             BOOKORBIT_HOME_SHELVES_PAYLOAD_PICK_COLLECTIONS);
     }
   } else if (selectedIndex == HOME_ROW) {
     startActivityForResult(std::make_unique<BookOrbitSettingsActivity>(renderer, mappedInput, Page::Home),
