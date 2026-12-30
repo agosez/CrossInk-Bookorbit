@@ -66,6 +66,10 @@ class BookOrbitSettingsActivity final : public Activity {
   void fetchShelfOptions();
   void leaveHome();
   void selectCollectionRow();
+  void toggleSource();
+  // Each change is on the card at once, as on the other settings pages: no way out loses it.
+  // On failure, puts the error popup up.
+  bool saveCollections();
   enum class SourcePage { Root, Collections, SmartScopes };
   SourcePage sourcePage = SourcePage::Root;
   // Holds the saved sources until a single fetch supplies both checklists.

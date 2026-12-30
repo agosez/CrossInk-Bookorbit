@@ -49,9 +49,9 @@ constexpr int SYNC_SCOPE_ROW = 8;
 constexpr int READ_ELSEWHERE_ROW = 9;
 constexpr int COLLECTIONS_ROW = 10;
 constexpr int HOME_ROW = 11;
-enum class PickerRow { Collections, SmartScopes, DeleteOnRemoval, Save, SyncNow };
+enum class PickerRow { Collections, SmartScopes, DeleteOnRemoval, SyncNow };
 constexpr StrId pickerNames[] = {StrId::STR_HOME_COLLECTION, StrId::STR_HOME_SMART_SCOPE,
-                                 StrId::STR_COLLECTION_DELETE_ON_REMOVAL, StrId::STR_SAVE, StrId::STR_HOME_SYNC_NOW};
+                                 StrId::STR_COLLECTION_DELETE_ON_REMOVAL, StrId::STR_HOME_SYNC_NOW};
 // The Home page: the refresh of the lists Customize picks shelves from.
 constexpr int HOME_ITEMS = 1;
 constexpr int REFRESH_ROW = 0;
@@ -345,39 +345,56 @@ void BookOrbitSettingsActivity::selectCollectionRow() {
         break;
       }
       case PickerRow::DeleteOnRemoval: {
-        RenderLock lock(*this);
-        deleteOnRemoval = !deleteOnRemoval;
+        {
+          RenderLock lock(*this);
+          deleteOnRemoval = !deleteOnRemoval;
+        }
+        if (!saveCollections()) {
+          RenderLock lock(*this);
+          deleteOnRemoval = !deleteOnRemoval;
+        }
         requestUpdate();
         break;
       }
-      case PickerRow::Save:
       case PickerRow::SyncNow:
-        if (!BookOrbitCollections::save(collectionOptions, deleteOnRemoval, selectedRows.get(), selectedSourceCount)) {
-          fetchFailed = true;
-          failedAt = millis();
-          requestUpdate();
-        } else if (row == PickerRow::SyncNow) {
+        // The sync needs a settings file, even when nothing was ever chosen.
+        if (saveCollections()) {
           silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_COLLECTION_SYNC);
         } else {
-          leaveHome();
+          requestUpdate();
         }
         break;
     }
     return;
   }
-  {
-    RenderLock lock(*this);
-    const auto row = static_cast<uint16_t>(sourceOffset() + selectedIndex);
-    auto* end = selectedRows.get() + selectedSourceCount;
-    auto* found = std::find(selectedRows.get(), end, row);
-    if (found == end) {
-      selectedRows[selectedSourceCount++] = row;
-    } else {
-      std::move(found + 1, end, found);
-      --selectedSourceCount;
-    }
-  }
+  toggleSource();
+  // The list keeps showing what is on the card.
+  if (!saveCollections()) toggleSource();
   requestUpdate();
+}
+
+void BookOrbitSettingsActivity::toggleSource() {
+  RenderLock lock(*this);
+  const auto row = static_cast<uint16_t>(sourceOffset() + selectedIndex);
+  auto* end = selectedRows.get() + selectedSourceCount;
+  auto* found = std::find(selectedRows.get(), end, row);
+  if (found == end) {
+    selectedRows[selectedSourceCount++] = row;
+  } else {
+    std::move(found + 1, end, found);
+    --selectedSourceCount;
+  }
+}
+
+bool BookOrbitSettingsActivity::saveCollections() {
+  if (BookOrbitCollections::save(collectionOptions, deleteOnRemoval, selectedRows.get(), selectedSourceCount)) {
+    return true;
+  }
+  LOG_ERR("BookOrbit", "Cannot save the collection settings");
+  RenderLock lock(*this);
+  fetchFailed = true;
+  failedAt = millis();
+  return false;
 }
 
 void BookOrbitSettingsActivity::handleHomeSelection() {

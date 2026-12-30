@@ -1260,7 +1260,7 @@ STR_SYNC_LOCAL_POSITION_UNAVAILABLE: "تعذرت قراءة الموضع الم�
 STR_SYNC_REMOTE_POSITION_UNAVAILABLE: "تعذر العثور على الموضع المتزامن في EPUB. تأكد من تطابق إصدار الكتاب على الجهازين."
 STR_SYNC_SD_ERROR: "تعذر الوصول إلى بيانات المزامنة على بطاقة SD. تحقق منها وحاول مجدداً."
 STR_SYNC_COULD_NOT_START: "تعذر تجهيز شاشة المزامنة. حاول مجدداً."
-STR_BOOKORBIT_SYNC_COLLECTIONS: "BookOrbit: مزامنة المجموعات"
+STR_BOOKORBIT_SYNC_COLLECTIONS: "مزامنة المجموعات"
 STR_COLLECTION_SYNC_RESULT_FORMAT: "تنزيل %u · إزالة %u · تأجيل %u"
 STR_COLLECTION_SYNC_PROTECTED: "محفوظ للقراءة أو بانتظار المزامنة"
 STR_COLLECTION_DELETE_ON_REMOVAL: "حذف الكتاب عند إزالته"

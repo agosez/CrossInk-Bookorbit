@@ -1260,7 +1260,7 @@ STR_SYNC_LOCAL_POSITION_UNAVAILABLE: "לא ניתן לקרוא את המיקום
 STR_SYNC_REMOTE_POSITION_UNAVAILABLE: "המיקום המסונכרן לא נמצא ב-EPUB זה. ודאו שבשני המכשירים אותה מהדורה."
 STR_SYNC_SD_ERROR: "לא ניתן לגשת לנתוני הסנכרון בכרטיס SD. בדקו את הכרטיס ונסו שוב."
 STR_SYNC_COULD_NOT_START: "לא ניתן להכין את מסך הסנכרון. נסו שוב."
-STR_BOOKORBIT_SYNC_COLLECTIONS: "BookOrbit: סנכרון אוספים"
+STR_BOOKORBIT_SYNC_COLLECTIONS: "סנכרון אוספים"
 STR_COLLECTION_SYNC_RESULT_FORMAT: "הורדו %u · הוסרו %u · נדחו %u"
 STR_COLLECTION_SYNC_PROTECTED: "נשמר לקריאה או לסנכרון"
 STR_COLLECTION_DELETE_ON_REMOVAL: "מחיקת הספר בעת הסרה"
