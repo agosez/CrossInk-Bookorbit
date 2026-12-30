@@ -10,7 +10,7 @@ import shutil
 import urllib.parse
 
 from formats import read_progress_bin, write_progress_bin
-from server import load_seed, sim_device
+from server import FRESH_BOOK, load_seed, sim_device
 from sim import (CATALOG_ROOT, HOME_TILE_SYNC, LIBRARY, TO_CATALOG, UI_THEME_BOOKORBIT, SimFs, file_transfer_portal,
                  portal_request, presses, run_simulator, sd_card, sleep_sync)
 
@@ -139,7 +139,7 @@ def scenario_sleep_sync_device_scan() -> None:
     manifest, library = load_seed()
     ids = {f["fileHash"]: item["id"] for item in sim_device(manifest).catalog_manifest()
            for f in item["files"] if f["format"].lower() == "epub"}
-    book_a, book_c, book_d = (library[i] for i in (40, 41, 42))  # outside every seeded range
+    book_a, book_c, book_d = (library[FRESH_BOOK[key]] for key in ("scan_inbox_a", "scan_inbox_c", "scan_read_folder"))
     id_a, id_c, id_d = (ids[b["hash"]] for b in (book_a, book_c, book_d))
     seeded = manifest["progress"][2]
     id_open = ids[seeded["hash"]]
@@ -199,7 +199,7 @@ def scenario_home_refresh_device_scan() -> None:
     copied to /Inbox moves to its catalog location, a second copy of it is deleted, and the
     sync ends on a summary of what the scan did before it restarts to Home."""
     manifest, library = load_seed()
-    book = library[43]  # outside every seeded range but the collection's
+    book = library[FRESH_BOOK["scan_home"]]
     book_id = next(item["id"] for item in sim_device(manifest).catalog_manifest()
                    for f in item["files"] if f["fileHash"] == book["hash"])
 
