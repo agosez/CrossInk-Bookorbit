@@ -62,6 +62,12 @@ FRESH_BOOK = {
     "sync_all_download": 64,
     "sync_all_download_sleep": 65,
     "sync_all_left_here": 66,
+    # Found by their seeded hash: the collection's books, which other scenarios have the server
+    # rewrite, would not do. (60 and 70 are the seed's audio books.)
+    "scan_inbox_a": 67,
+    "scan_inbox_c": 68,
+    "scan_read_folder": 69,
+    "scan_home": 71,
 }
 
 
