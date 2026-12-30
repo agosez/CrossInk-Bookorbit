@@ -77,6 +77,8 @@ class HttpDownloader {
     Session* session = nullptr;       // Borrowed; default preserves one-request lifetime.
     std::string* finalUrl = nullptr;  // Receives only a successful final response URL.
     uint8_t maxAttempts = 20;         // File reconnect budget, clamped to [1, 20].
+    // How long to wait for the connection, the handshake, then each piece of the answer.
+    uint32_t timeoutMs = 60000;
     // Borrowed for the synchronous call; never forwarded to a different origin. Treated
     // as credentials (BookOrbit's x-auth-user/x-auth-key): see authorizationOrigin.
     const std::vector<Header>* headers = nullptr;

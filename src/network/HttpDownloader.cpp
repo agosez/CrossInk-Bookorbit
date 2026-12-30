@@ -96,7 +96,6 @@ constexpr size_t PROGRESS_UPDATE_BYTES = 64 * 1024;
 constexpr uint32_t PROGRESS_UPDATE_MS = 250;
 constexpr int HTTP_RX_BUF = 4096;
 constexpr int HTTP_TX_BUF = 1024;
-constexpr int HTTP_TIMEOUT_MS = 60000;
 constexpr int HTTP_READ_POLL_TIMEOUT_MS = 5000;
 constexpr uint32_t DOWNLOAD_IDLE_TIMEOUT_MS = 30000;
 constexpr size_t DEFAULT_DOWNLOAD_BUFFER_SIZE = 2048;
@@ -373,7 +372,7 @@ HttpDownloader::DownloadError runGetWolfSsl(const std::string& url, const std::s
     auto* retained = sink.options->session ? sink.options->session->acquire(currentUrl) : nullptr;
     auto& http = retained ? *retained : localHttp;
     http.setReuse(retained != nullptr);
-    http.setTimeout(HTTP_TIMEOUT_MS);
+    http.setTimeout(sink.options->timeoutMs);
     http.setReserveFullRecord(sink.options->reserveFullRecord);
     // SecureNet does not yet expose ESP-IDF's CA bundle. This matches the
     // existing KOSync transport; cross-origin hops omit Basic credentials.
@@ -568,7 +567,7 @@ HttpDownloader::DownloadError runGetDefault(const std::string& url, const std::s
     config.url = currentUrl.c_str();
     config.buffer_size = sink.options->httpReceiveBufferSize ? sink.options->httpReceiveBufferSize : HTTP_RX_BUF;
     config.buffer_size_tx = HTTP_TX_BUF;
-    config.timeout_ms = HTTP_TIMEOUT_MS;
+    config.timeout_ms = static_cast<int>(sink.options->timeoutMs);
     config.crt_bundle_attach = esp_crt_bundle_attach;
     config.keep_alive_enable = false;
     config.event_handler = captureLocationHeader;

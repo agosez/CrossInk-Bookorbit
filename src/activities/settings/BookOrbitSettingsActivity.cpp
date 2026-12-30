@@ -17,6 +17,7 @@
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
+#include "activities/network/BookOrbitBackStop.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/BookOrbitAuthActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
@@ -407,11 +408,13 @@ void BookOrbitSettingsActivity::handleHomeSelection() {
 
 void BookOrbitSettingsActivity::fetchShelfOptions() {
   bool fetched = false;
+  bool cancelled = false;
   if (fetchOnline) {
     sdFontSystem.releaseForNetwork(renderer);
     if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
       LOG_ERR("BookOrbit", "Shelf options refresh could not be shown");
     }
+    const BookOrbitBackStop stop(mappedInput, TouchHeaderBackButton::headerRect(renderer, mappedInput));
     if (page == Page::Collections) {
       BookOrbitCollections::Sources available;
       auto order = BookOrbitCollections::options(available, collectionOptions);
@@ -429,6 +432,7 @@ void BookOrbitSettingsActivity::fetchShelfOptions() {
     } else {
       fetched = BookOrbitHomeStore::refreshShelfOptions();
     }
+    cancelled = stop.stopped();
     SavedWifiConnect::disconnect();
   }
   {
@@ -436,7 +440,7 @@ void BookOrbitSettingsActivity::fetchShelfOptions() {
     if (page == Page::Home) hasShelfOptions = BookOrbitHomeStore::countShelfOptions(optionCollections, optionScopes);
     if (page == Page::Collections && !fetched) setSourcePage(SourcePage::Root);
     fetching = false;
-    fetchFailed = fetchOnline && !fetched;
+    fetchFailed = fetchOnline && !fetched && !cancelled;
   }
   failedAt = millis();
   requestUpdate();
@@ -578,7 +582,8 @@ void BookOrbitSettingsActivity::render(RenderLock&&) {
   uiReady = false;
   app.render();
   uiReady = true;
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+  const auto labels = mappedInput.mapLabels(fetching ? tr(STR_CANCEL) : tr(STR_BACK), fetching ? "" : tr(STR_SELECT),
+                                            fetching ? "" : tr(STR_DIR_UP), fetching ? "" : tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   if (fetching || fetchFailed) {
     GUI.drawPopup(renderer, fetching ? tr(STR_LOADING) : tr(STR_BOOKORBIT_CATALOG_ERROR));

@@ -19,8 +19,8 @@ class BookOrbitSyncReporter {
   // Clears the bar without a redraw: the next phase's status message must not be drawn
   // over a stale one.
   virtual void endPhase() = 0;
-  // A sleep sync was woken. A phase stops between two requests, where every file it
-  // touches is consistent, and the activity ends the sync once it returns.
+  // A sleep sync was woken, or Back stops a manual one. A phase stops between two requests,
+  // where every file it touches is consistent, and the activity ends the sync once it returns.
   virtual bool wakeRequested() const = 0;
 
  protected:

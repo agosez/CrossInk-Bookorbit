@@ -84,6 +84,8 @@ class BookOrbitHomeRefreshActivity final : public Activity, private BookOrbitCat
   void runRefresh();
   // Restarts to where the sync was started for.
   void land();
+  // Back during a step on Wi-Fi: what is done stays done, the next sync does the rest.
+  void cancel();
   // Repaints the scan's step: at once when the step changes, then at most every few seconds.
   static void onScanProgress(void* context, BookOrbitDeviceScan::Step step, size_t done, size_t total);
   static void onLibraryBook(void* context, size_t done, size_t total);

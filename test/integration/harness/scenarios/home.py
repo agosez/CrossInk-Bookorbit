@@ -5,6 +5,7 @@ Home refresh the sleep sync and BookOrbit Sync run with the book's."""
 from __future__ import annotations
 
 import json
+import re
 import struct
 import time
 import urllib.error
@@ -14,7 +15,7 @@ from pathlib import Path
 
 from formats import listings_by_key, write_progress_bin
 from kosync import partial_md5
-from server import FRESH_BOOK, load_seed, peer_device, server_with_failing_progress, sim_device, want_to_read_epubs
+from server import FRESH_BOOK, load_seed, peer_device, server_with_failing_progress, sim_device, unreachable_server, want_to_read_epubs
 from sim import (BOOKORBIT_NOT_IN_LIBRARY, BOOKORBIT_OUTCOME_FAILED, BOOKORBIT_OUTCOME_NOT_IN_LIBRARY, BOOKORBIT_SYNC_FAILED,
                  HOME_TILE_SYNC, LIBRARY, SIM_DEVICE_ID, SYNC_NOT_FOUND, UI_THEME_BOOKORBIT, SimFs,
                  file_transfer_portal, run_simulator, sd_card, sleep_sync, sync)
@@ -652,6 +653,33 @@ def scenario_home_tile_failure_keeps_home() -> None:
         assert "Home refresh over" not in output, "the Home was refreshed after a failed book sync"
         assert "sync scenario finished" in output, "the Home sync never reached its end marker"
         assert home_snapshot_header(fs) is None, "a failed tile sync wrote a Home snapshot"
+
+
+def scenario_home_tile_back_stops_sync() -> None:
+    """Back stops a tile sync that is still trying to reach its server, for the open book's
+    position or, without a book, for the Home's listings: no error screen follows, and the
+    Home snapshot stays as it was. Left alone, the sync gives up by itself after 10 s."""
+    manifest, _ = load_seed()
+
+    def tile_sync(book, script: str) -> str:
+        with sd_card(manifest) as fs, unreachable_server() as url:
+            fs.update_bookorbit(serverUrl=url)
+            fs.update_settings(uiTheme=UI_THEME_BOOKORBIT)
+            if book:
+                fs.open_book(book, progress=(4, 0, 1))
+            output = run_simulator(fs, input_script=HOME_TILE_SYNC, choice="none", timeout_s=25,
+                                   after_reboot_script=script)
+            assert home_snapshot_header(fs) is None, "a sync without a server wrote a Home snapshot"
+            return output
+
+    for book in (manifest["progress"][2], None):
+        output = tile_sync(book, "3000:BACK:120;7000:QUIT")
+        assert "Stopped while reaching the server" in output, f"Back did not stop the sync (book: {bool(book)})"
+        assert "not reached in" not in output, "the sync asked the server again after Back"
+
+    waits = [int(ms) for ms in re.findall(r"not reached in (\d+) ms", tile_sync(None, "15000:QUIT"))]
+    # macOS gives up on a local address before the firmware does.
+    assert len(waits) == 1 and 5000 < waits[0] < 12000, f"attempts to reach the server: {waits}"
 
 
 def open_unknown_copy(fs: SimFs, book: dict) -> None:

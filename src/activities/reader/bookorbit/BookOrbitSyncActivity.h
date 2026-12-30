@@ -113,6 +113,9 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncEngine
   bool touchOverrideActive = false;
 
   void onWifiSelectionComplete(bool success);
+  // Engine calls that use the network, which Back stops.
+  void runEngine();
+  void uploadLocal();
   // The screen an outcome of the engine leads to.
   void showOutcome(Outcome outcome);
 
@@ -123,8 +126,8 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncEngine
   void beginPhase(const char* status, size_t total) override;
   void reportProgress(size_t done, size_t total) override;
   void endPhase() override;
-  // Only the sleep sync is cancelled by a wake press (BookOrbitSleepSyncActivity).
-  bool wakeRequested() const override { return false; }
+  // Back, while an engine call blocks loop() (see BookOrbitBackStop).
+  bool wakeRequested() const override;
   void showStatus(const char* message) override;
   bool showStatusNow(const char* message) override;
   bool showUploadNow() override;
@@ -136,7 +139,7 @@ class BookOrbitSyncActivity final : public Activity, private BookOrbitSyncEngine
   // starts from this rect, never from metrics.headerHeight.
   Rect headerBandRect() const;
   void renderResult(const Rect& screen, const ThemeMetrics& metrics, int top);
-  void drawHints(const char* confirm = "", const char* up = "", const char* down = "");
+  void drawHints(const char* confirm = "", const char* up = "", const char* down = "", const char* back = nullptr);
   void handleResultInput(bool backRequested);
   void handleNoRemoteProgressInput(bool backRequested);
 

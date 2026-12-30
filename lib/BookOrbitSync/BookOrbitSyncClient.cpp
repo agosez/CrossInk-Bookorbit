@@ -34,6 +34,7 @@
 
 #include "BookOrbitCredentialStore.h"
 #include "BookOrbitJsonFilter.h"
+#include "BookOrbitServer.h"
 #include "StreamingJsonParser.h"
 
 // This file intentionally mirrors lib/KOReaderSync/KOReaderSyncClient.cpp rather than
@@ -403,6 +404,7 @@ using ReplySink = std::function<bool(const uint8_t* data, size_t len, size_t ann
 
 int sendBookOrbitRequest(const char* method, const std::string& url, const JsonBody* payload, const ReplySink& onBody) {
   s_lastBodyRefusal = BodyRefusal::None;
+  if (!BookOrbitServer::reachable(url)) return -1;
   const bool pooled = s_session != nullptr;
   freeink::SecureHttpClient oneShot;
   freeink::SecureHttpClient& http = pooled ? *s_session : oneShot;
@@ -427,11 +429,14 @@ int sendBookOrbitRequest(const char* method, const std::string& url, const JsonB
     http.addHeader("Content-Type", "application/json");
   }
   size_t received = 0;
-  int code = http.sendRequest(method, payload != nullptr ? payload->bytes() : nullptr,
-                              payload != nullptr ? payload->length() : 0, [&](const uint8_t* data, const size_t len) {
-                                received += len;
-                                return onBody(data, len, http.getContentLength());
-                              });
+  int code = http.sendRequest(
+      method, payload != nullptr ? payload->bytes() : nullptr, payload != nullptr ? payload->length() : 0,
+      [&](const uint8_t* data, const size_t len) {
+        received += len;
+        return onBody(data, len, http.getContentLength());
+      },
+      BookOrbitServer::stopRequested);
+  if (code < 0) BookOrbitServer::lost();
   const bool bodyRefused = s_lastBodyRefusal != BodyRefusal::None;
   if (bodyRefused) {
     LOG_ERR("BookOrbit", "Reply not read (HTTP %d): %s (%u bytes in, announced %u, heap: %u free, %u max alloc)", code,
@@ -536,6 +541,10 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::authenticate() {
   }
 
 #ifdef SIMULATOR
+  if (!BookOrbitServer::reachable(url)) {
+    lastTransportError = HTTPC_ERROR_CONNECTION_REFUSED;
+    return NETWORK_ERROR;
+  }
   HTTPClient http;
   std::unique_ptr<WiFiClientSecure> secureClient;
   WiFiClient plainClient;
@@ -599,6 +608,10 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::getProgress(const std::string& d
   }
 
 #ifdef SIMULATOR
+  if (!BookOrbitServer::reachable(url)) {
+    lastTransportError = HTTPC_ERROR_CONNECTION_REFUSED;
+    return NETWORK_ERROR;
+  }
   HTTPClient http;
   std::unique_ptr<WiFiClientSecure> secureClient;
   WiFiClient plainClient;

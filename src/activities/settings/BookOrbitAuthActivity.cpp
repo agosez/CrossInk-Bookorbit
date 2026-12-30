@@ -8,6 +8,7 @@
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "activities/network/BookOrbitBackStop.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
@@ -37,7 +38,12 @@ void BookOrbitAuthActivity::onWifiSelectionComplete(const bool success) {
 }
 
 void BookOrbitAuthActivity::performAuthentication() {
+  const BookOrbitBackStop stop(mappedInput, TouchHeaderBackButton::headerRect(renderer, mappedInput));
   const auto result = BookOrbitSyncClient::authenticate();
+  if (stop.stopped()) {
+    onGoHome();
+    return;
+  }
 
   {
     RenderLock lock(*this);
@@ -103,7 +109,7 @@ void BookOrbitAuthActivity::render(RenderLock&&) {
     renderer.drawCenteredText(UI_10_FONT_ID, top + height + 10, errorMessage.c_str());
   }
 
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
+  const auto labels = mappedInput.mapLabels(state == AUTHENTICATING ? tr(STR_CANCEL) : tr(STR_BACK), "", "", "");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   renderer.displayBuffer();
 }

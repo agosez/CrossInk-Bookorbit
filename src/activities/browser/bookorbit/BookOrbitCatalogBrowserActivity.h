@@ -189,7 +189,7 @@ class BookOrbitCatalogBrowserActivity final : public Activity, private BookOrbit
   // when allowNetwork; the show* ones try the cache first, then the server behind the
   // loading screen. All of them commit the navigation context only once the page loaded.
   bool loadRoot(bool allowNetwork);
-  void showRoot();
+  bool showRoot();
   // By value: callers pass a row's own section id, and the listing it opens replaces that row.
   void loadLocalBooks(std::string kind);
   void loadOnDeviceBooks();

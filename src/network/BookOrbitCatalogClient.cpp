@@ -18,6 +18,7 @@
 #include "BookOrbitHomeShelfSource.h"
 #include "BookOrbitHomeStore.h"
 #include "BookOrbitJsonFilter.h"
+#include "BookOrbitServer.h"
 #include "BookOrbitSyncClient.h"
 #include "DaysFromCivil.h"
 #include "activities/reader/ReadingStatsUtils.h"
@@ -74,6 +75,15 @@ std::vector<HttpDownloader::Header> authHeaders() {
   return headers;
 }
 
+// How long the server has to answer a listing or send a cover. A book's download keeps the
+// downloader's own, longer, wait.
+constexpr uint32_t ANSWER_TIMEOUT_MS = 30000;
+
+// After a failed request: one that got no HTTP status may have lost the server.
+void noteAnswer() {
+  if (HttpDownloader::lastHttpStatus <= 0) BookOrbitServer::lost();
+}
+
 // Minimal ArduinoJson input adapter over FsFile, which lacks Stream's readBytes().
 struct FileJsonReader {
   FsFile& file;
@@ -93,9 +103,16 @@ bool fetchJson(const std::string& url, const JsonDocument& filter, JsonDocument&
   constexpr char TMP_PATH[] = "/.crosspoint/bookorbit_catalog.json";
   BookOrbitCatalogClient::lastFetchBadResponse = false;
 
-  // Two attempts: TLS on the C3 runs with a few KB of headroom, so a fetch can fail
-  // on a transient allocation race; a fresh connection usually succeeds.
+  // Several attempts: TLS on the C3 runs with a few KB of headroom, so a fetch can fail
+  // on a transient allocation race; a fresh connection usually succeeds. Such a failure is
+  // quick: a server that kept the first attempt waiting is not asked again.
+  constexpr int MAX_ATTEMPTS = 3;
+  constexpr int MAX_ATTEMPTS_REFUSED = 2;
+  constexpr uint32_t RETRY_WITHIN_MS = 10000;
   HttpDownloader::DownloadOptions options;
+  options.maxAttempts = 1;
+  options.timeoutMs = ANSWER_TIMEOUT_MS;
+  options.shouldCancel = BookOrbitServer::stopRequested;
   // wolfSSL rather than mbedTLS: the latter needs more heap than this chip has to spare
   // while parsing a modern certificate chain, which is what makes catalog fetches fail with
   // MBEDTLS_ERR_X509_FATAL_ERROR against servers on Let's Encrypt's four-certificate path.
@@ -104,11 +121,21 @@ bool fetchJson(const std::string& url, const JsonDocument& filter, JsonDocument&
   const auto headers = authHeaders();
   options.headers = &headers;
   HttpDownloader::DownloadError err = HttpDownloader::HTTP_ERROR;
-  for (int attempt = 0; attempt < 2; attempt++) {
+  const uint32_t started = millis();
+  for (int attempt = 1;; attempt++) {
+    if (!BookOrbitServer::reachable(url)) {
+      HttpDownloader::lastHttpStatus = 0;
+      break;
+    }
     err = HttpDownloader::downloadToFile(url, TMP_PATH, nullptr, nullptr, "", "", options);
     if (err == HttpDownloader::OK) break;
-    LOG_ERR("BookOrbit", "Catalog fetch attempt %d failed (err=%d, http=%d)", attempt + 1, static_cast<int>(err),
+    noteAnswer();
+    LOG_ERR("BookOrbit", "Catalog fetch attempt %d failed (err=%d, http=%d)", attempt, static_cast<int>(err),
             HttpDownloader::lastHttpStatus);
+    if (err == HttpDownloader::ABORTED || millis() - started >= RETRY_WITHIN_MS ||
+        attempt == (HttpDownloader::lastHttpStatus >= 300 ? MAX_ATTEMPTS_REFUSED : MAX_ATTEMPTS)) {
+      break;
+    }
   }
   if (err != HttpDownloader::OK) {
     // The server was reachable but didn't serve this path: 404/405 = endpoint missing
@@ -523,8 +550,16 @@ HttpDownloader::DownloadError BookOrbitCatalogClient::downloadThumbnail(const in
   const auto headers = authHeaders();
   options.headers = &headers;
   options.transport = HttpDownloader::Transport::WOLFSSL;
-  if (shouldStop != nullptr) options.shouldCancel = shouldStop;
-  return HttpDownloader::downloadToFile(url, destPath, nullptr, nullptr, "", "", std::move(options));
+  options.maxAttempts = 2;
+  options.timeoutMs = ANSWER_TIMEOUT_MS;
+  options.shouldCancel = shouldStop != nullptr ? shouldStop : BookOrbitServer::stopRequested;
+  if (!BookOrbitServer::reachable(url)) {
+    HttpDownloader::lastHttpStatus = 0;
+    return HttpDownloader::HTTP_ERROR;
+  }
+  const auto result = HttpDownloader::downloadToFile(url, destPath, nullptr, nullptr, "", "", std::move(options));
+  if (result != HttpDownloader::OK) noteAnswer();
+  return result;
 }
 
 bool BookOrbitCatalogClient::fetchBooks(const BookOrbitBookQuery& query, const int page, BookOrbitBookPage& outPage) {
@@ -686,7 +721,14 @@ HttpDownloader::DownloadError BookOrbitCatalogClient::downloadFile(const int64_t
   // Same transport and trust as the JSON endpoints: this request carries the same
   // credentials, and mbedTLS cannot complete the handshake on this hardware.
   options.transport = HttpDownloader::Transport::WOLFSSL;
-  return HttpDownloader::downloadToFile(url, destPath, std::move(progress), cancelFlag, "", "", std::move(options));
+  if (!BookOrbitServer::reachable(url)) {
+    HttpDownloader::lastHttpStatus = 0;
+    return BookOrbitServer::stopRequested() ? HttpDownloader::ABORTED : HttpDownloader::HTTP_ERROR;
+  }
+  const auto result =
+      HttpDownloader::downloadToFile(url, destPath, std::move(progress), cancelFlag, "", "", std::move(options));
+  if (result != HttpDownloader::OK) noteAnswer();
+  return result;
 }
 
 bool BookOrbitCatalogClient::hasCollectionManifest(bool& supported) {
