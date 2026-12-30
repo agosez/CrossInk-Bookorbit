@@ -136,7 +136,9 @@ The other books on the card are left alone. Their positions follow the Smart syn
 
 ### Keeping collections on the card
 
-**Settings → System → BookOrbit Sync → Sync Collections** keeps the EPUBs of the collections and SmartScopes you choose on the card. Tick them under **Collection** and **SmartScope**: each change is kept at once. **Sync now** starts a sync, and **Back** stops one under way. The same sync can be bound to a button shortcut in **Settings → Controls** or added to the **Quick Actions**; it never runs by itself.
+**Settings → System → BookOrbit Sync → Sync Collections** keeps the EPUBs of the collections and SmartScopes you choose on the card. Tick them under **Collection** and **SmartScope**: each change is kept at once. **Sync now** starts a sync, and **Back** stops one under way. The same sync can be bound to a button shortcut in **Settings → Controls** or added to the **Quick Actions**.
+
+**Sync Automatically** is off by default. Turned on, every BookOrbit sync also syncs the collections, after the books and before the Home: **BookOrbit Sync**, the BookOrbit Home's tile and **Sync on Sleep**, with no book open too. A sync that downloads many books keeps the reader awake, on Wi-Fi, until they are all there: on the first one, prefer **Sync now** on a charger. When the open book fails to sync, the collections wait for the next sync. During **BookOrbit Sync**, **Back** stops the collections and ends the sync there; during **Sync on Sleep**, waking the reader does.
 
 Each sync downloads the books the card is missing and updates the copies whose file changed on the server, with their highlights, bookmarks and position carried over, then says how many it downloaded, removed and left for the next sync. A book that fails is named and does not hold up the others. Back stops the sync; what it already downloaded stays, and the next one goes on from there. While a book is in a chosen collection, deleting it from the card only lasts until the next sync.
 
@@ -155,9 +157,9 @@ Turn on **Settings → System → BookOrbit Sync → Sync on Sleep** and the dev
 
 - **Waking the device cancels the sync.** Press Power the way you would to wake it. The sync stops at its next step and the device wakes as usual. Whatever the sync had already sent is kept, and the rest follows on the next sync.
 - **Progress follows the Smart sync rules**, whatever **Sync Behavior** says, because nobody is there to answer the choice screen. When those rules cannot decide (the first sync of a book on this device, or both sides having moved), progress is left alone for your next manual sync. Highlights, bookmarks and reading sessions sync either way.
-- **It is skipped** when no book is open (unless **Books to Sync** is **All Books**), when no Wi-Fi network is saved, and when the battery is below 10% with no charger connected.
+- **It is skipped** when no book is open (unless **Books to Sync** is **All Books**, or **Sync Collections > Sync Automatically** is on), when no Wi-Fi network is saved, and when the battery is below 10% with no charger connected.
 
-Each sync keeps Wi-Fi on for a few seconds, and longer when no saved network answers, so the option is off by default.
+Each sync keeps Wi-Fi on for a few seconds, and longer when no saved network answers or when books are downloaded, so the option is off by default.
 
 ## Syncing highlights and bookmarks
 

@@ -14,12 +14,15 @@ using Sources = std::vector<BookOrbitHomeShelfSource>;
 struct Selection {
   Sources sources;
   bool deleteOnRemoval = false;
+  bool automatic = false;  // part of every BookOrbit sync, the sleep sync's included
 };
 enum class Load { Missing, Ready, Failed };
 bool configured();
 Load load(Selection& selection);
+// Whether a BookOrbit sync goes on to the collections (Sync Automatically).
+bool syncsAutomatically();
 // Without row indices, the picker still holds just the sources loaded from disk.
-bool save(const Sources& sources, bool deleteOnRemoval, const uint16_t* selectedRows, size_t count);
+bool save(const Sources& sources, bool deleteOnRemoval, bool automatic, const uint16_t* selectedRows, size_t count);
 std::unique_ptr<uint16_t[]> options(Sources& available, const Sources& selected);
 enum class Action { Checking, Transferring, Removing };
 struct BookPosition {

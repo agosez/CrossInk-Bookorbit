@@ -25,6 +25,9 @@ class BookOrbitSyncActivity;
  * minutes on a card full of new books: the screen names each step with its count, and ends
  * on what the scan did.
  *
+ * With Sync Automatically on, the collections chosen for the card follow the books
+ * (BookOrbitCollectionSyncActivity, as a child too), before the Home's refresh.
+ *
  * Before the other books are synced, the books in progress on another device and missing from
  * the card are offered for download one by one, or downloaded without asking when Books Read
  * Elsewhere says so (BookOrbitLibrarySync::offers()).
@@ -35,10 +38,10 @@ class BookOrbitHomeRefreshActivity final : public Activity, private BookOrbitCat
   enum class Landing : uint8_t { Home, Reader };
 
   // bookSync: the open book's sync, run first; null refreshes the Home alone. syncLibrary: the
-  // other books follow it.
+  // other books follow it. syncCollections: then the collections kept on the card.
   BookOrbitHomeRefreshActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                std::unique_ptr<BookOrbitSyncActivity> bookSync = nullptr,
-                               Landing landing = Landing::Home, bool syncLibrary = false);
+                               Landing landing = Landing::Home, bool syncLibrary = false, bool syncCollections = false);
   ~BookOrbitHomeRefreshActivity() override;
 
   void onEnter() override;
@@ -73,9 +76,11 @@ class BookOrbitHomeRefreshActivity final : public Activity, private BookOrbitCat
   void nextOffer();
   void runDownload();
   void finishLibrary();
-  // The steps after the open book's, and after the other books'.
+  void runCollections();
+  // The steps after the open book's, after the other books' and after the collections'.
   void afterBook();
   void afterLibrary();
+  void afterCollections();
   void runRefresh();
   // Restarts to where the sync was started for.
   void land();
@@ -94,6 +99,7 @@ class BookOrbitHomeRefreshActivity final : public Activity, private BookOrbitCat
   // Under the BookOrbit theme: the Home's refresh and the card scan.
   const bool withHome;
   std::unique_ptr<BookOrbitLibrarySync> library;
+  const bool syncCollections;
   bool bookSyncRan = false;
   bool libraryRan = false;
 
@@ -104,6 +110,7 @@ class BookOrbitHomeRefreshActivity final : public Activity, private BookOrbitCat
   bool libraryPending = false;
   bool downloadPending = false;
   bool librarySyncPending = false;
+  bool collectionsPending = false;
   bool refreshPending = false;
   unsigned long failedAt = 0;
   unsigned long summaryAt = 0;

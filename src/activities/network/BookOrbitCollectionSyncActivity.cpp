@@ -53,7 +53,8 @@ const char* resultText(const Result result) {
 void BookOrbitCollectionSyncActivity::onEnter() {
   Activity::onEnter();
   // The network boot's onEnter() can run inside setup(): Wi-Fi waits for the first loop().
-  startPending = true;
+  startPending = !insideSync;
+  syncPending = insideSync;
   requestUpdate();
 }
 
@@ -71,6 +72,13 @@ void BookOrbitCollectionSyncActivity::connect() {
 }
 
 void BookOrbitCollectionSyncActivity::land() {
+  if (insideSync) {
+    ActivityResult result;
+    result.isCancelled = cancelled;
+    setResult(std::move(result));
+    finish();
+    return;
+  }
   if (returnToReader) {
     silentRestartToReader();
   } else {
@@ -150,7 +158,7 @@ void BookOrbitCollectionSyncActivity::runSync() {
   sdFontSystem.releaseForNetwork(renderer);
   showStep(State::Syncing);
   const auto summary = BookOrbitCollections::run(*this);
-  SavedWifiConnect::disconnect();
+  if (!insideSync) SavedWifiConnect::disconnect();
 
   char line[96];
   snprintf(line, sizeof(line), tr(STR_COLLECTION_SYNC_RESULT_FORMAT), summary.downloaded, summary.removed,
@@ -165,6 +173,11 @@ void BookOrbitCollectionSyncActivity::runSync() {
   }
   LOG_INF("Collections", "%s %s", summaryLines[0].c_str(), summaryLines[1].c_str());
   LOG_INF("Collections", "Collection sync over (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  // With nothing to say, or no one waiting for it, the sync it is part of goes on.
+  if (insideSync && (upToDate || cancelled)) {
+    land();
+    return;
+  }
   showStep(State::Summary);
   shownAt = millis();
 }

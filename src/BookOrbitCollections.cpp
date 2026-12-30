@@ -664,6 +664,7 @@ Load load(Selection& selection) {
     return Load::Failed;
   if (!doc["deleteOnRemoval"].isUnbound() && !doc["deleteOnRemoval"].is<bool>()) return Load::Failed;
   selection.deleteOnRemoval = doc["deleteOnRemoval"] | false;
+  selection.automatic = doc["automatic"] | false;
   if (!reserveSources(selection.sources, doc["sources"].size())) return Load::Failed;
   for (JsonObjectConst row : doc["sources"].as<JsonArrayConst>()) {
     BookOrbitHomeShelfSource source;
@@ -673,12 +674,19 @@ Load load(Selection& selection) {
   return Load::Ready;
 }
 
-bool save(const Sources& sources, bool deleteOnRemoval, const uint16_t* selectedRows, size_t count) {
+bool syncsAutomatically() {
+  if (!configured()) return false;
+  Selection selection;
+  return load(selection) == Load::Ready && selection.automatic;
+}
+
+bool save(const Sources& sources, bool deleteOnRemoval, bool automatic, const uint16_t* selectedRows, size_t count) {
   const auto dir = directory();
   if (!Storage.exists(dir.c_str()) && !Storage.mkdir(dir.c_str())) return false;
   JsonDocument doc;
   identify(doc);
   doc["deleteOnRemoval"] = deleteOnRemoval;
+  doc["automatic"] = automatic;
   auto list = doc["sources"].to<JsonArray>();
   for (size_t i = 0; i < count; ++i) {
     const auto& source = sources[selectedRows ? selectedRows[i] : i];

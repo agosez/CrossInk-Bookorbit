@@ -78,6 +78,7 @@ class BookOrbitSettingsActivity final : public Activity {
   size_t selectedSourceCount = 0;
   size_t firstScope = 0;
   bool deleteOnRemoval = false;
+  bool syncAutomatically = false;
   size_t sourceOffset() const;
   void connectForOptions();
   void setSourcePage(SourcePage next);  // Caller holds RenderLock.

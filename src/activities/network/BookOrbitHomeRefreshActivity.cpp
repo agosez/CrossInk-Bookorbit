@@ -14,6 +14,7 @@
 #include "BookOrbitHomeSync.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "activities/network/BookOrbitCollectionSyncActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/reader/ReaderUtils.h"
 #include "activities/reader/bookorbit/BookOrbitLibrarySync.h"
@@ -34,11 +35,13 @@ constexpr int PROGRESS_BAR_HEIGHT = 16;
 
 BookOrbitHomeRefreshActivity::BookOrbitHomeRefreshActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                            std::unique_ptr<BookOrbitSyncActivity> bookSync,
-                                                           const Landing landing, const bool syncLibrary)
+                                                           const Landing landing, const bool syncLibrary,
+                                                           const bool syncCollections)
     : Activity("BookOrbitHomeRefresh", renderer, mappedInput),
       bookSync(std::move(bookSync)),
       landing(landing),
-      withHome(UITheme::hasBookOrbitHome()) {
+      withHome(UITheme::hasBookOrbitHome()),
+      syncCollections(syncCollections) {
   if (this->bookSync) this->bookSync->runInsideHomeSync();
   if (syncLibrary) {
     library = makeUniqueNoThrow<BookOrbitLibrarySync>(
@@ -111,6 +114,36 @@ void BookOrbitHomeRefreshActivity::afterBook() {
 }
 
 void BookOrbitHomeRefreshActivity::afterLibrary() {
+  if (syncCollections) {
+    state = State::SyncingBooks;
+    collectionsPending = true;
+    return;
+  }
+  afterCollections();
+}
+
+void BookOrbitHomeRefreshActivity::runCollections() {
+  auto sync = makeUniqueNoThrow<BookOrbitCollectionSyncActivity>(renderer, mappedInput, /*networkBoot=*/true,
+                                                                 /*returnToReader=*/false);
+  if (!sync) {
+    LOG_ERR("BookOrbit", "OOM: collection sync (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+    afterCollections();
+    return;
+  }
+  sync->runInsideSync();
+  startActivityForResult(std::move(sync), [this](const ActivityResult& result) {
+    // A failure was on its screen, and the Home can still be refreshed. Back stops the whole sync.
+    if (result.isCancelled) {
+      LOG_INF("BookOrbit", "Collection sync cancelled: the Home snapshot stays as it was");
+      SavedWifiConnect::disconnect();
+      land();
+      return;
+    }
+    afterCollections();
+  });
+}
+
+void BookOrbitHomeRefreshActivity::afterCollections() {
   if (withHome) {
     state = State::Refreshing;
     refreshPending = true;
@@ -254,7 +287,8 @@ void BookOrbitHomeRefreshActivity::runBookSync() {
 
 void BookOrbitHomeRefreshActivity::land() {
   // A scripted sync ends here, past the steps that follow the book's.
-  if (bookSyncRan || libraryRan) BookOrbitSyncSimHooks::endRunIfScripted(withHome ? "Home sync" : "Library sync");
+  if (bookSyncRan || libraryRan || syncCollections)
+    BookOrbitSyncSimHooks::endRunIfScripted(withHome ? "Home sync" : "Library sync");
   if (landing == Landing::Reader) {
     silentRestartToReader();
   } else {
@@ -362,6 +396,11 @@ void BookOrbitHomeRefreshActivity::loop() {
   if (librarySyncPending) {
     librarySyncPending = false;
     finishLibrary();
+    return;
+  }
+  if (collectionsPending) {
+    collectionsPending = false;
+    runCollections();
     return;
   }
   if (refreshPending) {

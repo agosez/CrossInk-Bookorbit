@@ -647,12 +647,13 @@ static std::unique_ptr<BookOrbitSyncActivity> makeBookOrbitBookSync(const std::s
 }
 
 // The manual sync that does more than the book, in its network boot: the book's, when there
-// is one, then the other books' when syncLibrary, then the BookOrbit Home's under its theme
-// (BookOrbitHomeRefreshActivity).
+// is one, then the other books' when syncLibrary, then the collections' when syncCollections,
+// then the BookOrbit Home's under its theme (BookOrbitHomeRefreshActivity).
 static bool startBookOrbitHomeSync(std::unique_ptr<BookOrbitSyncActivity> bookSync,
-                                   const BookOrbitHomeRefreshActivity::Landing landing, const bool syncLibrary) {
+                                   const BookOrbitHomeRefreshActivity::Landing landing, const bool syncLibrary,
+                                   const bool syncCollections) {
   auto homeSync = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager, std::move(bookSync),
-                                                                  landing, syncLibrary);
+                                                                  landing, syncLibrary, syncCollections);
   if (!homeSync) {
     LOG_ERR("MAIN", "OOM: BookOrbit Home sync after minimal boot (free=%u maxAlloc=%u)", ESP.getFreeHeap(),
             ESP.getMaxAllocHeap());
@@ -670,7 +671,8 @@ static bool startBookOrbitHomeSync(std::unique_ptr<BookOrbitSyncActivity> bookSy
 // Under the BookOrbit theme the sync does what the sleep sync and the Home tile do: the
 // book, then the Home and the card scan, on one connection, or the Home alone without a book.
 // With Books to Sync on All Books, the other books with changes follow the open one, under
-// any theme, and are synced without an open book too.
+// any theme, and are synced without an open book too. So are the collections kept on the card,
+// with their Sync Automatically setting.
 bool startGlobalBookOrbitSync(const bool networkBootReady, const uint32_t payload) {
   if (!BOOKORBIT_STORE.hasCredentials()) {
     if (networkBootReady) return false;
@@ -680,11 +682,12 @@ bool startGlobalBookOrbitSync(const bool networkBootReady, const uint32_t payloa
 
   const bool withHome = UITheme::hasBookOrbitHome();
   const bool allBooks = BOOKORBIT_STORE.getSyncAllBooks();
+  const bool collections = BookOrbitCollections::syncsAutomatically();
   const std::string epubPath = APP_STATE.openEpubPath;
   if (!isSyncableBook(epubPath)) {
     if (networkBootReady) return false;
-    if (withHome || allBooks) {
-      LOG_DBG("MAIN", "No syncable EPUB open, syncing %s", allBooks ? "the other books" : "the BookOrbit Home alone");
+    if (withHome || allBooks || collections) {
+      LOG_DBG("MAIN", "No syncable EPUB open, syncing what does not need one");
       silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH, BOOKORBIT_HOME_REFRESH_PAYLOAD_SYNC_BOOK);
       return true;
     }
@@ -708,15 +711,16 @@ bool startGlobalBookOrbitSync(const bool networkBootReady, const uint32_t payloa
     return true;
   }
   if (!syncActivity) return false;
-  if (withHome || allBooks) {
-    return startBookOrbitHomeSync(std::move(syncActivity), BookOrbitHomeRefreshActivity::Landing::Reader, allBooks);
+  if (withHome || allBooks || collections) {
+    return startBookOrbitHomeSync(std::move(syncActivity), BookOrbitHomeRefreshActivity::Landing::Reader, allBooks,
+                                  collections);
   }
   activityManager.replaceActivity(std::move(syncActivity));
   return true;
 }
 
 // NetworkBootTarget::BOOKORBIT_HOME_REFRESH. From the Home tile, or BookOrbit Sync without a
-// book, it syncs the open book first, then the other books when Books to Sync says so; for a
+// book, it syncs the open book first, then the other books and the collections as set; for a
 // Home edit it refreshes the Home alone.
 static bool startBookOrbitHomeRefresh(const uint32_t payload) {
   std::unique_ptr<BookOrbitSyncActivity> bookSync;
@@ -728,7 +732,8 @@ static bool startBookOrbitHomeRefresh(const uint32_t payload) {
     bookSync = makeBookOrbitBookSync(epubPath, 0, bookLoaded);
   }
   return startBookOrbitHomeSync(std::move(bookSync), BookOrbitHomeRefreshActivity::Landing::Home,
-                                syncing && BOOKORBIT_STORE.getSyncAllBooks());
+                                syncing && BOOKORBIT_STORE.getSyncAllBooks(),
+                                syncing && BookOrbitCollections::syncsAutomatically());
 }
 
 // The collection sync, live (a shortcut) or in its network boot. A shortcut replaces the stack
@@ -1727,8 +1732,11 @@ constexpr unsigned long SLEEP_SYNC_SHORT_WAKE_PRESS_MS = 20;
 static bool shouldSyncBookOrbitBeforeSleep() {
   if (sleepSyncBoot) return false;
   if (!BOOKORBIT_STORE.getSyncOnSleep() || !BOOKORBIT_STORE.hasCredentials()) return false;
-  // With Books to Sync on All Books, the other books are synced without an open book too.
-  if (!isSyncableBook(APP_STATE.openEpubPath) && !BOOKORBIT_STORE.getSyncAllBooks()) return false;
+  // Without an open book, all books and automatic collections still have something to sync.
+  if (!isSyncableBook(APP_STATE.openEpubPath) && !BOOKORBIT_STORE.getSyncAllBooks() &&
+      !BookOrbitCollections::syncsAutomatically()) {
+    return false;
+  }
   if (WIFI_STORE.getCredentialCount() == 0) return false;
   const uint16_t battery = powerManager.getBatteryPercentage();
   if (battery < SLEEP_SYNC_MIN_BATTERY_PERCENT && !gpio.isUsbConnected()) {
@@ -1797,18 +1805,19 @@ static bool startBookOrbitSleepSync(const uint32_t payload) {
   // From here a false return puts the device back to sleep without the sync.
   if (!BOOKORBIT_STORE.hasCredentials()) return false;
   const bool allBooks = BOOKORBIT_STORE.getSyncAllBooks();
+  const bool collections = BookOrbitCollections::syncsAutomatically();
   std::string epubPath = APP_STATE.openEpubPath;
   BookOrbitSyncBook book;
-  // A book that cannot be loaded leaves the other books to sync alone.
+  // A book that cannot be loaded leaves the others to sync alone.
   if (!isSyncableBook(epubPath) || !BookOrbitSyncLaunch::loadBook(epubPath, 0, book)) {
-    if (!allBooks) return false;
+    if (!allBooks && !collections) return false;
     epubPath.clear();
   }
   auto syncActivity = makeUniqueNoThrow<BookOrbitSleepSyncActivity>(
       renderer, mappedInputManager, epubPath,
       BookOrbitSyncEngine::LocalPosition{book.spineIndex, book.pageNumber, book.totalPagesInSpine,
                                          std::move(book.localProgress)},
-      allBooks);
+      allBooks, collections);
   if (!syncActivity) {
     LOG_ERR("MAIN", "OOM: BookOrbit sleep sync (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
     return false;
