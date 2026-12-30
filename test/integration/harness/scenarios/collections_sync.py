@@ -15,7 +15,7 @@ from formats import (read_bookmark_store, read_collection_members, read_download
                      write_bob_store, write_bookmark_store, write_download_index, write_progress_bin)
 from kosync import partial_md5, request_json
 from scenarios.home import home_snapshot_header
-from server import admin_book, load_seed, rewrite_book_file, server_rewriting_requests, sim_device
+from server import admin_book, load_seed, rewrite_book_file, server_rewriting_requests, sim_device, unreachable_server
 from sim import (HOME_TILE_SYNC, LIBRARY, SHORT_PWRBTN_BOOKORBIT_COLLECTIONS, SHORT_PWRBTN_BOOKORBIT_SYNC,
                  UI_THEME_BOOKORBIT, run_simulator, sd_card, sleep_sync, sync)
 
@@ -376,6 +376,35 @@ def scenario_collection_sync_automatic() -> None:
         card.choose(shelf, delete=False, automatic=True)
         assert f"{len(books)} downloaded, 0 removed, 0 deferred" in sleep_sync(card.fs)
         assert set(card.members()) == books
+
+
+def scenario_collection_sync_unreachable_server() -> None:
+    """Back stops a collection sync, and the picker's lists, still trying to reach a server that is
+    off. Left alone, the sync gives up by itself after 10 s, and the card keeps its books' record."""
+    manifest, _ = load_seed()
+    with sd_card(manifest) as fs, unreachable_server() as url:
+        fs.update_bookorbit(serverUrl=url)
+        fs.write_settings(uiTheme=UI_THEME_BOOKORBIT, shortPwrBtn=SHORT_PWRBTN_BOOKORBIT_COLLECTIONS)
+        card = CollectionCard(fs, url, manifest)
+
+        def stopped(script: str) -> str:
+            output = run_simulator(fs, SHORTCUT, choice="none", timeout_s=20, after_reboot_script=script)
+            assert "Stopped while reaching the server" in output, "Back did not stop the request"
+            assert "not reached in" not in output, "the server was asked again after Back"
+            return output
+
+        # Nothing chosen yet: the shortcut opens the picker, whose first row asks for the lists.
+        stopped("1700:CONFIRM:120;4000:BACK:120;7000:QUIT")
+
+        card.choose(manifest["collection"], delete=True)
+        output = stopped("3000:BACK:120;7000:QUIT")
+        assert RUN_OVER in output and "Sync failed" not in output, "a cancelled sync ended as a failure"
+
+        output = card.run(30)
+        waits = [int(ms) for ms in re.findall(r"not reached in (\d+) ms", output)]
+        # macOS gives up on a local address before the firmware does.
+        assert len(waits) == 1 and 5000 < waits[0] < 12000, f"attempts to reach the server: {waits}"
+        assert "Sync failed" in output and not card.snapshot.exists()
 
 
 def scenario_collection_sync_failures() -> None:
