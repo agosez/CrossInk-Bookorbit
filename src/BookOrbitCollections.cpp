@@ -463,8 +463,11 @@ struct Run {
     sourcesConfirmed = true;
     // Look up an absence against the server again before touching the EPUB. In
     // particular an offset-paged legacy listing may shift while it is being read.
+    // The manifest's cannot, and it has no lookup of one book in a SmartScope: listing the whole
+    // scope again for each departed book would cost more than the check is worth.
     const int64_t book = member.book;
     for (const auto& source : selection.sources) {
+      if (manifest && source.kind == Kind::SMART_SCOPE) continue;
       bool present = false;
       auto found = [](const BookOrbitBookDetail&, const BookOrbitCatalogFile&, void* ctx) {
         *static_cast<bool*>(ctx) = true;

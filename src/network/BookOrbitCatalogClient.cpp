@@ -744,8 +744,10 @@ bool BookOrbitCatalogClient::visitCollection(const BookOrbitHomeShelfSource& sou
     for (JsonObjectConst item : items) {
       BookOrbitBookDetail detail;
       detail.id = item["id"] | 0LL;
-      if (detail.id <= 0 || (onlyBook && detail.id != onlyBook) || (manifest && detail.id <= lastId)) return false;
+      if (detail.id <= 0 || (manifest && detail.id <= lastId)) return false;
       lastId = detail.id;
+      // BookOrbit ignores ids= next to a SmartScope and lists all of it.
+      if (onlyBook && detail.id != onlyBook) continue;
       BookOrbitCatalogFile file;
       if (manifest) {
         detail.title = item["title"] | "";
