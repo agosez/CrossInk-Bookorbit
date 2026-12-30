@@ -11,6 +11,7 @@
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "activities/network/BookOrbitBackStop.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
@@ -93,15 +94,7 @@ void BookOrbitCollectionSyncActivity::showStep(const State step) {
   }
 }
 
-bool BookOrbitCollectionSyncActivity::cancelRequested() {
-  if (!cancelled) {
-    mappedInput.update();
-    cancelled = mappedInput.isPressed(MappedInputManager::Button::Back) ||
-                mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-                TouchHeaderBackButton::wasTapped(mappedInput, renderer);
-  }
-  return cancelled;
-}
+bool BookOrbitCollectionSyncActivity::cancelRequested() { return BookOrbitServer::stopRequested(); }
 
 void BookOrbitCollectionSyncActivity::reportProgress(const size_t downloaded, const size_t total, const bool redraw) {
   if (!redraw) return;
@@ -157,7 +150,12 @@ void BookOrbitCollectionSyncActivity::collectionProgress(const char* source, con
 void BookOrbitCollectionSyncActivity::runSync() {
   sdFontSystem.releaseForNetwork(renderer);
   showStep(State::Syncing);
-  const auto summary = BookOrbitCollections::run(*this);
+  BookOrbitCollections::Summary summary;
+  {
+    const BookOrbitBackStop stop(mappedInput, TouchHeaderBackButton::headerRect(renderer, mappedInput));
+    summary = BookOrbitCollections::run(*this);
+    cancelled = stop.stopped();
+  }
   if (!insideSync) SavedWifiConnect::disconnect();
 
   char line[96];

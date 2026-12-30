@@ -8,7 +8,7 @@
 /**
  * The BookOrbit collection sync's screen: joins Wi-Fi, runs BookOrbitCollections::run() while
  * naming the collection and the book under way, then holds what the run did for a moment and
- * restarts to where it was asked for. Back stops it between two steps, a download included.
+ * restarts to where it was asked for. Back stops it, even while a request waits for the server.
  *
  * It runs in its own network boot (NetworkBootTarget::BOOKORBIT_COLLECTION_SYNC). A shortcut
  * replaces the activity stack with it before that restart (networkBoot false), so that an open
