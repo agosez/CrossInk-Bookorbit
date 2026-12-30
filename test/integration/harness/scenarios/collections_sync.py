@@ -12,9 +12,9 @@ from pathlib import Path
 
 from formats import (read_bookmark_store, read_collection_members, read_download_index, read_skipped_books,
                      write_bob_store, write_bookmark_store, write_download_index, write_progress_bin)
-from kosync import partial_md5
+from kosync import partial_md5, request_json
 from scenarios.home import home_snapshot_header
-from server import load_seed, rewrite_book_file, server_rewriting_requests, sim_device
+from server import admin_book, load_seed, rewrite_book_file, server_rewriting_requests, sim_device
 from sim import (HOME_TILE_SYNC, LIBRARY, SHORT_PWRBTN_BOOKORBIT_COLLECTIONS, SHORT_PWRBTN_BOOKORBIT_SYNC,
                  UI_THEME_BOOKORBIT, run_simulator, sd_card, sync)
 
@@ -62,7 +62,8 @@ class CollectionCard:
         (self.folder / "sources.json").write_text(json.dumps({
             "version": 1, "server": self.url, "user": self.manifest["kosync"]["username"],
             "deleteOnRemoval": delete,
-            "sources": [dict(kind="collections", id=str(s["id"]), name=s["name"]) for s in sources]}))
+            "sources": [dict(kind=s.get("kind", "collections"), id=str(s["id"]), name=s["name"])
+                        for s in sources]}))
 
     def run(self, timeout_s: int = 60) -> str:
         output = run_simulator(self.fs, SHORTCUT, choice="none", timeout_s=timeout_s, until=RUN_OVER)
@@ -85,6 +86,22 @@ def shelf_books(manifest: dict) -> list[int]:
     """The seeded collection's EPUBs, in the order a sync takes them: by id."""
     page = sim_device(manifest).catalog_page(size=50, format="epub", collectionId=manifest["collection"]["id"])
     return sorted(book["id"] for book in page["items"])
+
+
+@contextmanager
+def scope_of(manifest: dict, book_id: int):
+    """A SmartScope listing that one book, gone with the scenario."""
+    admin, _ = admin_book(manifest, seeded_file(manifest, book_id))
+    name = "Removal Scope"
+    # Through a collection: titles and authors are indexed too late after the seed.
+    shelf_id = admin.ensure_collection(name, "book", [book_id])
+    scope_id = admin.ensure_smart_scope(
+        name, "sparkles", [{"type": "rule", "field": "collection", "operator": "includesAny", "value": [name]}])
+    try:
+        yield {"kind": "smart-scopes", "id": scope_id, "name": name}
+    finally:
+        for path in (f"/smart-scopes/{scope_id}", f"/collections/{shelf_id}"):
+            request_json("DELETE", admin.api(path), admin._headers(), ok=(200, 204))
 
 
 def seeded_file(manifest: dict, book_id: int) -> dict:
@@ -224,8 +241,9 @@ def scenario_collection_sync_membership() -> None:
 
 def scenario_collection_sync_removal() -> None:
     """With Delete on Removal, a book that leaves the collections takes the copy the sync had
-    downloaded with it, on a server without the manifest too. The user's own copy, the open
-    book, a file put in its place and reading the server does not have all stay."""
+    downloaded with it, on a server without the manifest too, and with a SmartScope chosen: the
+    server cannot look one book up in it. The user's own copy, the open book, a file put in its
+    place and reading the server does not have all stay."""
     manifest, _ = load_seed()
     shelf, empty = manifest["collection"], manifest["empty_collection"]
     books = shelf_books(manifest)
@@ -237,7 +255,7 @@ def scenario_collection_sync_removal() -> None:
             return "/api/v1/koreader/plugin/absent-version"
         return None if refuse_bookmarks and "/plugin/bookmarks/exchange" in path else path
 
-    with collection_card(manifest, rewrite) as card:
+    with scope_of(manifest, own_id) as scope, collection_card(manifest, rewrite) as card:
         fs = card.fs
         own = fs.place(LIBRARY / seeded_file(manifest, own_id)["file"], "/Read/manual.epub")
         # As the Home's scan of the card records it.
@@ -261,13 +279,13 @@ def scenario_collection_sync_removal() -> None:
         write_bob_store(fs.bookmark_sync_store(unsent_hash), 0, [{
             "timestamp": epoch, "identityEpoch": epoch, "spine": 2, "pos": "/body/DocFragment[3]/body/p[1]/text().0"}])
 
-        card.choose(empty, delete=True)
+        card.choose(empty, scope, delete=True)
         legacy = True
         output = card.run()
         assert f"0 downloaded · {len(books) - 4} removed · 2 deferred Kept for reading" in output
         assert not paths[gone_id].exists()
         assert all(paths[book].exists() for book in (own_id, open_id, unsent_id, replaced_id))
-        assert set(card.members()) == {open_id, unsent_id}
+        assert set(card.members()) == {own_id, open_id, unsent_id}
         skipped = read_skipped_books(fs.crosspoint / "bookorbit_skipped.bin")
         assert gone_id in skipped and unsent_id not in skipped, skipped
 
@@ -288,6 +306,7 @@ def scenario_collection_sync_removal() -> None:
 
         fs.set_open_book(sd_paths[open_id])
         fs.update_settings(shortPwrBtn=SHORT_PWRBTN_BOOKORBIT_COLLECTIONS)
+        legacy = False
         marker = fs.read_sync_marker(unsent_hash)
         assert marker, "the book's sync left no marker"
         output = card.run()
@@ -326,7 +345,8 @@ def scenario_collection_sync_failures() -> None:
             if "cursor=" in path and not imported:
                 # The library changes between two pages of the listing, and its version with it.
                 imported = True
-                rewrite_book_file(manifest, seeded_file(manifest, books[0]))
+                # Not the first book: the other scenarios need its seeded file current.
+                rewrite_book_file(manifest, seeded_file(manifest, books[1]))
         return path
 
     with collection_card(manifest, rewrite) as card:
