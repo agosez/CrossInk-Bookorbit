@@ -86,7 +86,10 @@ void BookOrbitAuthActivity::onExit() {
 void BookOrbitAuthActivity::render(RenderLock&&) {
   renderer.clearScreen();
 
-  const auto pageHeight = renderer.getScreenHeight();
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  const Rect text{screen.x + metrics.contentSidePadding, screen.y, screen.width - metrics.contentSidePadding * 2,
+                  screen.height};
 
   // Nothing on this screen is a list, so the header carries the only way out
   // for a finger: the same back button the settings screens use.
@@ -97,16 +100,19 @@ void BookOrbitAuthActivity::render(RenderLock&&) {
     GUI.drawHeader(renderer, header, tr(STR_BOOKORBIT_AUTH));
   }
   const auto height = renderer.getLineHeight(UI_10_FONT_ID);
-  const auto top = (pageHeight - height) / 2;
+  const auto top = (renderer.getScreenHeight() - height) / 2;
+  const auto drawMessage = [&](const char* title, const char* message) {
+    const int titleHeight =
+        UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, top, title, 2, true, EpdFontFamily::BOLD);
+    UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, top + titleHeight + 10, message, 4);
+  };
 
   if (state == AUTHENTICATING) {
-    renderer.drawCenteredText(UI_10_FONT_ID, top, statusMessage.c_str());
+    UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, top, statusMessage.c_str(), 2);
   } else if (state == SUCCESS) {
-    renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_AUTH_SUCCESS), true, EpdFontFamily::BOLD);
-    renderer.drawCenteredText(UI_10_FONT_ID, top + height + 10, tr(STR_BOOKORBIT_SYNC_READY));
+    drawMessage(tr(STR_AUTH_SUCCESS), tr(STR_BOOKORBIT_SYNC_READY));
   } else if (state == FAILED) {
-    renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_AUTH_FAILED), true, EpdFontFamily::BOLD);
-    renderer.drawCenteredText(UI_10_FONT_ID, top + height + 10, errorMessage.c_str());
+    drawMessage(tr(STR_AUTH_FAILED), errorMessage.c_str());
   }
 
   const auto labels = mappedInput.mapLabels(state == AUTHENTICATING ? tr(STR_CANCEL) : tr(STR_BACK), "", "", "");

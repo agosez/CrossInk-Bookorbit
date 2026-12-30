@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <numeric>
 #include <string>
 
 #include "CrossPointSettings.h"
@@ -780,10 +781,13 @@ Rect BaseTheme::drawPopup(const GfxRenderer& renderer, const char* message, cons
   const int frameThickness = metrics.popupFrameThickness;
   const EpdFontFamily::Style popupFontFamily = metrics.popupTextBold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
   const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  const auto visible = renderer.truncatedText(
-      UI_12_FONT_ID, message, std::max(0, safe.width - 2 * (marginX + frameThickness)), popupFontFamily);
-  const int textWidth = renderer.getTextWidth(UI_12_FONT_ID, visible.c_str(), popupFontFamily);
-  const int textHeight = renderer.getLineHeight(UI_12_FONT_ID);
+  const auto lines = renderer.wrappedText(UI_12_FONT_ID, message,
+                                          std::max(0, safe.width - 2 * (marginX + frameThickness)), 2, popupFontFamily);
+  const int textWidth = std::accumulate(lines.begin(), lines.end(), 0, [&](const int width, const std::string& line) {
+    return std::max(width, renderer.getTextWidth(UI_12_FONT_ID, line.c_str(), popupFontFamily));
+  });
+  const int lineHeight = renderer.getLineHeight(UI_12_FONT_ID);
+  const int textHeight = lineHeight * std::max(1, static_cast<int>(lines.size()));
   const int w = textWidth + marginX * 2;
   const int h = textHeight + marginY * 2;
   const int x = safe.x + (safe.width - w) / 2;
@@ -816,9 +820,12 @@ Rect BaseTheme::drawPopup(const GfxRenderer& renderer, const char* message, cons
     renderer.fillRect(x, y, w, h, false);
   }
 
-  const int textX = x + (w - textWidth) / 2;
-  const int textY = y + marginY + metrics.popupTextBaselineOffsetY;
-  renderer.drawText(UI_12_FONT_ID, textX, textY, visible.c_str(), metrics.popupTextInverted, popupFontFamily);
+  int textY = y + marginY + metrics.popupTextBaselineOffsetY;
+  for (const auto& line : lines) {
+    const int textX = x + (w - renderer.getTextWidth(UI_12_FONT_ID, line.c_str(), popupFontFamily)) / 2;
+    renderer.drawText(UI_12_FONT_ID, textX, textY, line.c_str(), metrics.popupTextInverted, popupFontFamily);
+    textY += lineHeight;
+  }
   renderer.displayBuffer();
   if (backdrop) {
     renderer.copyBufferToRegion(backupX, backupY, backupW, backupH, backdrop.get(),
