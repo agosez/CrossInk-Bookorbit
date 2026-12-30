@@ -6,6 +6,7 @@
 
 #include <utility>
 
+#include "BookOrbitCollections.h"
 #include "BookOrbitCredentialStore.h"
 #include "BookOrbitDeviceScan.h"
 #include "BookOrbitHomeSync.h"
@@ -18,8 +19,10 @@
 
 namespace {
 // A download behind the sleep screen: nothing drawn, and the wake press cancels it.
-class QuietDownload final : public BookOrbitCatalogDownload::Reporter {
+class QuietDownload final : public BookOrbitCollections::Reporter {
  public:
+  void collectionProgress(const char*, size_t, size_t, BookOrbitCollections::Action, const char*,
+                          BookOrbitCollections::BookPosition) override {}
   void releaseForTransfer() override {}
   void reportProgress(size_t, size_t, bool) override {}
   bool cancelRequested() override { return sleepSyncWakeRequested(); }
@@ -28,8 +31,9 @@ class QuietDownload final : public BookOrbitCatalogDownload::Reporter {
 
 BookOrbitSleepSyncActivity::BookOrbitSleepSyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                        const std::string& epubPath,
-                                                       BookOrbitSyncEngine::LocalPosition local, const bool syncLibrary)
-    : Activity("BookOrbitSleepSync", renderer, mappedInput) {
+                                                       BookOrbitSyncEngine::LocalPosition local, const bool syncLibrary,
+                                                       const bool syncCollections)
+    : Activity("BookOrbitSleepSync", renderer, mappedInput), syncCollections(syncCollections) {
   BookOrbitSyncEngine::Host& host = *this;  // a private base, out of reach of emplace()
   if (!epubPath.empty()) engine.emplace(renderer, host, epubPath, std::move(local), /*unattended=*/true);
   if (syncLibrary) library.emplace(renderer, &sleepSyncWakeRequested, BookOrbitLibrarySync::Progress{});
@@ -80,6 +84,17 @@ void BookOrbitSleepSyncActivity::loop() {
         }
       }
       if (!library->run()) wake();
+    }
+    if (syncCollections && outcome != Outcome::Failed) {
+      // Done with them: the downloads and their TLS session get their heap.
+      engine.reset();
+      library.reset();
+      QuietDownload reporter;
+      const BookOrbitCollections::Summary summary = BookOrbitCollections::run(reporter);
+      LOG_INF("Collections", "%u downloaded, %u removed, %u deferred (result=%d, free=%u maxAlloc=%u)",
+              summary.downloaded, summary.removed, summary.deferred, static_cast<int>(summary.result),
+              ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+      if (summary.result == BookOrbitCollections::Result::Cancelled || wakeRequested()) wake();
     }
   } else if (wakeRequested()) {
     wake();

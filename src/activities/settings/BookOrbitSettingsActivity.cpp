@@ -49,9 +49,10 @@ constexpr int SYNC_SCOPE_ROW = 8;
 constexpr int READ_ELSEWHERE_ROW = 9;
 constexpr int COLLECTIONS_ROW = 10;
 constexpr int HOME_ROW = 11;
-enum class PickerRow { Collections, SmartScopes, DeleteOnRemoval, SyncNow };
+enum class PickerRow { Collections, SmartScopes, DeleteOnRemoval, Automatic, SyncNow };
 constexpr StrId pickerNames[] = {StrId::STR_HOME_COLLECTION, StrId::STR_HOME_SMART_SCOPE,
-                                 StrId::STR_COLLECTION_DELETE_ON_REMOVAL, StrId::STR_HOME_SYNC_NOW};
+                                 StrId::STR_COLLECTION_DELETE_ON_REMOVAL, StrId::STR_COLLECTION_SYNC_AUTOMATICALLY,
+                                 StrId::STR_HOME_SYNC_NOW};
 // The Home page: the refresh of the lists Customize picks shelves from.
 constexpr int HOME_ITEMS = 1;
 constexpr int REFRESH_ROW = 0;
@@ -132,6 +133,7 @@ void BookOrbitSettingsActivity::onEnter() {
     collectionOptions = std::move(saved.sources);
     selectedSourceCount = collectionOptions.size();
     deleteOnRemoval = saved.deleteOnRemoval;
+    syncAutomatically = saved.automatic;
     pickerReady = loaded != BookOrbitCollections::Load::Failed;
     if (!pickerReady) {
       LOG_ERR("BookOrbit", "Cannot read saved collection settings");
@@ -344,15 +346,15 @@ void BookOrbitSettingsActivity::selectCollectionRow() {
         requestUpdate();
         break;
       }
-      case PickerRow::DeleteOnRemoval: {
-        {
+      case PickerRow::DeleteOnRemoval:
+      case PickerRow::Automatic: {
+        bool& setting = row == PickerRow::Automatic ? syncAutomatically : deleteOnRemoval;
+        const auto toggle = [this, &setting] {
           RenderLock lock(*this);
-          deleteOnRemoval = !deleteOnRemoval;
-        }
-        if (!saveCollections()) {
-          RenderLock lock(*this);
-          deleteOnRemoval = !deleteOnRemoval;
-        }
+          setting = !setting;
+        };
+        toggle();
+        if (!saveCollections()) toggle();
         requestUpdate();
         break;
       }
@@ -387,7 +389,8 @@ void BookOrbitSettingsActivity::toggleSource() {
 }
 
 bool BookOrbitSettingsActivity::saveCollections() {
-  if (BookOrbitCollections::save(collectionOptions, deleteOnRemoval, selectedRows.get(), selectedSourceCount)) {
+  if (BookOrbitCollections::save(collectionOptions, deleteOnRemoval, syncAutomatically, selectedRows.get(),
+                                 selectedSourceCount)) {
     return true;
   }
   LOG_ERR("BookOrbit", "Cannot save the collection settings");
@@ -487,6 +490,8 @@ void BookOrbitSettingsActivity::buildListScreen(UiApp::ScreenType& screen) {
         item.label = I18N.get(pickerNames[index]);
         if (static_cast<PickerRow>(index) == PickerRow::DeleteOnRemoval)
           item.value = self.deleteOnRemoval ? tr(STR_ON) : tr(STR_OFF);
+        if (static_cast<PickerRow>(index) == PickerRow::Automatic)
+          item.value = self.syncAutomatically ? tr(STR_ON) : tr(STR_OFF);
         return;
       }
       const auto row = self.sourceOffset() + index;

@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import struct
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from kosync import partial_md5, request_json
 from scenarios.home import home_snapshot_header
 from server import admin_book, load_seed, rewrite_book_file, server_rewriting_requests, sim_device
 from sim import (HOME_TILE_SYNC, LIBRARY, SHORT_PWRBTN_BOOKORBIT_COLLECTIONS, SHORT_PWRBTN_BOOKORBIT_SYNC,
-                 UI_THEME_BOOKORBIT, run_simulator, sd_card, sync)
+                 UI_THEME_BOOKORBIT, run_simulator, sd_card, sleep_sync, sync)
 
 
 def scenario_collection_picker_lazy_load() -> None:
@@ -55,11 +56,12 @@ def scenario_collection_picker_keeps_each_change() -> None:
         saved = json.loads(choices.read_text())
         assert len(saved["sources"]) == 1 and not saved["deleteOnRemoval"], saved
         choices.unlink()  # or the shortcut would sync instead of opening the picker
-        # The same, then Delete on Removal, and straight out.
+        # The same, then Delete on Removal and Sync Automatically, and straight out.
         run_simulator(card.fs, SHORTCUT, choice="none", timeout_s=15,
-                      after_reboot_script=tick + "5400:DOWN:120;6000:DOWN:120;6600:CONFIRM:120;7300:QUIT")
+                      after_reboot_script=tick + "5400:DOWN:120;6000:DOWN:120;6600:CONFIRM:120;"
+                                                 "7200:DOWN:120;7800:CONFIRM:120;8500:QUIT")
         saved = json.loads(choices.read_text())
-        assert len(saved["sources"]) == 1 and saved["deleteOnRemoval"], saved
+        assert len(saved["sources"]) == 1 and saved["deleteOnRemoval"] and saved["automatic"], saved
 
 
 SHORTCUT = "3000:POWER:120"
@@ -76,11 +78,11 @@ class CollectionCard:
         self.folder = fs.crosspoint / ("collections_" + hashlib.md5(f"{url}\n{user}".encode()).hexdigest())
         self.snapshot = self.folder / "members.bin"
 
-    def choose(self, *sources: dict, delete: bool) -> None:
+    def choose(self, *sources: dict, delete: bool, automatic: bool = False) -> None:
         self.folder.mkdir(exist_ok=True)
         (self.folder / "sources.json").write_text(json.dumps({
             "version": 1, "server": self.url, "user": self.manifest["kosync"]["username"],
-            "deleteOnRemoval": delete,
+            "deleteOnRemoval": delete, "automatic": automatic,
             "sources": [dict(kind=s.get("kind", "collections"), id=str(s["id"]), name=s["name"])
                         for s in sources]}))
 
@@ -333,6 +335,47 @@ def scenario_collection_sync_removal() -> None:
         output = card.run()
         assert "0 downloaded · 1 removed · 1 deferred" in output
         assert not paths[unsent_id].exists() and bookmarks.exists(), "its bookmarks outlive the book"
+
+
+def scenario_collection_sync_automatic() -> None:
+    """With Sync Automatically, BookOrbit Sync goes on from the open book to the collections, then
+    to the Home, and Back stops it there; Sync on Sleep does the collections without an open book
+    or the BookOrbit Home too. Without the setting, a sync leaves them alone."""
+    manifest, _ = load_seed()
+    shelf, books = manifest["collection"], set(shelf_books(manifest))
+    pause = 0
+
+    def rewrite(path):
+        if "/plugin/catalog/files/" in path:
+            time.sleep(pause)
+        return path
+
+    with collection_card(manifest, rewrite) as card:
+        fs = card.fs
+        fs.write_settings(uiTheme=UI_THEME_BOOKORBIT, shortPwrBtn=SHORT_PWRBTN_BOOKORBIT_SYNC)
+        fs.open_book(manifest["progress"][2], progress=(4, 0, 1))
+        card.choose(shelf, delete=False)
+        output = sync(fs, "none")
+        assert "Home refresh over (ok=1" in output and "Collections" not in output, "an unasked collection sync"
+        assert not card.snapshot.exists()
+
+        card.choose(shelf, delete=False, automatic=True)
+        pause = 1.5
+        output = run_simulator(fs, SHORTCUT, choice="none", timeout_s=60, after_reboot_script="4000:BACK:400")
+        assert "Collection sync cancelled" in output and "Home refresh over" not in output, "Back did not stop the sync"
+        assert set(card.members()) < books, "every book came down despite Back"
+
+        pause = 0
+        output = sync(fs, "none")
+        steps = [output.find(step) for step in ("Book sync over", RUN_OVER, "Home refresh over (ok=1")]
+        assert -1 not in steps and steps == sorted(steps), steps
+        assert set(card.members()) == books
+
+    with collection_card(manifest, rewrite) as card:
+        card.fs.enable_sync_on_sleep()
+        card.choose(shelf, delete=False, automatic=True)
+        assert f"{len(books)} downloaded, 0 removed, 0 deferred" in sleep_sync(card.fs)
+        assert set(card.members()) == books
 
 
 def scenario_collection_sync_failures() -> None:
