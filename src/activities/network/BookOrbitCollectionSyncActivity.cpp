@@ -233,6 +233,10 @@ void BookOrbitCollectionSyncActivity::render(RenderLock&&) {
         GUI.drawProgressBar(renderer, Rect{screen.x + (screen.width - barWidth) / 2, y, barWidth, PROGRESS_BAR_HEIGHT},
                             transferDone, transferTotal);
       }
+      if (!mappedInput.hasTouchHardware()) {
+        const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "");
+        GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+      }
       break;
     }
   }

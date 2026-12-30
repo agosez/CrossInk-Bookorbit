@@ -43,6 +43,25 @@ def scenario_collection_picker_lazy_load() -> None:
             assert output.count("Entering activity: WifiSelection") == 1
 
 
+def scenario_collection_picker_keeps_each_change() -> None:
+    """No row saves the choices: each is on the card as soon as it is made, and Back only leaves."""
+    manifest, _ = load_seed()
+    with collection_card(manifest, lambda path: path) as card:
+        choices = card.folder / "sources.json"
+        assert not choices.exists(), "the card starts with a choice"
+        # Into the collections, tick the first, back to the root.
+        tick = "1700:CONFIRM:120;4000:CONFIRM:120;4700:BACK:120;"
+        run_simulator(card.fs, SHORTCUT, choice="none", timeout_s=13, after_reboot_script=tick + "5400:QUIT")
+        saved = json.loads(choices.read_text())
+        assert len(saved["sources"]) == 1 and not saved["deleteOnRemoval"], saved
+        choices.unlink()  # or the shortcut would sync instead of opening the picker
+        # The same, then Delete on Removal, and straight out.
+        run_simulator(card.fs, SHORTCUT, choice="none", timeout_s=15,
+                      after_reboot_script=tick + "5400:DOWN:120;6000:DOWN:120;6600:CONFIRM:120;7300:QUIT")
+        saved = json.loads(choices.read_text())
+        assert len(saved["sources"]) == 1 and saved["deleteOnRemoval"], saved
+
+
 SHORTCUT = "3000:POWER:120"
 # Logged once the run has written everything it had to.
 RUN_OVER = "Collection sync over"
@@ -149,16 +168,18 @@ def scenario_collection_sync_membership() -> None:
         def run(timeout=60, script=None, action=SHORTCUT, until=RUN_OVER):
             return run_simulator(fs, action, choice="none", timeout_s=timeout, after_reboot_script=script, until=until)
 
-        # The root stays offline, and Back discards the deletion toggle.
+        # The root stays offline, and keeps the deletion toggle without a server to ask.
         output = run(12, script="3500:DOWN:120;4100:DOWN:120;4700:CONFIRM:120;5300:BACK:120", until=None)
         assert "Entering activity: BookOrbitSettings" in output and "Entering activity: WifiSelection" not in output
-        assert not requested_lists and not list(fs.crosspoint.glob("collections_*/sources.json"))
+        selection, = fs.crosspoint.glob("collections_*/sources.json")
+        saved = json.loads(selection.read_text())
+        assert not requested_lists and not saved["sources"] and saved["deleteOnRemoval"], saved
+        selection.unlink()
 
-        # Select an entry in each group, turn deletion on, then save.
-        events = ("CONFIRM", "CONFIRM", "BACK", "DOWN", "CONFIRM", "CONFIRM", "BACK", "DOWN", "CONFIRM", "DOWN", "CONFIRM")
+        # Select an entry in each group, then turn deletion on: no row saves, each choice is kept as it is made.
+        events = ("CONFIRM", "CONFIRM", "BACK", "DOWN", "CONFIRM", "CONFIRM", "BACK", "DOWN", "CONFIRM")
         run(18, ";".join(f"{3500 + 600 * i}:{event}:120" for i, event in enumerate(events)), until=None)
         assert requested_lists == ["collections", "smart-scopes"], requested_lists
-        selection, = fs.crosspoint.glob("collections_*/sources.json")
         snapshot = selection.with_name("members.bin")
         saved = json.loads(selection.read_text())
         assert [source["kind"] for source in saved["sources"]] == ["collections", "smart-scopes"]

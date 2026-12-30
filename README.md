@@ -136,7 +136,7 @@ The other books on the card are left alone. Their positions follow the Smart syn
 
 ### Keeping collections on the card
 
-**Settings → System → BookOrbit Sync → BookOrbit: Sync Collections** keeps the EPUBs of the collections and SmartScopes you choose on the card. Tick them under **Collection** and **SmartScope**, then **Save**, or **Sync now** to start at once. The same sync can be bound to a button shortcut in **Settings → Controls** or added to the **Quick Actions**; it never runs by itself.
+**Settings → System → BookOrbit Sync → Sync Collections** keeps the EPUBs of the collections and SmartScopes you choose on the card. Tick them under **Collection** and **SmartScope**: each change is kept at once. **Sync now** starts a sync, and **Back** stops one under way. The same sync can be bound to a button shortcut in **Settings → Controls** or added to the **Quick Actions**; it never runs by itself.
 
 Each sync downloads the books the card is missing and updates the copies whose file changed on the server, with their highlights, bookmarks and position carried over, then says how many it downloaded, removed and left for the next sync. A book that fails is named and does not hold up the others. Back stops the sync; what it already downloaded stays, and the next one goes on from there. While a book is in a chosen collection, deleting it from the card only lasts until the next sync.
 

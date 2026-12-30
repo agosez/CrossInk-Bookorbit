@@ -1261,7 +1261,7 @@ STR_SYNC_LOCAL_POSITION_UNAVAILABLE: "Kitabın saxlanmış mövqeyi oxunmadı. K
 STR_SYNC_REMOTE_POSITION_UNAVAILABLE: "Bu EPUB-da sinxronlaşdırılmış mövqe tapılmadı. Hər iki cihazda eyni nəşrin olduğunu yoxlayın."
 STR_SYNC_SD_ERROR: "SD kartdakı sinxronlaşdırma məlumatlarına giriş mümkün olmadı. Kartı yoxlayıb yenidən cəhd edin."
 STR_SYNC_COULD_NOT_START: "Sinxronlaşdırma ekranı hazırlanmadı. Yenidən cəhd edin."
-STR_BOOKORBIT_SYNC_COLLECTIONS: "BookOrbit: Kolleksiyaları sinxronlaşdır"
+STR_BOOKORBIT_SYNC_COLLECTIONS: "Kolleksiyaları sinxronlaşdır"
 STR_COLLECTION_SYNC_RESULT_FORMAT: "%u endirildi · %u silindi · %u təxirə salındı"
 STR_COLLECTION_SYNC_PROTECTED: "Oxumaq və ya sinxronlaşdırmaq üçün saxlanıldı"
 STR_COLLECTION_DELETE_ON_REMOVAL: "Çıxarılanda kitabı sil"

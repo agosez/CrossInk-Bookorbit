@@ -1260,7 +1260,7 @@ STR_SYNC_LOCAL_POSITION_UNAVAILABLE: "Shranjenega položaja knjige ni bilo mogo�
 STR_SYNC_REMOTE_POSITION_UNAVAILABLE: "Sinhronizirani položaj v tem EPUB-u ni bil najden. Preveri, ali imata obe napravi isto izdajo."
 STR_SYNC_SD_ERROR: "Dostop do podatkov sinhronizacije na kartici SD ni mogoč. Preveri kartico in poskusi znova."
 STR_SYNC_COULD_NOT_START: "Zaslona za sinhronizacijo ni bilo mogoče pripraviti. Poskusi znova."
-STR_BOOKORBIT_SYNC_COLLECTIONS: "BookOrbit: Sinhroniziraj zbirke"
+STR_BOOKORBIT_SYNC_COLLECTIONS: "Sinhroniziraj zbirke"
 STR_COLLECTION_SYNC_RESULT_FORMAT: "Preneseno %u · odstranjeno %u · odloženo %u"
 STR_COLLECTION_SYNC_PROTECTED: "Ohranjeno za branje ali sinhronizacijo"
 STR_COLLECTION_DELETE_ON_REMOVAL: "Izbriši ob odstranitvi"

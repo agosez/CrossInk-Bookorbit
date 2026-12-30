@@ -1260,7 +1260,7 @@ STR_SYNC_LOCAL_POSITION_UNAVAILABLE: "Uloženú pozíciu knihy sa nepodarilo na�
 STR_SYNC_REMOTE_POSITION_UNAVAILABLE: "Synchronizovaná pozícia v tomto EPUB sa nenašla. Overte, či obe zariadenia majú rovnaké vydanie."
 STR_SYNC_SD_ERROR: "Nepodarilo sa pristúpiť k údajom synchronizácie na SD karte. Skontrolujte kartu a skúste znova."
 STR_SYNC_COULD_NOT_START: "Obrazovku synchronizácie sa nepodarilo pripraviť. Skúste znova."
-STR_BOOKORBIT_SYNC_COLLECTIONS: "BookOrbit: Synchronizovať zbierky"
+STR_BOOKORBIT_SYNC_COLLECTIONS: "Synchronizovať zbierky"
 STR_COLLECTION_SYNC_RESULT_FORMAT: "Stiahnuté %u · odstránené %u · odložené %u"
 STR_COLLECTION_SYNC_PROTECTED: "Ponechané na čítanie alebo synchronizáciu"
 STR_COLLECTION_DELETE_ON_REMOVAL: "Vymazať pri odobratí"
