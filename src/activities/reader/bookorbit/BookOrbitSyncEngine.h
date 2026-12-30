@@ -57,7 +57,7 @@ class BookOrbitSyncEngine {
     Applied,  // the server's position, saved for the reader
     Uploaded,
     Postponed,  // unattended: the choice waits for the next manual sync
-    Woken,      // unattended: a wake press ended the sync between two steps
+    Woken,      // a wake press, or Back on the manual sync, ended it between two steps
     // The server's library has no file with this book's hash, so it refused the position:
     // failure() says so. Unlike Failed, no later sync can do better, so what follows the
     // book's sync (the BookOrbit Home's refresh) goes on.

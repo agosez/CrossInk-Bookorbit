@@ -180,6 +180,7 @@ BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::fetchProgress() {
 
   if (result != BookOrbitSyncClient::OK) {
     session.reset();
+    if (woken()) return Outcome::Woken;  // stopped while the request waited
     return failed(BookOrbitSyncClient::errorString(result));
   }
 
@@ -445,6 +446,7 @@ BookOrbitSyncEngine::Outcome BookOrbitSyncEngine::uploadLocal() {
   if (result != BookOrbitSyncClient::OK) {
     LOG_ERR("BookOrbit", "Progress upload failed (result=%d, http=%d)", static_cast<int>(result),
             BookOrbitSyncClient::lastHttpCode);
+    if (woken()) return Outcome::Woken;
     return failed(BookOrbitSyncClient::errorString(result));
   }
 

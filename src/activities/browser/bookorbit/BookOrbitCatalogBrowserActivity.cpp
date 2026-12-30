@@ -28,6 +28,7 @@
 #include "SilentRestart.h"
 #include "activities/home/BookActions.h"
 #include "activities/home/FileBrowserActionActivity.h"
+#include "activities/network/BookOrbitBackStop.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
@@ -225,7 +226,7 @@ void BookOrbitCatalogBrowserActivity::onWifiSelectionComplete(const bool connect
     downloadBook(link.bookId, link.title, link.replacePath, /*openExisting=*/link.replacePath.empty());
     return;
   }
-  showRoot();
+  if (!showRoot()) return;
   // A linked section opens over the root, which Back returns to.
   if (!entryLink.sectionId.empty()) {
     const BookOrbitCatalogLink link = std::move(entryLink);
@@ -267,6 +268,12 @@ void BookOrbitCatalogBrowserActivity::showLoadingBeforeFetch() {
 }
 
 void BookOrbitCatalogBrowserActivity::showFetchError() {
+  if (BookOrbitServer::stopRequested()) {
+    // Back while it loaded leads where Back leads from the error it would have been.
+    LOG_INF("BookOrbit", "Catalog loading cancelled");
+    handleErrorBack();
+    return;
+  }
   state = BrowserState::ERROR;
   errorMessage = BookOrbitCatalogClient::lastFetchBadResponse ? tr(STR_BOOKORBIT_CATALOG_BAD_RESPONSE)
                                                               : tr(STR_BOOKORBIT_CATALOG_ERROR);
@@ -336,11 +343,11 @@ bool BookOrbitCatalogBrowserActivity::loadRoot(const bool allowNetwork) {
   return true;
 }
 
-void BookOrbitCatalogBrowserActivity::showRoot() {
-  if (!loadRoot(/*allowNetwork=*/false)) {
-    showLoadingBeforeFetch();
-    loadRoot(/*allowNetwork=*/true);
-  }
+bool BookOrbitCatalogBrowserActivity::showRoot() {
+  if (loadRoot(/*allowNetwork=*/false)) return true;
+  showLoadingBeforeFetch();
+  const BookOrbitBackStop stop(mappedInput, TouchHeaderBackButton::compactHeaderRect(renderer));
+  return loadRoot(/*allowNetwork=*/true);
 }
 
 void BookOrbitCatalogBrowserActivity::loadLocalBooks(const std::string kind) {
@@ -477,6 +484,7 @@ bool BookOrbitCatalogBrowserActivity::showFacetPage(const std::string& sectionId
   if (loadFacetEntries(sectionId, title, page, load, /*allowNetwork=*/false)) return true;
   if (!allowNetwork) return false;
   showLoadingBeforeFetch();
+  const BookOrbitBackStop stop(mappedInput, TouchHeaderBackButton::compactHeaderRect(renderer));
   return loadFacetEntries(sectionId, title, page, load, /*allowNetwork=*/true);
 }
 
@@ -540,6 +548,7 @@ bool BookOrbitCatalogBrowserActivity::showBookPage(const BookOrbitBookQuery& que
   if (loadBooks(query, title, page, fromFacet, load, /*allowNetwork=*/false)) return true;
   if (!allowNetwork) return false;
   showLoadingBeforeFetch();
+  const BookOrbitBackStop stop(mappedInput, TouchHeaderBackButton::compactHeaderRect(renderer));
   return loadBooks(query, title, page, fromFacet, load, /*allowNetwork=*/true);
 }
 
@@ -1197,9 +1206,12 @@ void BookOrbitCatalogBrowserActivity::downloadBook(const int64_t bookId, const s
   showDownloadScreen(title);
 
   BookOrbitBookDetail detail;
-  if (!BookOrbitCatalogClient::fetchBookDetail(bookId, detail)) {
-    showFetchError();
-    return;
+  {
+    const BookOrbitBackStop stop(mappedInput, TouchHeaderBackButton::compactHeaderRect(renderer));
+    if (!BookOrbitCatalogClient::fetchBookDetail(bookId, detail)) {
+      showFetchError();
+      return;
+    }
   }
 
   BookOrbitCatalogFile epubFile;
@@ -1306,8 +1318,13 @@ void BookOrbitCatalogBrowserActivity::runPendingDownload(const bool wifiConnecte
 
 void BookOrbitCatalogBrowserActivity::transferBook(const int64_t bookId, const int64_t fileId,
                                                    const std::string& variant, const std::string& finalPath) {
-  const HttpDownloader::DownloadError result =
-      BookOrbitCatalogDownload::transfer(bookId, fileId, variant, finalPath, *this);
+  HttpDownloader::DownloadError result;
+  {
+    // Reaching the server is cancelled as the transfer is.
+    const BookOrbitServer::Operation operation(
+        [](void* self) { return static_cast<BookOrbitCatalogBrowserActivity*>(self)->cancelRequested(); }, this);
+    result = BookOrbitCatalogDownload::transfer(bookId, fileId, variant, finalPath, *this);
+  }
   const bool downloadFailed = result != HttpDownloader::OK && result != HttpDownloader::ABORTED;
 
   if (result == HttpDownloader::OK) {

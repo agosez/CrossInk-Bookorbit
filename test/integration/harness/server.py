@@ -9,6 +9,8 @@ from __future__ import annotations
 import contextlib
 import http.server
 import json
+import socket
+import sys
 import threading
 import time
 import urllib.error
@@ -397,3 +399,20 @@ def server_cutting_downloads(faults: list):
         released.set()
         server.shutdown()
         server.server_close()
+
+
+@contextlib.contextmanager
+def unreachable_server():
+    """An address where connections are neither accepted nor refused, as that of a server that is
+    off. macOS leaves them unanswered on a port that is bound without listening; Linux refuses
+    those, but does so on a listener whose queue is full."""
+    with contextlib.closing(socket.socket()) as reserved, contextlib.ExitStack() as queued:
+        reserved.bind(("127.0.0.1", 0))
+        address = reserved.getsockname()
+        if sys.platform != "darwin":
+            reserved.listen(0)
+            for _ in range(16):
+                client = queued.enter_context(contextlib.closing(socket.socket()))
+                client.setblocking(False)
+                client.connect_ex(address)
+        yield f"http://127.0.0.1:{address[1]}"

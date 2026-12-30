@@ -33,7 +33,7 @@ void drawHeader(GfxRenderer& renderer, const MappedInputManager& input, const ch
 
 void drawStatus(GfxRenderer& renderer, const MappedInputManager& input, const char* message) {
   renderer.drawCenteredText(UI_10_FONT_ID, renderer.getScreenHeight() / 2, message);
-  drawFirstHint(renderer, input, tr(STR_BACK));
+  drawFirstHint(renderer, input, tr(STR_CANCEL));
 }
 
 void drawError(GfxRenderer& renderer, const MappedInputManager& input, const char* message) {

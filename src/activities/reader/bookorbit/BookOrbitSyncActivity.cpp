@@ -20,6 +20,7 @@
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
+#include "activities/network/BookOrbitBackStop.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/reader/ReaderUtils.h"
 #include "components/TouchActionButtons.h"
@@ -184,9 +185,15 @@ void BookOrbitSyncActivity::showOutcome(const Outcome outcome) {
       requestUpdate(true);
       return;
     }
-    case Outcome::Postponed:
     case Outcome::Woken:
-      // Unattended outcomes: only the sleep sync's engine reports them.
+      // Back: ended like a failure, without its message or anything left to offer.
+      LOG_INF("BookOrbit", "Book sync cancelled");
+      state = SYNC_FAILED;
+      updateOffered = true;
+      returnToReader();
+      return;
+    case Outcome::Postponed:
+      // Unattended: only the sleep sync's engine reports it.
       return;
   }
 }
@@ -262,7 +269,27 @@ void BookOrbitSyncActivity::onWifiSelectionComplete(const bool success) {
   }
   requestUpdate(true);
 
-  showOutcome(engine.run());
+  runEngine();
+}
+
+bool BookOrbitSyncActivity::wakeRequested() const { return BookOrbitServer::stopRequested(); }
+
+void BookOrbitSyncActivity::runEngine() {
+  Outcome outcome;
+  {
+    const BookOrbitBackStop stop(mappedInput, headerBandRect());
+    outcome = engine.run();
+  }
+  showOutcome(outcome);
+}
+
+void BookOrbitSyncActivity::uploadLocal() {
+  Outcome outcome;
+  {
+    const BookOrbitBackStop stop(mappedInput, headerBandRect());
+    outcome = engine.uploadLocal();
+  }
+  showOutcome(outcome);
 }
 
 uint8_t BookOrbitSyncActivity::screenOrientation(bool& fromReader) const {
@@ -359,8 +386,8 @@ Rect BookOrbitSyncActivity::headerBandRect() const {
                                           UITheme::getInstance().getMetrics(), mappedInput);
 }
 
-void BookOrbitSyncActivity::drawHints(const char* confirm, const char* up, const char* down) {
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirm, up, down);
+void BookOrbitSyncActivity::drawHints(const char* confirm, const char* up, const char* down, const char* back) {
+  const auto labels = mappedInput.mapLabels(back != nullptr ? back : tr(STR_BACK), confirm, up, down);
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, true);
 }
 
@@ -386,6 +413,7 @@ void BookOrbitSyncActivity::render(RenderLock&&) {
     case UPLOADING:
       BookOrbitSyncScreens::drawStatus(renderer, screen, metrics, top, statusMessage.c_str(), summaryLines,
                                        progressDone, progressTotal);
+      drawHints("", "", "", tr(STR_CANCEL));
       break;
     case SHOWING_RESULT:
       renderResult(screen, metrics, header.y + header.height + metrics.verticalSpacing);
@@ -493,7 +521,7 @@ void BookOrbitSyncActivity::loop() {
 void BookOrbitSyncActivity::handleResultInput(const bool backRequested) {
   switch (BookOrbitSyncSimHooks::scriptedChoice()) {
     case BookOrbitSyncSimHooks::Choice::Upload:
-      showOutcome(engine.uploadLocal());
+      uploadLocal();
       return;
     case BookOrbitSyncSimHooks::Choice::Apply:
       showOutcome(engine.applyRemote());
@@ -524,7 +552,7 @@ void BookOrbitSyncActivity::handleResultInput(const bool backRequested) {
       if (selectedOption == 0) {
         showOutcome(engine.applyRemote());
       } else {
-        showOutcome(engine.uploadLocal());
+        uploadLocal();
       }
       return;
     }
@@ -544,7 +572,7 @@ void BookOrbitSyncActivity::handleResultInput(const bool backRequested) {
     if (selectedOption == 0) {
       showOutcome(engine.applyRemote());
     } else if (selectedOption == 1) {
-      showOutcome(engine.uploadLocal());
+      uploadLocal();
     }
   }
 
@@ -556,7 +584,7 @@ void BookOrbitSyncActivity::handleResultInput(const bool backRequested) {
 void BookOrbitSyncActivity::handleNoRemoteProgressInput(const bool backRequested) {
   // Uploading is the prompt's only affirmative action, whatever the scripted choice.
   if (BookOrbitSyncSimHooks::scriptedChoice() != BookOrbitSyncSimHooks::Choice::None) {
-    showOutcome(engine.uploadLocal());
+    uploadLocal();
     return;
   }
   if (mappedInput.hasTouch()) {
@@ -567,7 +595,7 @@ void BookOrbitSyncActivity::handleNoRemoteProgressInput(const bool backRequested
     if (touch == MappedInputManager::RowTouch::Down) return;
     if (touch == MappedInputManager::RowTouch::Tap) {
       if (touchedOption == 0) {
-        showOutcome(engine.uploadLocal());
+        uploadLocal();
       } else if (touchedOption == 1) {
         returnToReader();
       }
@@ -576,7 +604,7 @@ void BookOrbitSyncActivity::handleNoRemoteProgressInput(const bool backRequested
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    showOutcome(engine.uploadLocal());
+    uploadLocal();
   }
 
   if (backRequested) {

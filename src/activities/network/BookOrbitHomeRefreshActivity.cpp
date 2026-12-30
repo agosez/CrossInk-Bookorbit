@@ -14,6 +14,7 @@
 #include "BookOrbitHomeSync.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "activities/network/BookOrbitBackStop.h"
 #include "activities/network/BookOrbitCollectionSyncActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/reader/ReaderUtils.h"
@@ -21,6 +22,7 @@
 #include "activities/reader/bookorbit/BookOrbitSyncActivity.h"
 #include "activities/reader/bookorbit/BookOrbitSyncSimHooks.h"
 #include "activities/util/ConfirmationActivity.h"
+#include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/SavedWifiConnect.h"
@@ -45,7 +47,8 @@ BookOrbitHomeRefreshActivity::BookOrbitHomeRefreshActivity(GfxRenderer& renderer
   if (this->bookSync) this->bookSync->runInsideHomeSync();
   if (syncLibrary) {
     library = makeUniqueNoThrow<BookOrbitLibrarySync>(
-        renderer, nullptr, BookOrbitLibrarySync::Progress{this, &BookOrbitHomeRefreshActivity::onLibraryBook});
+        renderer, &BookOrbitServer::stopRequested,
+        BookOrbitLibrarySync::Progress{this, &BookOrbitHomeRefreshActivity::onLibraryBook});
     if (!library)
       LOG_ERR("BookOrbit", "OOM: library sync (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
   }
@@ -67,7 +70,12 @@ void BookOrbitHomeRefreshActivity::connect() {
   // (the Library index, the hashes) runs before Wi-Fi takes its share of the heap.
   if (withHome) {
     const BookOrbitDeviceScan::Progress progress{this, &BookOrbitHomeRefreshActivity::onScanProgress};
-    BookOrbitDeviceScan::prepare(nullptr, &progress);
+    const BookOrbitBackStop stop(mappedInput, TouchHeaderBackButton::headerRect(renderer, mappedInput));
+    BookOrbitDeviceScan::prepare(&BookOrbitServer::stopRequested, &progress);
+    if (stop.stopped()) {
+      land();
+      return;
+    }
   }
   // The other books' list, from the card's files: before Wi-Fi too.
   if (library) {
@@ -164,7 +172,14 @@ void BookOrbitHomeRefreshActivity::runLibrary() {
   libraryRan = true;
   sdFontSystem.releaseForNetwork(renderer);
   showStep(State::SyncingBooks);
-  library->ask();
+  {
+    const BookOrbitBackStop stop(mappedInput, TouchHeaderBackButton::headerRect(renderer, mappedInput));
+    library->ask();
+    if (stop.stopped()) {
+      cancel();
+      return;
+    }
+  }
   offerIndex = 0;
   nextOffer();
 }
@@ -210,7 +225,11 @@ void BookOrbitHomeRefreshActivity::runDownload() {
     downloadDone = downloadTotal = 0;
   }
   showStep(State::Downloading);
-  const BookOrbitLibrarySync::DownloadResult result = library->download(offerIndex, *this);
+  BookOrbitLibrarySync::DownloadResult result;
+  {
+    const BookOrbitBackStop stop(mappedInput, TouchHeaderBackButton::headerRect(renderer, mappedInput));
+    result = library->download(offerIndex, *this);
+  }
   {
     // A progress repaint may still be under way.
     RenderLock lock(*this);
@@ -232,16 +251,25 @@ void BookOrbitHomeRefreshActivity::reportProgress(const size_t downloaded, const
   if (redraw) requestUpdate(true);
 }
 
-bool BookOrbitHomeRefreshActivity::cancelRequested() {
-  mappedInput.update();
-  return mappedInput.wasPressed(MappedInputManager::Button::Back) ||
-         mappedInput.wasReleased(MappedInputManager::Button::Back);
+bool BookOrbitHomeRefreshActivity::cancelRequested() { return BookOrbitServer::stopRequested(); }
+
+void BookOrbitHomeRefreshActivity::cancel() {
+  LOG_INF("BookOrbit", "Home sync cancelled");
+  SavedWifiConnect::disconnect();
+  land();
 }
 
 void BookOrbitHomeRefreshActivity::finishLibrary() {
   // A prompt or a download took the screen.
   if (!library->offers().empty()) showStep(State::SyncingBooks);
-  library->run();
+  {
+    const BookOrbitBackStop stop(mappedInput, TouchHeaderBackButton::headerRect(renderer, mappedInput));
+    library->run();
+    if (stop.stopped()) {
+      cancel();
+      return;
+    }
+  }
   const BookOrbitLibrarySync::Summary summary = library->summary();
   library.reset();
 
@@ -276,7 +304,7 @@ void BookOrbitHomeRefreshActivity::runBookSync() {
     // done a sync whose progress never reached the server. The sync's screen said so. A book
     // the server's library lacks is not reported as one: no sync will ever take its position.
     if (result.isCancelled) {
-      LOG_INF("BookOrbit", "Book sync failed: the Home snapshot stays as it was");
+      LOG_INF("BookOrbit", "Book sync failed or cancelled: the Home snapshot stays as it was");
       SavedWifiConnect::disconnect();
       land();
       return;
@@ -337,9 +365,14 @@ void BookOrbitHomeRefreshActivity::runRefresh() {
   // The snapshot's age and the reading days depend on the date, set after Wi-Fi (runClock()).
   WallClock::checkpoint();
 
-  BookOrbitHomeSync home(renderer, nullptr);
+  const BookOrbitBackStop stop(mappedInput, TouchHeaderBackButton::headerRect(renderer, mappedInput));
+  BookOrbitHomeSync home(renderer, &BookOrbitServer::stopRequested);
   const BookOrbitDeviceScan::Progress progress{this, &BookOrbitHomeRefreshActivity::onScanProgress};
   const bool refreshed = home.refreshAndScan(&progress);
+  if (stop.stopped()) {
+    cancel();
+    return;
+  }
   if (refreshed) setScanSummary(home.scanSummary());
 
   SavedWifiConnect::disconnect();
@@ -422,6 +455,9 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
   size_t total = 0;
   // "N / M" above the bar; a download's bar says it with the percentage it draws itself.
   bool countAbove = true;
+  // The steps a BookOrbitBackStop watches over.
+  const bool cancellable = state == State::Scanning || state == State::SyncingBooks || state == State::Downloading ||
+                           state == State::Refreshing || state == State::DecodingCovers;
   switch (state) {
     case State::Preparing:
       status = tr(STR_BOOKORBIT_FINDING_BOOKS);
@@ -496,8 +532,17 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
   const int gap = metrics.verticalSpacing;
   const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
   renderer.clearScreen();
-  GUI.drawHeader(renderer, Rect{screen.x, screen.y + metrics.topPadding, screen.width, metrics.headerHeight},
-                 tr(STR_BOOKORBIT_SYNC));
+  if (cancellable && mappedInput.hasTouchHardware()) {
+    TouchHeaderBackButton::draw(renderer, TouchHeaderBackButton::headerRect(renderer, mappedInput),
+                                tr(STR_BOOKORBIT_SYNC), /*readerContext=*/false);
+  } else {
+    GUI.drawHeader(renderer, Rect{screen.x, screen.y + metrics.topPadding, screen.width, metrics.headerHeight},
+                   tr(STR_BOOKORBIT_SYNC));
+  }
+  if (cancellable && !mappedInput.hasTouchHardware()) {
+    const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "");
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  }
   int y = screen.y + screen.height / 2 - 40;
   y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, status, 3, true, EpdFontFamily::BOLD) + gap;
   // Above the bar, as the catalog's download screen has the title: the theme's bar writes its

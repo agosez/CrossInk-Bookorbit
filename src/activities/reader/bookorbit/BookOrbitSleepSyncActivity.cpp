@@ -1,6 +1,7 @@
 #include "BookOrbitSleepSyncActivity.h"
 
 #include <Arduino.h>
+#include <BookOrbitServer.h>
 #include <Logging.h>
 #include <WiFi.h>
 
@@ -51,6 +52,8 @@ void BookOrbitSleepSyncActivity::wake() {
 void BookOrbitSleepSyncActivity::loop() {
   using Outcome = BookOrbitSyncEngine::Outcome;
   LOG_INF("BookOrbit", "Sleep sync starting (free=%u maxAlloc=%u)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  // The wake press also ends a request that waits for the server.
+  const BookOrbitServer::Operation operation([](void*) { return sleepSyncWakeRequested(); }, nullptr);
   sdFontSystem.releaseLoadedFont(renderer);
   // The BookOrbit theme's sync also recognises books copied to the card. Its offline half
   // (the Library index, the hashes) runs before Wi-Fi takes its share of the heap.
