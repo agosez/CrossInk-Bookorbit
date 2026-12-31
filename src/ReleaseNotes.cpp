@@ -6,17 +6,13 @@
 
 namespace {
 constexpr StrId CHARGING_PATH[] = {StrId::STR_SETTINGS_TITLE, StrId::STR_CAT_SYSTEM, StrId::STR_PREPARE_BOOKS_CHARGING};
-constexpr StrId SYNC_PATH[] = {StrId::STR_SETTINGS_TITLE, StrId::STR_CAT_SYSTEM, StrId::STR_SYNC_SERVER,
-                               StrId::STR_SYNC_ON_SLEEP};
 static_assert(sizeof(CHARGING_PATH) / sizeof(StrId) <= RELEASE_NOTES_MAX_PATH);
-static_assert(sizeof(SYNC_PATH) / sizeof(StrId) <= RELEASE_NOTES_MAX_PATH);
 }  // namespace
 
+// Upstream's Sync on Sleep item is left out: it points to Sync Server, which this fork does not have.
 const ReleaseNoteItem RELEASE_NOTES[] = {
     {StrId::STR_NOTES_2_1_0_CHARGING_TITLE, StrId::STR_NOTES_2_1_0_CHARGING_BODY, CHARGING_PATH,
      sizeof(CHARGING_PATH) / sizeof(StrId), nullptr},
-    {StrId::STR_NOTES_2_1_0_SYNC_TITLE, StrId::STR_NOTES_2_1_0_SYNC_BODY, SYNC_PATH, sizeof(SYNC_PATH) / sizeof(StrId),
-     nullptr},
     {StrId::STR_NOTES_2_1_0_INDIC_TITLE, StrId::STR_NOTES_2_1_0_INDIC_BODY, nullptr, 0, nullptr},
     {StrId::STR_RELEASE_NOTES_FULL_CHANGELOG, StrId::_COUNT, nullptr, 0, RELEASE_NOTES_CHANGELOG_URL},
 };
