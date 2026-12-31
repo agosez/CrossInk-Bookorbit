@@ -487,6 +487,8 @@ class XPathProgressResolver final : public Print {
     // crengine drops that one (isCrengineBlockTag). Expat may hand a node over in several
     // chunks, so a leading node is numbered only once a chunk shows it is not all whitespace.
     if (pendingTextNode) {
+      collapsedChars = 0;
+      lastWasWhitespace = false;
       const bool leadsBlock = !awaitingFirstChild.empty() && awaitingFirstChild.back() != 0;
       if (leadsBlock && whitespaceOnly) {
         deferredLeadingNode = true;
@@ -518,7 +520,8 @@ class XPathProgressResolver final : public Print {
         const bool reached = boundaryMode == BoundaryMode::Inclusive ? delta <= offset + 1 : delta <= offset;
         if (reached && !whitespace) {
           const int textNode = textNodeIndexStack.empty() ? 0 : textNodeIndexStack.back();
-          const size_t charOff = visibleChars - textNodeStartChars + std::max(delta, offset);
+          countCollapsedWhitespace(data, static_cast<int>(reinterpret_cast<const XML_Char*>(ptr) - data));
+          const size_t charOff = visibleChars - textNodeStartChars + std::max(delta, offset) - collapsedChars;
           xpath = buildParagraphXPath(spineIndex, path, textNode, charOff);
           stopped = true;
           XML_StopParser(parser, XML_FALSE);
@@ -529,7 +532,20 @@ class XPathProgressResolver final : public Print {
       }
     }
 
+    countCollapsedWhitespace(data, len);
     visibleChars = nextVisibleChars;
+  }
+
+  // crengine keeps one space of each run of XML whitespace in a text node, outside pre
+  // (PreProcessXmlString in lvxml.cpp), and KOReader cannot open an offset past the end of the
+  // node it stores. visibleChars counts the whole run, so keep track of what crengine drops.
+  void countCollapsedWhitespace(const XML_Char* data, const int len) {
+    if (preDepth > 0) return;
+    for (int i = 0; i < len; ++i) {
+      const bool whitespace = isWhitespaceOnly(data + i, 1);
+      if (whitespace && lastWasWhitespace) ++collapsedChars;
+      lastWasWhitespace = whitespace;
+    }
   }
 
   void startTextNode(const size_t startChars) {
@@ -566,6 +582,9 @@ class XPathProgressResolver final : public Print {
   int preDepth = 0;
   size_t visibleChars = 0;
   size_t textNodeStartChars = 0;
+  // Whitespace of the open text node that crengine does not store (countCollapsedWhitespace).
+  size_t collapsedChars = 0;
+  bool lastWasWhitespace = false;
   std::vector<int> textNodeIndexStack;
   // Per open element: 1 while it is a block with no child yet (see isCrengineBlockTag).
   std::vector<uint8_t> awaitingFirstChild;

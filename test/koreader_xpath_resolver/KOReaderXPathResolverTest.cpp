@@ -377,11 +377,11 @@ TEST(KOReaderXPathResolver, WhitespaceTargetsAreIndependentOfStreamChunkSize) {
     epub->streamChunkSize = chunk;
     internal->streamChunkSize = chunk;
     EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(epub, 0, 0),
-              "/body/DocFragment[1]/body/div[1]/text()[1].2");
+              "/body/DocFragment[1]/body/div[1]/text()[1].1");
     EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(epub, 0, 8),
               "/body/DocFragment[1]/body/p[1]/text()[1].0");
     EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(internal, 0, 6),
-              "/body/DocFragment[1]/body/div[1]/text()[1].8");
+              "/body/DocFragment[1]/body/div[1]/text()[1].6");
     EXPECT_EQ(ChapterXPathResolver::findXPathForProgress(epub, 0, 0.5f), "/body/DocFragment[1]/body/p[1]/text()[1].0");
   }
 }
@@ -497,6 +497,10 @@ TEST(KOReaderXPathResolver, SentPositionsComeBackToTheSameText) {
       "<p>before<rt>hidden</rt></p><p>a<b>b<i>c</i>d</b>e TARGET</p>",
       "<p><span>\n<b>" + filler + "</b>TARGET</span></p>",
       "<pre>\n<b>" + filler + "</b>TARGET</pre>",
+      "<h2>\n        TARGET\n    </h2>",
+      "<p>\n        lead\n        wrapped\n        TARGET</p>",
+      "<p>\n    <b>x</b>\n        wrapped\n        TARGET</p>",
+      "<pre>    lead\n        TARGET</pre>",
   };
   for (const auto& body : bodies) {
     SCOPED_TRACE(body);
@@ -513,6 +517,38 @@ TEST(KOReaderXPathResolver, SentPositionsComeBackToTheSameText) {
   }
 }
 
+// crengine stores a run of whitespace as one space, so "3" is at offset 1 of a 3-character node
+// here. The offset in the file, 7, would be past its end and KOReader could not open it.
+TEST(KOReaderXPathResolver, CountsAWhitespaceRunAsOneCharacter) {
+  for (const size_t chunk : {1, 2, 7, 1024}) {
+    SCOPED_TRACE(chunk);
+    const auto heading = epubWith("<html><body><h2>\n      3\n  </h2></body></html>");
+    heading->streamChunkSize = chunk;
+    EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(heading, 0, 0),
+              "/body/DocFragment[1]/body/h2[1]/text()[1].1");
+    EXPECT_EQ(ChapterXPathResolver::findXPathForProgress(heading, 0, 1.0f),
+              "/body/DocFragment[1]/body/h2[1]/text()[1].2");
+    const auto wrapped = epubWith("<html><body><p>\n   One\n   two <i>x</i>  \n three</p></body></html>");
+    wrapped->streamChunkSize = chunk;
+    EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(wrapped, 0, 11),
+              "/body/DocFragment[1]/body/p[1]/text()[1].5");
+    EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(wrapped, 0, 16),
+              "/body/DocFragment[1]/body/p[1]/text()[2].1");
+    const auto pre = epubWith("<html><body><pre>a    b</pre></body></html>");
+    pre->streamChunkSize = chunk;
+    EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(pre, 0, 5),
+              "/body/DocFragment[1]/body/pre[1]/text()[1].5");
+  }
+}
+
+TEST(KOReaderXPathResolver, OffsetPastTheLastCharacterResolvesToTheNodeEnd) {
+  const auto epub = epubWith("<html><body><p>Alpha<b>x</b>tail</p><p>Next</p></body></html>");
+  const auto inner = ProgressMapper::toCrossPoint(epub, {"/body/DocFragment[1]/body/p[1]/text()[1].5", 0.0f}, 0, 10);
+  EXPECT_EQ(inner.visibleTextOffset, 4u);
+  const auto last = ProgressMapper::toCrossPoint(epub, {"/body/DocFragment[1]/body/p[1]/text()[2].4", 0.0f}, 0, 10);
+  EXPECT_EQ(last.visibleTextOffset, 9u);
+}
+
 // An XPath that ends at the element keeps meaning its start.
 TEST(KOReaderXPathResolver, ElementXPathResolvesToTheElementStart) {
   const auto epub = epubWith("<html><body><p>First</p><p>\n <b>Second</b>tail</p></body></html>");
@@ -524,8 +560,7 @@ TEST(KOReaderXPathResolver, ElementXPathResolvesToTheElementStart) {
 // Positions stored by earlier versions count the leading whitespace: a number past the last text
 // node still resolves inside its element.
 TEST(KOReaderXPathResolver, TextNodeNumberPastTheLastStaysInItsElement) {
-  const auto epub =
-      epubWith("<html><body><p>First</p><h2>\n <img/>\n <br/>3</h2><p>Last paragraph</p></body></html>");
+  const auto epub = epubWith("<html><body><p>First</p><h2>\n <img/>\n <br/>3</h2><p>Last paragraph</p></body></html>");
   const auto result = ProgressMapper::toCrossPoint(epub, {"/body/DocFragment[1]/body/h2[1]/text()[3].0", 0.9f}, 0, 10);
   EXPECT_EQ(result.visibleTextOffset, 5u);
 }
