@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 
 #include "ChapterXPathResolver.h"
 #include "Epub/Section.h"
@@ -321,6 +322,8 @@ class ParagraphStreamer final : public Print {
   int siblingCounters[MAX_XPATH_DEPTH] = {};
   bool insideStep[MAX_XPATH_DEPTH] = {};
   int htmlDepth = 0;
+  int bodyHtmlDepth = -1;
+  bool firstStepAnyDepth = false;  // see the constructor
   int stepEnteredAtDepth[MAX_XPATH_DEPTH] = {};
 
   // Tag name accumulation
@@ -624,6 +627,8 @@ class ParagraphStreamer final : public Print {
       return;
     }
 
+    if (bodyHtmlDepth < 0 && strcasecmp(tagName, "body") == 0) bodyHtmlDepth = htmlDepth;
+
     if (stepCount == 0) {
       if (strcasecmp(tagName, "p") == 0) onLegacyP();
       return;
@@ -642,9 +647,9 @@ class ParagraphStreamer final : public Print {
     if (matchedDepth < stepCount) {
       const XPathStep& target = steps[matchedDepth];
       if (strcasecmp(tagName, target.tag) == 0) {
-        // Count only direct children of the previously matched ancestor step.
-        // For step 0 any depth is valid; subsequent steps must be exactly one level deeper.
-        const bool atCorrectDepth = (matchedDepth == 0) || (htmlDepth == stepEnteredAtDepth[matchedDepth - 1] + 1);
+        // Count only direct children of the previously matched ancestor step, <body> for the first.
+        const bool atCorrectDepth = matchedDepth > 0 ? htmlDepth == stepEnteredAtDepth[matchedDepth - 1] + 1
+                                                     : firstStepAnyDepth || htmlDepth == bodyHtmlDepth + 1;
         if (!atCorrectDepth) return;
         siblingCounters[matchedDepth]++;
         if (siblingCounters[matchedDepth] == target.siblingIndex) {
@@ -780,8 +785,15 @@ class ParagraphStreamer final : public Print {
     memset(stepEnteredAtDepth, -1, sizeof(stepEnteredAtDepth));
   }
 
-  ParagraphStreamer(const XPathStep* xpathSteps, int xpathStepCount, int charOff, int textNodeIdx = 1)
-      : revChar(charOff), targetTextNode(textNodeIdx), steps(xpathSteps), stepCount(xpathStepCount) {
+  // firstStepAnyDepth looks for the first step anywhere in the chapter instead of directly under
+  // <body>: older versions sent a guessed /body/p[N], counting the paragraphs of every depth.
+  ParagraphStreamer(const XPathStep* xpathSteps, int xpathStepCount, int charOff, int textNodeIdx,
+                    bool firstStepAnyDepth)
+      : revChar(charOff),
+        targetTextNode(textNodeIdx),
+        steps(xpathSteps),
+        stepCount(xpathStepCount),
+        firstStepAnyDepth(firstStepAnyDepth) {
     memset(stepEnteredAtDepth, -1, sizeof(stepEnteredAtDepth));
   }
 
@@ -1067,12 +1079,18 @@ CrossPointPosition ProgressMapper::toCrossPoint(const std::shared_ptr<Epub>& epu
   float intra = 0.0f;
   bool resolvedIntra = false;
   if (useAncestry) {
-    ParagraphStreamer s(xpathSteps, xpathStepCount, xpathChar, xpathTextNode);
-    if (!streamSpine(epub, result.spineIndex, s)) {
-      LOG_ERR("PM", "Cannot read chapter for remote progress mapping");
-      result.valid = false;
-      return result;
+    // Rebuilt in place, to hold a single one on the stack.
+    std::optional<ParagraphStreamer> streamer;
+    for (const bool firstStepAnyDepth : {false, true}) {
+      streamer.emplace(xpathSteps, xpathStepCount, xpathChar, xpathTextNode, firstStepAnyDepth);
+      if (!streamSpine(epub, result.spineIndex, *streamer)) {
+        LOG_ERR("PM", "Cannot read chapter for remote progress mapping");
+        result.valid = false;
+        return result;
+      }
+      if (streamer->found()) break;
     }
+    const ParagraphStreamer& s = *streamer;
     if (s.found()) {
       intra = s.progress();
       resolvedIntra = true;

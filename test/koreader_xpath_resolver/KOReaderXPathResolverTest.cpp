@@ -564,3 +564,25 @@ TEST(KOReaderXPathResolver, TextNodeNumberPastTheLastStaysInItsElement) {
   const auto result = ProgressMapper::toCrossPoint(epub, {"/body/DocFragment[1]/body/h2[1]/text()[3].0", 0.9f}, 0, 10);
   EXPECT_EQ(result.visibleTextOffset, 5u);
 }
+
+// The first step of a path is a child of <body>, whatever an earlier wrapper holds.
+TEST(KOReaderXPathResolver, FirstStepMatchesDirectlyUnderBody) {
+  const auto epub = epubWith(
+      "<html><head><title>T</title></head><body><div><p>Nested one</p><p>Nested two</p></div><p>Alpha</p>"
+      "<section><div><p>Deep</p></div></section><div><p>Bravo</p></div></body></html>");
+  const auto direct = ProgressMapper::toCrossPoint(epub, {"/body/DocFragment[1]/body/p[1]/text()[1].3", 0.0f}, 0, 10);
+  EXPECT_EQ(direct.visibleTextOffset, 22u);
+  EXPECT_EQ(direct.paragraphIndex, 3);
+  const auto second =
+      ProgressMapper::toCrossPoint(epub, {"/body/DocFragment[1]/body/div[2]/p[1]/text()[1].3", 0.0f}, 0, 10);
+  EXPECT_EQ(second.visibleTextOffset, 31u);
+  EXPECT_EQ(second.paragraphIndex, 5);
+}
+
+// Older versions sent /body/p[N] with N counting the paragraphs of every depth.
+TEST(KOReaderXPathResolver, GuessedParagraphPathStillResolves) {
+  const auto epub = epubWith("<html><body><section><p>First</p><p>Second</p><p>Third</p></section></body></html>");
+  const auto result = ProgressMapper::toCrossPoint(epub, {"/body/DocFragment[1]/body/p[3]", 0.0f}, 0, 10);
+  EXPECT_EQ(result.visibleTextOffset, 10u);
+  EXPECT_EQ(result.paragraphIndex, 3);
+}
