@@ -466,3 +466,66 @@ TEST(KOReaderXPathResolver, OnlyNormalizesTheTwoFirstSiblingBodySteps) {
   normalizeEpubBodies(xpath);
   EXPECT_EQ(xpath, "/body/DocFragment[2]/body/div[1]/p[1]/text()[1].4");
 }
+
+// Codepoints of text before `needle` in an entity-free body, as the layout counts them.
+static uint32_t visibleOffsetOf(const std::string& body, const std::string& needle) {
+  uint32_t offset = 0;
+  bool inTag = false;
+  const size_t end = body.find(needle);
+  for (size_t i = 0; i < end; ++i) {
+    if (body[i] == '<') inTag = true;
+    if (!inTag) ++offset;
+    if (body[i] == '>') inTag = false;
+  }
+  return offset;
+}
+
+// A position this reader sends must come back to the same text on another CrossInk device.
+// The mapper answers one codepoint early, which stays within the page being read.
+TEST(KOReaderXPathResolver, SentPositionsComeBackToTheSameText) {
+  const std::string filler(600, 'a');
+  const std::string bodies[] = {
+      "\n<h2>\n  <img src='x'/>\n  <br/>TARGET\n</h2>",
+      "<p>\n <img/>" + filler + "<br/>TARGET</p>",
+      "<p>\n <img/>" + filler + "<br/>" + filler + " TARGET</p>",
+      "<p>\n <b>" + filler + "</b>TARGET</p>",
+      "<p>\n <b>" + filler + "</b>tail TARGET</p>",
+      "<p><a id='x'/>lead TARGET</p>",
+      "<p>" + filler + "<a id='x'></a><a id='y'></a>TARGET</p>",
+      "<p>before<!--comment-->after TARGET</p>",
+      "<p>\n<!--comment-->\n<b>x</b>TARGET</p>",
+      "<p>before<rt>hidden</rt></p><p>a<b>b<i>c</i>d</b>e TARGET</p>",
+      "<p><span>\n<b>" + filler + "</b>TARGET</span></p>",
+      "<pre>\n<b>" + filler + "</b>TARGET</pre>",
+  };
+  for (const auto& body : bodies) {
+    SCOPED_TRACE(body);
+    const auto epub = epubWith("<html><body>" + body + "</body></html>");
+    CrossPointPosition sent{0, 0, 1000};
+    sent.hasVisibleTextOffset = true;
+    sent.visibleTextOffset = visibleOffsetOf(body, "TARGET");
+    if (body.find("hidden") != std::string::npos) sent.visibleTextOffset -= 6;
+    const auto remote = ProgressMapper::toKOReader(epub, sent);
+    SCOPED_TRACE(remote.xpath);
+    const auto received = ProgressMapper::toCrossPoint(epub, {remote.xpath, 0.0f}, 0, 1000);
+    ASSERT_TRUE(received.hasVisibleTextOffset);
+    EXPECT_EQ(received.visibleTextOffset, sent.visibleTextOffset - 1);
+  }
+}
+
+// An XPath that ends at the element keeps meaning its start.
+TEST(KOReaderXPathResolver, ElementXPathResolvesToTheElementStart) {
+  const auto epub = epubWith("<html><body><p>First</p><p>\n <b>Second</b>tail</p></body></html>");
+  const auto result = ProgressMapper::toCrossPoint(epub, {"/body/DocFragment[1]/body/p[2]", 0.0f}, 0, 10);
+  EXPECT_EQ(result.visibleTextOffset, 4u);
+  EXPECT_EQ(result.paragraphIndex, 2);
+}
+
+// Positions stored by earlier versions count the leading whitespace: a number past the last text
+// node still resolves inside its element.
+TEST(KOReaderXPathResolver, TextNodeNumberPastTheLastStaysInItsElement) {
+  const auto epub =
+      epubWith("<html><body><p>First</p><h2>\n <img/>\n <br/>3</h2><p>Last paragraph</p></body></html>");
+  const auto result = ProgressMapper::toCrossPoint(epub, {"/body/DocFragment[1]/body/h2[1]/text()[3].0", 0.9f}, 0, 10);
+  EXPECT_EQ(result.visibleTextOffset, 5u);
+}

@@ -11,6 +11,7 @@
 #include "Epub/htmlEntities.h"
 #include "KOReaderXPath.h"
 #include "Utf8.h"
+#include "XPathBuildCommon.h"
 
 namespace {
 int parseIndex(const std::string& xpath, const char* prefix, bool last = false) {
@@ -39,6 +40,9 @@ int parseCharOffset(const std::string& xpath) {
   }
   return val;
 }
+
+// Whether the XPath names a text node, rather than ending at an element.
+bool hasTextStep(const std::string& xpath) { return xpath.find("/text()") != std::string::npos; }
 
 // Parse the N from text()[N] in the XPath (1-based; defaults to 1 if absent or 1).
 int parseTextNodeIndex(const std::string& xpath) {
@@ -298,8 +302,16 @@ class ParagraphStreamer final : public Print {
   int paragraphAtMatch = 0;
   int liCount = 0;
   int liCountAtMatch = 0;
-  int targetTextNode = 1;
+  int targetTextNode = 1;  // 0: the target is the element itself
+
+  // Text nodes directly inside the target element, numbered as ChapterXPathResolver numbers
+  // them: empty ones do not exist, and one that is all whitespace and leads a block element
+  // takes no number (isCrengineBlockTag).
   int currentTextNode = 0;
+  bool textNodeEnded = true;       // the next direct text starts a new node
+  bool textNodeNumbered = false;   // false while the open node is leading whitespace so far
+  bool awaitingFirstChild = false;  // the target is a block with no child yet
+  size_t textNodeStartVisChars = 0;
   int paragraphHtmlDepth = -1;
 
   // --- Ancestry-aware reverse mode ---
@@ -482,7 +494,49 @@ class ParagraphStreamer final : public Print {
     }
   }
 
-  void onVisibleCodepoint() {
+  int targetHtmlDepth() const { return stepCount > 0 ? stepEnteredAtDepth[stepCount - 1] : paragraphHtmlDepth; }
+
+  bool targetDropsLeadingWhitespace() const {
+    if (stepCount == 0) return true;  // legacy mode targets a <p>
+    for (int i = 0; i < stepCount; i++) {
+      if (isCrenginePreTag(steps[i].tag)) return false;
+    }
+    return isCrengineBlockTag(steps[stepCount - 1].tag);
+  }
+
+  void onTargetEntered() {
+    revPFound = true;
+    revVisChars = 0;
+    currentTextNode = 0;
+    textNodeEnded = true;
+    textNodeNumbered = false;
+    awaitingFirstChild = targetDropsLeadingWhitespace();
+    if (targetTextNode == 0 && revChar <= 0) {
+      targetVisChars = totalVisChars;
+      revDone = true;
+    }
+  }
+
+  // One visible codepoint directly inside the target element.
+  void onTargetText(const bool whitespace) {
+    if (textNodeEnded) {
+      textNodeEnded = false;
+      textNodeNumbered = false;
+      textNodeStartVisChars = totalVisChars - 1;
+      revVisChars = 0;
+    }
+    if (!textNodeNumbered && !(awaitingFirstChild && whitespace)) {
+      textNodeNumbered = true;
+      awaitingFirstChild = false;
+      currentTextNode++;
+    }
+    revVisChars++;
+    if (!textNodeNumbered || currentTextNode != std::max(targetTextNode, 1) || revVisChars < revChar) return;
+    targetVisChars = revChar <= 0 ? textNodeStartVisChars : totalVisChars;
+    revDone = true;
+  }
+
+  void onVisibleCodepoint(const bool whitespace = false) {
     totalVisChars++;
     if (revPFound && !revDone) {
       // Flattened reading: every visible char inside the matched element counts,
@@ -493,17 +547,7 @@ class ParagraphStreamer final : public Print {
           flatTargetVisChars = totalVisChars;
         }
       }
-      // Ancestry mode: count only while inside the fully-matched element and in the target text node.
-      // Legacy mode: count only while still inside the matched paragraph and in the target text node.
-      const bool inTargetNode = (stepCount > 0) ? (matchedDepth == stepCount && currentTextNode == targetTextNode)
-                                                : (paragraphHtmlDepth >= 0 && currentTextNode == targetTextNode);
-      if (inTargetNode) {
-        revVisChars++;
-        if (revVisChars >= revChar) {
-          targetVisChars = totalVisChars;
-          revDone = true;
-        }
-      }
+      if (htmlDepth == targetHtmlDepth()) onTargetText(whitespace);
     }
   }
 
@@ -542,19 +586,19 @@ class ParagraphStreamer final : public Print {
   void onLegacyP() {
     pCount++;
     if (!revPFound && revParagraph > 0 && pCount >= revParagraph) {
-      revPFound = true;
-      revVisChars = 0;
       paragraphHtmlDepth = htmlDepth;
-      currentTextNode = 1;
-      if (revChar <= 0 && targetTextNode <= 1) {
-        targetVisChars = totalVisChars;
-        revDone = true;
-      }
+      onTargetEntered();
     }
   }
 
   void onOpenTag() {
     htmlDepth++;
+
+    // A child element ends the text node before it, visible or not.
+    if (revPFound && !revDone && htmlDepth == targetHtmlDepth() + 1) {
+      textNodeEnded = true;
+      awaitingFirstChild = false;
+    }
 
     if (nonVisibleDepth > 0 || isNonVisibleTag()) {
       nonVisibleDepth++;
@@ -592,17 +636,11 @@ class ParagraphStreamer final : public Print {
             beginAnchorIdScan();
             paragraphAtMatch = pCount;
             liCountAtMatch = liCount;
-            revPFound = true;
             capturedAnchorIdLen = 0;
-            revVisChars = 0;
             elementEntryVisChars = totalVisChars;
             flatVisChars = 0;
             flatTargetVisChars = 0;
-            currentTextNode = 1;  // Reset text node counter for this element
-            if (revChar <= 0 && targetTextNode <= 1) {
-              targetVisChars = totalVisChars;
-              revDone = true;
-            }
+            onTargetEntered();
           }
         }
       }
@@ -611,20 +649,11 @@ class ParagraphStreamer final : public Print {
 
   // A comment or processing instruction splits the surrounding text into two DOM text
   // nodes (crengine keeps them apart, and ChapterXPathResolver counts them that way when
-  // it writes text()[N]), so directly inside the target element it advances the text
-  // node index exactly like a direct child element closing.
+  // it writes text()[N]), so directly inside the target element it ends the text node
+  // like a child element, without being a child itself.
   void onDeclarationEnd() {
     if (nonVisibleDepth > 0 || !revPFound || revDone) return;
-    // Text directly inside the target sits at the depth the target was entered at.
-    const bool directlyInTarget = stepCount > 0
-                                      ? (matchedDepth == stepCount && htmlDepth == stepEnteredAtDepth[stepCount - 1])
-                                      : (paragraphHtmlDepth >= 0 && htmlDepth == paragraphHtmlDepth);
-    if (!directlyInTarget) return;
-    currentTextNode++;
-    if (currentTextNode == targetTextNode && revChar <= 0) {
-      targetVisChars = totalVisChars;
-      revDone = true;
-    }
+    if (htmlDepth == targetHtmlDepth()) textNodeEnded = true;
   }
 
   void onCloseTag() {
@@ -634,30 +663,10 @@ class ParagraphStreamer final : public Print {
       return;
     }
 
-    // Legacy mode: each direct child element closing advances the text node index.
-    if (stepCount == 0 && revPFound && !revDone && paragraphHtmlDepth >= 0 && htmlDepth == paragraphHtmlDepth + 1) {
-      currentTextNode++;
-      if (currentTextNode == targetTextNode && revChar <= 0) {
-        targetVisChars = totalVisChars;
-        revDone = true;
-      }
-    }
     // Legacy mode: stop tracking when the matched paragraph itself closes.
     if (stepCount == 0 && revPFound && !revDone && paragraphHtmlDepth >= 0 && htmlDepth == paragraphHtmlDepth) {
       revPFound = false;
       paragraphHtmlDepth = -1;
-    }
-
-    // Ancestry mode: advance text node when a direct child of the fully-matched element closes.
-    if (stepCount > 0 && matchedDepth == stepCount && revPFound && !revDone) {
-      const int elementDepth = stepEnteredAtDepth[stepCount - 1];
-      if (htmlDepth == elementDepth + 1) {
-        currentTextNode++;
-        if (currentTextNode == targetTextNode && revChar <= 0) {
-          targetVisChars = totalVisChars;
-          revDone = true;
-        }
-      }
     }
 
     if (stepCount > 0 && matchedDepth > 0) {
@@ -835,7 +844,7 @@ class ParagraphStreamer final : public Print {
         entityLen = 1;
       } else {
         const bool startsCodepoint = (c & 0xC0) != 0x80;
-        if (startsCodepoint) onVisibleCodepoint();
+        if (startsCodepoint) onVisibleCodepoint(isAttrWhitespace(c));
       }
     }
     return 1;
@@ -998,7 +1007,7 @@ CrossPointPosition ProgressMapper::toCrossPoint(const std::shared_ptr<Epub>& epu
   const int docFrag = parseIndex(mappedKoPos.xpath, "/body/DocFragment[");
   const int xpathP = parseIndex(mappedKoPos.xpath, "/p[", true);
   const int xpathChar = parseCharOffset(mappedKoPos.xpath);
-  const int xpathTextNode = parseTextNodeIndex(mappedKoPos.xpath);
+  const int xpathTextNode = hasTextStep(mappedKoPos.xpath) ? parseTextNodeIndex(mappedKoPos.xpath) : 0;
   const int xpathSpine = (docFrag >= 1) ? (docFrag - 1) : -1;
 
   XPathStep xpathSteps[MAX_XPATH_DEPTH];
