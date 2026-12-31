@@ -102,8 +102,10 @@ def parse_image(data, device):
     # Check the SDK mode independently of the chip and board. A locally rebuilt
     # S3 framework can produce a valid-looking X4 Pro app that is not a stock build.
     sdk_project = first[48:80].split(b"\0", 1)[0]
-    expected_project = b"crossink" if device.name in ("x3-x4", "sticky") else b"arduino-lib-builder"
-    require(sdk_project.lower() == expected_project, f"unexpected SDK build mode for {device.name}")
+    # A rebuilt SDK is named after the checkout directory, which CI names after the repository.
+    expected_projects = ((b"crossink", b"crossink-bookorbit") if device.name in ("x3-x4", "sticky")
+                         else (b"arduino-lib-builder",))
+    require(sdk_project.lower() in expected_projects, f"unexpected SDK build mode for {device.name}")
     # esp_app_desc_t stores the complete SHA-256 of the original ELF at byte 144.
     elf_sha = first[144:176].hex()
     require(elf_sha != "0" * 64, "ELF digest absent from application descriptor")
