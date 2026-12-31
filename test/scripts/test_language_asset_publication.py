@@ -407,6 +407,26 @@ class PagesExportTest(unittest.TestCase):
                 self.assertEqual(verified.returncode, 0, verified.stderr)
             self.assertNotEqual(pages_export.public_key_hex(key), pages_export.firmware_public_key())
 
+    def test_a_release_publishes_every_catalog_the_firmware_reads(self):
+        source = (ROOT / 'lib/AssetCatalog/AssetCatalog.cpp').read_text()
+        names = set(re.findall(r'hyphenationFilename = "([^"]+)"', source))
+        self.assertIn('hyphenation-v2.json', names)
+        args = SimpleNamespace(channel='stable', release_tag=None, prepare_release='2.1.0+bookorbit.1')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(pages_export.publisher, 'args', args, create=True):
+            output = Path(tmp)
+            bundles = pages_export.release_bundles('2.1.0+bookorbit.1', '1' * 40)
+            catalogs = self.export(output, bundles)
+            hyphenation = {f'catalogs/stable/{name}' for name in names}
+            self.assertLessEqual(hyphenation, set(catalogs))
+            self.assertEqual(len(catalogs), len(hyphenation) + 1)
+            # Until its signature exists too, a catalog for older firmware is published again.
+            self.assertEqual(len(pages_export.unpublished(output, bundles)), len(bundles))
+            for key in catalogs:
+                (output / (key + '.sig')).write_bytes(b'signed')
+            left = {publisher.catalog_key(catalog) for catalog, _ in pages_export.unpublished(output, bundles)}
+            self.assertEqual(set(catalogs) - left,
+                             {'catalogs/stable/hyphenation.json', 'catalogs/stable/hyphenation/fi.json'})
+
     def test_firmware_key_is_the_built_in_one_unless_a_build_overrides_it(self):
         with patch.dict('os.environ', {}, clear=True):
             built_in = pages_export.firmware_public_key()

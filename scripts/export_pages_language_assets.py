@@ -23,7 +23,8 @@ from types import SimpleNamespace
 
 import publish_language_assets as publisher
 
-CATALOG_LIMITS = {'translation': 48, 'hyphenation': 9}
+# Entries a reader accepts per catalog, by kind and schema (lib/AssetCatalog/AssetCatalog.cpp).
+CATALOG_LIMITS = {('translation', 1): 48, ('hyphenation', 1): 9, ('hyphenation', 2): 10, ('hyphenation', 3): 18}
 SIGNATURE_HEADER = b'CrossInk signed asset catalog 1\n'
 SIGNATURE_SUFFIX = '.sig'
 FIRMWARE_KEY_SOURCE = Path(publisher.root) / 'src/network/AssetCatalogSignature.cpp'
@@ -90,7 +91,8 @@ def plan(output, bundles):
         # Keep the old checksum so readers holding the previous pack see an update.
         publisher.previous_entries(catalog, read_catalog(output / key, key))
         data = publisher.encode(catalog)
-        if not 0 < len(catalog['entries']) <= CATALOG_LIMITS[catalog['kind']] or len(data) > 8192:
+        limit = CATALOG_LIMITS[catalog['kind'], catalog['schema']]
+        if not 0 < len(catalog['entries']) <= limit or len(data) > 8192:
             raise RuntimeError(catalog['kind'] + ' catalog exceeds device limits')
         for name, body in payloads.items():
             existing = output / name
@@ -99,6 +101,24 @@ def plan(output, bundles):
         files.update(payloads)
         catalogs[key] = data
     return files, catalogs
+
+
+def release_bundles(version, commit):
+    """Every catalog a release publishes; publisher.args must be set."""
+    # Since CrossInk v2.1.0 readers use the extended and supplemental hyphenation catalogs.
+    # Older firmware reads the two others.
+    return [publisher.build_languages(version, commit), publisher.build_hyphenation(),
+            publisher.build_hyphenation(extended=True), publisher.build_supplemental_hyphenation(),
+            publisher.build_supplemental_hyphenation(finnish_only=True)]
+
+
+def unpublished(output, bundles):
+    """Drop the hyphenation catalogs only older firmware reads once they are published, as upstream does."""
+    def frozen(catalog):
+        key = publisher.catalog_key(catalog)
+        return (catalog['kind'] == 'hyphenation' and catalog['schema'] == 1
+                and (output / key).exists() and (output / (key + SIGNATURE_SUFFIX)).exists())
+    return [bundle for bundle in bundles if not frozen(bundle[0])]
 
 
 def write(output, files):
@@ -126,10 +146,7 @@ def main():
     # A non-empty prepare_release marks the snapshot as a release build, as upstream's
     # release job does; its tag checks are upstream-specific and not repeated here.
     publisher.args = SimpleNamespace(channel=args.channel, release_tag=None, prepare_release=args.version)
-    # Finnish hyphenation has its own catalog, so firmware older than CrossInk v2.0.0 keeps
-    # reading the nine-entry one.
-    bundles = [publisher.build_languages(args.version, commit), publisher.build_hyphenation(),
-               publisher.build_finnish_hyphenation()]
+    bundles = unpublished(args.output, release_bundles(args.version, commit))
     files, catalogs = plan(args.output, bundles)
     envelopes = signatures(bundles, catalogs, args.signing_key)
     new = sum(1 for name in files if not (args.output / name).exists())
