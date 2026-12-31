@@ -308,10 +308,11 @@ class ParagraphStreamer final : public Print {
   // them: empty ones do not exist, and one that is all whitespace and leads a block element
   // takes no number (isCrengineBlockTag).
   int currentTextNode = 0;
-  bool textNodeEnded = true;       // the next direct text starts a new node
-  bool textNodeNumbered = false;   // false while the open node is leading whitespace so far
+  bool textNodeEnded = true;        // the next direct text starts a new node
+  bool textNodeNumbered = false;    // false while the open node is leading whitespace so far
   bool awaitingFirstChild = false;  // the target is a block with no child yet
-  size_t textNodeStartVisChars = 0;
+  bool targetInPre = false;         // whitespace runs are kept there, and count as one character elsewhere
+  bool lastTextWasSpace = false;
   int paragraphHtmlDepth = -1;
 
   // --- Ancestry-aware reverse mode ---
@@ -496,12 +497,11 @@ class ParagraphStreamer final : public Print {
 
   int targetHtmlDepth() const { return stepCount > 0 ? stepEnteredAtDepth[stepCount - 1] : paragraphHtmlDepth; }
 
-  bool targetDropsLeadingWhitespace() const {
-    if (stepCount == 0) return true;  // legacy mode targets a <p>
+  bool isTargetInPre() const {
     for (int i = 0; i < stepCount; i++) {
-      if (isCrenginePreTag(steps[i].tag)) return false;
+      if (isCrenginePreTag(steps[i].tag)) return true;
     }
-    return isCrengineBlockTag(steps[stepCount - 1].tag);
+    return false;
   }
 
   void onTargetEntered() {
@@ -510,7 +510,9 @@ class ParagraphStreamer final : public Print {
     currentTextNode = 0;
     textNodeEnded = true;
     textNodeNumbered = false;
-    awaitingFirstChild = targetDropsLeadingWhitespace();
+    targetInPre = isTargetInPre();
+    // Legacy mode, without steps, targets a <p>.
+    awaitingFirstChild = !targetInPre && (stepCount == 0 || isCrengineBlockTag(steps[stepCount - 1].tag));
     if (targetTextNode == 0 && revChar <= 0) {
       targetVisChars = totalVisChars;
       revDone = true;
@@ -522,17 +524,34 @@ class ParagraphStreamer final : public Print {
     if (textNodeEnded) {
       textNodeEnded = false;
       textNodeNumbered = false;
-      textNodeStartVisChars = totalVisChars - 1;
       revVisChars = 0;
+      lastTextWasSpace = false;
     }
     if (!textNodeNumbered && !(awaitingFirstChild && whitespace)) {
       textNodeNumbered = true;
       awaitingFirstChild = false;
       currentTextNode++;
     }
+    if (whitespace && lastTextWasSpace && !targetInPre) return;
+    lastTextWasSpace = whitespace;
+    if (reachedTarget()) {
+      targetVisChars = totalVisChars - 1;
+      revDone = true;
+      return;
+    }
     revVisChars++;
-    if (!textNodeNumbered || currentTextNode != std::max(targetTextNode, 1) || revVisChars < revChar) return;
-    targetVisChars = revChar <= 0 ? textNodeStartVisChars : totalVisChars;
+  }
+
+  bool reachedTarget() const {
+    return textNodeNumbered && currentTextNode == std::max(targetTextNode, 1) && revVisChars >= revChar;
+  }
+
+  // Also resolves an offset that points just past the node's last codepoint.
+  void onTargetTextEnd() {
+    if (textNodeEnded) return;
+    textNodeEnded = true;
+    if (!reachedTarget()) return;
+    targetVisChars = totalVisChars;
     revDone = true;
   }
 
@@ -596,7 +615,7 @@ class ParagraphStreamer final : public Print {
 
     // A child element ends the text node before it, visible or not.
     if (revPFound && !revDone && htmlDepth == targetHtmlDepth() + 1) {
-      textNodeEnded = true;
+      onTargetTextEnd();
       awaitingFirstChild = false;
     }
 
@@ -653,7 +672,7 @@ class ParagraphStreamer final : public Print {
   // like a child element, without being a child itself.
   void onDeclarationEnd() {
     if (nonVisibleDepth > 0 || !revPFound || revDone) return;
-    if (htmlDepth == targetHtmlDepth()) textNodeEnded = true;
+    if (htmlDepth == targetHtmlDepth()) onTargetTextEnd();
   }
 
   void onCloseTag() {
@@ -662,6 +681,8 @@ class ParagraphStreamer final : public Print {
       if (htmlDepth > 0) htmlDepth--;
       return;
     }
+
+    if (revPFound && !revDone && htmlDepth == targetHtmlDepth()) onTargetTextEnd();
 
     // Legacy mode: stop tracking when the matched paragraph itself closes.
     if (stepCount == 0 && revPFound && !revDone && paragraphHtmlDepth >= 0 && htmlDepth == paragraphHtmlDepth) {
